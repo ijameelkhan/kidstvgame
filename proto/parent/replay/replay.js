@@ -141,8 +141,10 @@
         el('td', { text: r.target === 'all' ? 'everyone' : (names[r.target] || r.target) }),
         el('td', {
           class: 'num', text: r.lateMs === null ? '–' : (r.lateMs > 0 ? '+' : '') + Math.round(r.lateMs) + ' ms',
-          title: r.leadMs === null ? '' : 'loaded ' + Math.round(r.armedMs || 0) + ' ms ahead' + (r.ready ? '' : ' (not ready in time)') +
-            ', play() ' + Math.round(r.leadMs) + ' ms early, start-up took ' + (r.latMs === null ? '?' : r.latMs) + ' ms'
+          title: r.leadMs === null ? '' : (r.path === 'webaudio'
+            ? 'Web Audio: scheduled ' + Math.round(r.leadMs) + ' ms ahead on the audio clock'
+            : '<audio> fallback: loaded ' + Math.round(r.armedMs || 0) + ' ms ahead' + (r.ready ? '' : ' (not ready in time)') +
+              ', play() ' + Math.round(r.leadMs) + ' ms early, start-up took ' + (r.latMs === null ? '?' : r.latMs) + ' ms')
         }),
         el('td', { class: 'num', text: r.started + ' / ' + r.expected }),
         el('td', null, [el('span', { class: 'pill ' + r.status, text: label[r.status] }), r.error ? ' ' + r.error : ''])
@@ -166,6 +168,9 @@
       case 'clipArm': return ['Clip loading', (e.k === 'count' ? 'countdown ' : 'call-out #' + (e.i + 1) + ' ') + 'clip ' + (e.j + 1) + ' on element ' + e.slot];
       case 'clipReady': return ['Clip loaded', (e.k === 'count' ? 'countdown ' : 'call-out #' + (e.i + 1) + ' ') + 'clip ' + (e.j + 1) + ' after ' + e.ms + ' ms'];
       case 'clipPlayCall': return ['Clip play()', (e.k === 'count' ? 'countdown ' : 'call-out #' + (e.i + 1) + ' ') + 'clip ' + (e.j + 1) + ', ' + e.lead + ' ms early' + (e.ready ? '' : ', not loaded yet')];
+      case 'clipSched': return ['Clip scheduled', (e.k === 'count' ? 'countdown ' : 'call-out #' + (e.i + 1) + ' ') + 'clip ' + (e.j + 1) + ', ' + e.lead + ' ms ahead (output latency ' + e.outLat + ' ms)'];
+      case 'decode': return [e.ok ? 'Clip decoded' : 'Clip decode FAILED', e.ms + ' ms' + (e.ok ? '' : ' — ' + (e.error || '') + ' (plays through <audio>)')];
+      case 'audioCtx': return ['Audio path: ' + e.path, 'context ' + e.state + (e.sampleRate ? ', ' + e.sampleRate + ' Hz, base ' + e.baseLatency + ' ms, output ' + e.outputLatency + ' ms' : '')];
       case 'clipFail': return ['Clip failed', e.error || ''];
       case 'clipTimeout': return ['Clip timed out', ''];
       case 'control': return ['Control: ' + e.action, ''];
@@ -182,7 +187,7 @@
     tb.textContent = '';
     const all = $('ev-all').checked;
     for (const e of st.log.events || []) {
-      if (!all && (e.type === 'clipStart' || e.type === 'clipEnd' || e.type === 'clipArm' || e.type === 'clipReady' || e.type === 'clipPlayCall' || e.type === 'callout' || e.type === 'count')) { continue; }
+      if (!all && (e.type === 'clipStart' || e.type === 'clipEnd' || e.type === 'clipArm' || e.type === 'clipReady' || e.type === 'clipPlayCall' || e.type === 'clipSched' || (e.type === 'decode' && e.ok) || e.type === 'callout' || e.type === 'count')) { continue; }
       const d = describeEvent(e);
       const bad = e.type === 'error' || e.type === 'clipFail' || e.type === 'clipTimeout';
       const tr = el('tr', { class: bad ? 'err' : '' }, [el('td', { text: S.fmtClock(e.at) }), el('td', { text: d[0] }), el('td', { class: 'wrap', text: d[1] })]);

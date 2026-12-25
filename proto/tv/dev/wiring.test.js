@@ -1,6 +1,7 @@
 // Drives the browser wiring of tv/game.js with fake DOM / Audio / XHR objects (no browser, no server).
 //   node proto/tv/dev/wiring.test.js
-// The fake <audio> behaves like the TV: play() only becomes 'playing' after a start-up latency.
+// First the <audio> fallback path (no AudioContext in the page), with a fake element that only becomes
+// 'playing' after a start-up latency; then the Web Audio path with a fake AudioContext.
 'use strict';
 var assert = require('assert');
 var path = require('path');
@@ -71,6 +72,62 @@ global.Audio = FakeAudio;
 function logOf(type, from) { return alog.filter(function (e) { return e.type === type && e.at >= (from || 0); }); }
 function word(src) { return decodeURIComponent(String(src).split('text=')[1] || ''); }
 
+// ------------------------------------------------------------------ fake AudioContext
+var stepHooks = [];
+var ctxs = [];
+var walog = [];                 // { type: 'heard'|'ended'|'stopped', url, wall }
+var decodeMs = 40, decodeNow = 0, decodeMax = 0, decodeCalls = 0;
+var ctxOutLat = 0.05;
+function FakeCtx() {
+  var self = this;
+  this.state = 'suspended'; this.currentTime = 0; this.sampleRate = 48000; this.baseLatency = 0.01; this.outputLatency = ctxOutLat;
+  this.destination = {}; this.sources = []; this.onstatechange = null; this.resumeCalls = 0;
+  ctxs.push(this);
+  stepHooks.push(function () {
+    if (self.state !== 'running') { return; }
+    self.currentTime += STEP / 1000;
+    self.sources.slice().forEach(function (s) {
+      if (s.over || s.when === null) { return; }
+      if (!s.heard && self.currentTime >= s.when - 1e-9) { s.heard = true; walog.push({ type: 'heard', url: s.buffer.url, wall: now + self.outputLatency * 1000 }); }
+      var end = s.when + s.buffer.duration;
+      if (s.stopAt !== null && s.stopAt < end) { end = s.stopAt; }
+      if (self.currentTime >= end - 1e-9) {
+        s.over = true;
+        walog.push({ type: 'ended', url: s.buffer.url, wall: now });
+        if (s.onended) { s.onended(); }
+      }
+    });
+  });
+}
+FakeCtx.prototype._set = function (st) { if (this.state !== st) { this.state = st; if (this.onstatechange) { this.onstatechange(); } } };
+FakeCtx.prototype.resume = function () { var self = this; this.resumeCalls++; return new Promise(function (r) { setTimeout(function () { self._set('running'); r(); }, 0); }); };
+FakeCtx.prototype.suspend = function () { this._set('suspended'); return Promise.resolve(); };
+FakeCtx.prototype.decodeAudioData = function (buf, ok, err) {
+  decodeCalls++; decodeNow++; if (decodeNow > decodeMax) { decodeMax = decodeNow; }
+  return new Promise(function (resolve, reject) {
+    setTimeout(function () {
+      decodeNow--;
+      if (/text=five$/.test(buf.url)) { var e = { name: 'EncodingError', message: 'bad data' }; err(e); reject(e); return; }
+      var b = { duration: clipLen(buf.url) / 1000, url: buf.url };
+      ok(b); resolve(b);                       // both forms answer, like a modern browser
+    }, decodeMs);
+  });
+};
+FakeCtx.prototype.createBufferSource = function () {
+  var ctx = this;
+  var s = { buffer: null, when: null, stopAt: null, over: false, heard: false, onended: null,
+    connect: function () {}, disconnect: function () {},
+    start: function (when) { s.when = Math.max(when || 0, ctx.currentTime); },
+    stop: function (when) {
+      if (s.over) { return; }
+      if (when && when > ctx.currentTime) { s.stopAt = when; return; }
+      s.over = true; walog.push({ type: 'stopped', url: s.buffer.url, wall: now });
+      if (s.onended) { s.onended(); }
+    } };
+  ctx.sources.push(s);
+  return s;
+};
+
 // ------------------------------------------------------------------ fake network
 var infos = [];              // runinfo messages for parent pages
 var infoThrows = false;
@@ -98,6 +155,7 @@ FakeXHR.prototype.send = function (body) {
   }
   if (x.url === '/api/info') { return; }
   warmUrls.push(x.url);
+  if (x.responseType === 'arraybuffer') { x.response = { url: x.url }; }
   function done() { x.readyState = 4; x.status = 200; if (x.onreadystatechange) { x.onreadystatechange(); } }
   if (holdWarm) { warmHold.push(done); } else { setTimeout(done, 5); }
 };
@@ -108,7 +166,7 @@ global.EventSource = function () { es = this; };
 
 // ------------------------------------------------------------------ fake page
 var calls = { idle: [], ready: [], play: [], results: [] };
-var badgeDraws = 0, panelDraws = 0, reloads = 0;
+var badgeDraws = 0, panelDraws = 0, prepDraws = 0, reloads = 0;
 function nop() {}
 var fakeCtx = {
   save: nop, restore: nop, setTransform: nop, fillRect: nop, beginPath: nop, moveTo: nop, lineTo: nop,
@@ -116,6 +174,7 @@ var fakeCtx = {
   fillText: function (t) {
     if (/Sound is off/.test(t)) { badgeDraws++; }
     if (/Getting ready/.test(t)) { panelDraws++; }
+    if (/grown-up presses GO/.test(t)) { prepDraws++; }
   }
 };
 var canvas = { width: 1920, height: 1080, getContext: function () { return fakeCtx; } };
@@ -135,7 +194,9 @@ var render = {
   drawPlay: function (f) { calls.play.push(f); if (calls.play.length > 3000) { calls.play.splice(0, 2000); } },
   drawResults: function (o) { calls.results.push(o); if (calls.results.length > 3000) { calls.results.splice(0, 2000); } },
   quality: function () { return { scale: 0.75, width: 1440, height: 810, desync: false, opaque: true }; },
-  setQuality: function (o) { qualityCalls.push(o); return o.scale !== 0.75; }
+  setQuality: function (o) { qualityCalls.push(o); return o.scale !== 0.75; },
+  AVATARS: [{ id: 'kid' }, { id: 'robot' }, { id: 'hero' }],
+  envIds: function () { return ['school', 'jungle', 'space']; }
 };
 global.window = {
   location: { search: '', protocol: 'http:', host: 'tv.test', reload: function () { reloads++; } },
@@ -154,6 +215,7 @@ async function advance(ms) {
   for (var i = 0; i < steps; i++) {
     now += STEP;
     runTimers();
+    for (var h = 0; h < stepHooks.length; h++) { stepHooks[h](); }
     var f = frameFn; if (f) { f(); }
     await flush();
   }
@@ -195,7 +257,9 @@ async function toIdle() {
   assert.strictEqual(lastStatus().state, 'idle');
   assert.strictEqual(lastStatus().audio.unlocked, false);
   assert.strictEqual(lastStatus().audio.build, G.AUDIO_BUILD);
-  assert.strictEqual(lastStatus().audio.latency, 250);
+  assert.strictEqual(lastStatus().audio.latency, 60);
+  assert.strictEqual(lastStatus().audio.path, 'element');
+  assert.strictEqual(lastStatus().audio.ctxState, 'none');
   assert.strictEqual(lastStatus().fullscreen, false);
   assert.strictEqual(lastStatus().quality, 0.75);
   ok('boot sends status with audio diagnostics and quality');
@@ -203,16 +267,16 @@ async function toIdle() {
   // ---- key press while the browser refuses: stays locked, error reported, retried on every press
   policy = 'deny';
   key(13); await advance(100);
-    assert.strictEqual(els.length, 3, 'a pool of three elements');
-  assert.strictEqual(logOf('play').length, 3, 'every pooled element is started inside the key press');
+    assert.strictEqual(els.length, 1, 'ONE fallback element');
+  assert.strictEqual(logOf('play').length, 1, 'it is started inside the key press');
   assert.strictEqual(lastStatus().audio.unlocked, false);
   assert.ok(/^unlock: NotAllowedError/.test(lastStatus().audio.lastError), lastStatus().audio.lastError);
   assert.strictEqual(last(calls.idle).needsTap, true);
   key(13); await advance(100);
   assert.strictEqual(app.state, 'ready', 'second Enter starts the demo even though sound is still locked');
   assert.strictEqual(lastStatus().audio.unlockTries, 2);
-  assert.strictEqual(logOf('play').filter(function (e) { return /text=OK$/.test(e.src); }).length, 6, 'unlock retried on all three');
-  ok('refused unlock stays locked, reports the error, is retried on every element');
+  assert.strictEqual(logOf('play').filter(function (e) { return /text=OK$/.test(e.src); }).length, 2, 'unlock retried on the next key press');
+  ok('element path: refused unlock stays locked, reports the error, is retried on every key press');
 
   // ---- badge while locked in a run
   var b0 = badgeDraws;
@@ -256,14 +320,14 @@ async function toIdle() {
   var t0 = now;
   key(40); await advance(60);
   var okPlays = logOf('playing', t0).filter(function (e) { return /text=OK$/.test(e.src); });
-  assert.strictEqual(okPlays.length, 3, 'all three pooled elements really played');
-  assert.deepStrictEqual(okPlays.map(function (e) { return e.volume; }).sort(), [0, 0, 1], 'one audible "OK", two silent');
+  assert.strictEqual(okPlays.length, 1);
+  assert.strictEqual(okPlays[0].volume, 1, 'an audible "OK"');
   assert.strictEqual(lastStatus().audio.unlocked, true);
   await advance(500);
   var playsBefore = logOf('play').length;
   key(39); await advance(60);
   assert.strictEqual(logOf('play').length, playsBefore, 'once every element is unlocked, key presses start nothing');
-  ok('real unlock starts every pooled element inside the key press');
+  ok('element path: real unlock inside the key press');
 
   // ---- a recorded run on a "slow TV": 500 ms from play() to sound
   latencyMs = 500; loadMs = 150;
@@ -287,7 +351,7 @@ async function toIdle() {
   assert.strictEqual(badgeDraws, b1, 'no badge once unlocked');
 
   // pause while call-out 1 is called-but-not-yet-heard, then while call-out 2 is merely armed
-  await until(function () { return app.tMs >= 4000 - 300; });           // play() for "one" went out ~250-500 ms early
+  await until(function () { return app.tMs >= 4000 - 30; });            // play() for "one" went out 60 ms early; not heard yet
   var startedBefore = logOf('playing', runFrom).length;
   msg({ type: 'control', action: 'pause' });
   var pausedAt = now;
@@ -339,8 +403,9 @@ async function toIdle() {
     var cAt = ev('count').filter(function (e) { return e.step === s; })[0].at;
     var cs = ev('clipStart', 'count', s, 0)[0];
     lines.push('count ' + s + ': ' + Math.round(cs.at - cAt) + ' ms (lat ' + cs.lat + ')');
-    if (s >= 1) { assert.ok(Math.abs(cs.at - cAt) <= 60, 'countdown word ' + s + ' is on its number: ' + (cs.at - cAt)); }
-    else { assert.ok(cs.at - cAt <= 300, 'first word at most the unmeasured part late: ' + (cs.at - cAt)); }
+    assert.ok(cs.at - cAt >= -60 && cs.at - cAt <= 700, 'countdown word ' + s + ' is spoken (fallback path: uncompensated): ' + (cs.at - cAt));
+    assert.strictEqual(cs.src, '/api/say?lang=en&text=' + encodeURIComponent(['Three', 'Two', 'One', 'Go!'][s]), 'clipStart logs its own clip');
+    assert.strictEqual(cs.slot, 0);
   }
   var hitTs = saved.recipe.events.map(function (e) { return saved.runStartMs + e.hitT; });
   for (var c = 0; c < 6; c++) {
@@ -369,15 +434,18 @@ async function toIdle() {
   var a0 = ev('clipArm', 'callout', 3, 0)[0], a1 = ev('clipArm', 'callout', 3, 1)[0];
   var s0 = ev('clipStart', 'callout', 3, 0)[0], e0 = ev('clipEnd', 'callout', 3, 0)[0], s1 = ev('clipStart', 'callout', 3, 1)[0];
   assert.ok(a1 && s1, 'second-language clip armed and played');
-  assert.notStrictEqual(a1.slot, a0.slot, 'on a different element');
-  assert.ok(a1.at >= s0.at && a1.at < e0.at, 'armed while the first clip plays');
-  assert.ok(s1.at >= e0.at && s1.at - e0.at <= 560, 'starts right after the first ends');
+  assert.strictEqual(a1.slot, a0.slot, 'on the same single element');
+  assert.ok(a1.at >= e0.at, 'loaded only after the first clip ended: never two at once');
+  assert.ok(s1.at >= e0.at && s1.at - e0.at <= 700, 'starts soon after the first ends');
   assert.strictEqual(ev('clipFail').length, 0);
   assert.ok(lastStatus().audio.latency >= 480 && lastStatus().audio.latency <= 540, 'status shows the running latency: ' + lastStatus().audio.latency);
   assert.strictEqual(lastStatus().audio.callouts, 6);
-  assert.ok(lastStatus().audio.armedInTime >= 10, 'armedInTime ' + lastStatus().audio.armedInTime);
+  assert.ok(lastStatus().audio.armedInTime >= 5, 'armedInTime ' + lastStatus().audio.armedInTime);
+  assert.strictEqual(saved.audioPath, 'element');
+  var plays = logOf('play', runFrom).filter(function (e) { return !/text=OK$/.test(e.src); });
+  assert.ok(plays.length >= 10 && plays.every(function (e) { return e.volume === 1; }), 'every clip is played at full volume');
   lines.forEach(function (l) { console.log('       ' + l); });
-  ok('voice lands within 60 ms of its moment after the first clips; nothing is loaded on busy frames');
+  ok('element path: call-outs land within 60 ms after the first two; one element, one clip at a time');
 
   // ---- stop during the countdown silences Pip and cancels armed clips; a failed upload is reported
   await toIdle();
@@ -470,6 +538,259 @@ async function toIdle() {
   assert.strictEqual(JSON.parse(last(uploads).body).quality, null);
   assert.strictEqual(panelDraws, panelTotal, 'quick warm-ups never showed the loading panel');
   ok('quality message: saved through the renderer, reload only on change, failures ignored');
+
+  // =================================================================== Web Audio path
+  global.window.AudioContext = FakeCtx;
+  var A = G._audio;
+  policy = 'allow'; latencyMs = 500; loadMs = 150;
+
+  // ---- the context is resumed inside the key press; that is the unlock
+  await toIdle();
+  key(40); await advance(60);
+  assert.strictEqual(ctxs.length, 1, 'one AudioContext');
+  assert.strictEqual(ctxs[0].state, 'running');
+  assert.strictEqual(lastStatus().audio.path, 'webaudio');
+  assert.strictEqual(lastStatus().audio.ctxState, 'running');
+  assert.strictEqual(lastStatus().audio.unlocked, true);
+  var rc = ctxs[0].resumeCalls;
+  key(39); await advance(60);
+  assert.strictEqual(ctxs[0].resumeCalls, rc, 'a running context is left alone on later key presses');
+  ok('web audio: the context is created and resumed inside the key press');
+
+  // ---- recorded run: clips fetched as arraybuffers and decoded two at a time behind the loading bar
+  uploads.length = 0; walog.length = 0; decodeCalls = 0; decodeMax = 0; decodeMs = 400;
+  var fetchFrom = warmUrls.length;
+  var elFrom = now;
+  msg({ type: 'run', recipe: recipe(), record: true });
+  await advance(100);
+  assert.strictEqual(app.loading, true, 'the countdown waits for decoding');
+  await advance(400);
+  assert.ok(app.load.shown, 'loading panel is up while clips decode');
+  var half = app.load.disp;
+  assert.ok(half > 0.2 && half < 0.9, 'bar counts fetched + decoded: ' + half);
+  await until(function () { return !app.loading; }, 8000);
+  assert.strictEqual(warmUrls.length - fetchFrom, 12);
+  assert.strictEqual(decodeCalls, 12, 'every clip decoded once');
+  assert.strictEqual(decodeMax, 2, 'two decodes at a time');
+  assert.strictEqual(Object.keys(A.wa.buffers).length, 11, 'eleven buffers; one clip failed to decode');
+  decodeMs = 40;
+  await until(function () { return app.state === 'playing'; }, 8000);
+
+  // pause while call-out 1 is scheduled but not heard yet
+  await until(function () { return app.tMs >= 4000 - 100; });
+  var heardBefore = walog.filter(function (e) { return e.type === 'heard'; }).length;
+  msg({ type: 'control', action: 'pause' });
+  pausedAt = now;
+  await advance(3000);
+  assert.strictEqual(ctxs[0].state, 'suspended', 'pause suspends the context');
+  assert.strictEqual(lastStatus().audio.unlocked, true, 'a paused context is not "sound off"');
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'heard'; }).length, heardBefore, 'nothing is heard while paused');
+  var badgeP = badgeDraws;
+  key(39); await advance(100);                  // a key press during the pause must not restart the context
+  assert.strictEqual(ctxs[0].state, 'suspended');
+  assert.strictEqual(badgeDraws, badgeP, 'no badge during a pause');
+  msg({ type: 'control', action: 'resume' });
+  await advance(60);
+  assert.strictEqual(ctxs[0].state, 'running');
+  await until(function () { return app.state === 'results'; }, 60000);
+  await advance(800);
+  assert.strictEqual(uploads.length, 1);
+  saved = JSON.parse(uploads[0].body);
+  assert.strictEqual(saved.build, G.AUDIO_BUILD);
+  assert.strictEqual(saved.audioPath, 'webaudio');
+  assert.deepStrictEqual([saved.audioCtx.state, saved.audioCtx.sampleRate, saved.audioCtx.baseLatency, saved.audioCtx.outputLatency], ['running', 48000, 10, 50]);
+  var dec = saved.events.filter(function (e) { return e.type === 'decode'; });
+  assert.strictEqual(dec.length, 12);
+  assert.strictEqual(dec.filter(function (e) { return e.ok; }).length, 11);
+  assert.ok(dec.every(function (e) { return e.ms >= 380 && e.ms <= 460; }), 'decodeMs logged per clip');
+  assert.ok(/EncodingError/.test(dec.filter(function (e) { return !e.ok; })[0].error));
+  var we = saved.events.filter(function (e) { return e.type === 'warmEnd'; })[0];
+  assert.deepStrictEqual([we.ok, we.failed, we.decoded, we.decodeFails, we.cut], [12, 0, 11, 1, false]);
+  assert.ok(saved.events.some(function (e) { return e.type === 'audioCtx' && e.path === 'webaudio'; }));
+
+  var t0log = saved.recStartedAt;
+  function heardOf(text) {
+    return walog.filter(function (e) { return e.type === 'heard' && word(e.url) === text; }).map(function (e) { return e.wall - t0log; });
+  }
+  lines = [];
+  ['Three', 'Two', 'One', 'Go!'].forEach(function (w, sIdx) {
+    var cAt = ev('count').filter(function (e) { return e.step === sIdx; })[0].at;
+    var cs = ev('clipStart', 'count', sIdx, 0)[0];
+    var real = heardOf(w)[0];
+    lines.push('count ' + sIdx + ': heard ' + Math.round(real - cAt) + ' ms from its number (log says ' + Math.round(cs.heardAt - cAt) + ', late ' + cs.late + ')');
+    assert.strictEqual(cs.path, 'webaudio');
+    assert.ok(Math.abs(real - cAt) <= 30, 'countdown word ' + w + ' is heard on its number: ' + (real - cAt));
+    assert.ok(Math.abs(cs.heardAt - real) <= 25, 'the log\'s heardAt matches when it was really heard');
+    assert.strictEqual(ev('clipEnd', 'count', sIdx, 0).length, 1, 'every countdown word has a clipEnd');
+    assert.strictEqual(cs.src, '/api/say?lang=en&text=' + encodeURIComponent(w));
+  });
+  ['one', 'two', 'three', 'four', 'five', 'six'].forEach(function (w, c) {
+    var co = ev('callout').filter(function (e) { return e.i === c; })[0];
+    var sched = co.at - (co.tMs - co.t);
+    var st = ev('clipStart', 'callout', c, 0)[0];
+    if (w === 'five') {
+      // decode failed for this one clip: it goes through the <audio> element, the others stay on Web Audio
+      assert.strictEqual(st.path, 'element');
+      assert.strictEqual(heardOf(w).length, 0);
+      assert.ok(logOf('playing', elFrom).some(function (e) { return /text=five$/.test(e.src) && e.volume === 1; }), 'per-clip fallback really plays');
+      lines.push('call-out 5: through <audio> (decode failed), ' + Math.round(st.at - sched) + ' ms from its moment');
+      return;
+    }
+    var real = heardOf(w)[0];
+    var sc = ev('clipSched', 'callout', c, 0)[0];
+    lines.push('call-out ' + (c + 1) + ': heard ' + Math.round(real - sched) + ' ms from its moment, scheduled ' + sc.lead + ' ms ahead at ctx ' + sc.when + ' (late ' + st.late + ')');
+    assert.strictEqual(st.path, 'webaudio');
+    assert.ok(Math.abs(real - sched) <= 30, 'call-out ' + (c + 1) + ' is heard on its moment, even the first and across a pause: ' + (real - sched));
+    assert.ok(Math.abs(st.heardAt - real) <= 25 && Math.abs(st.late) <= 30, 'log agrees: ' + st.heardAt + ' vs ' + real + ', late ' + st.late);
+    assert.ok(sc.lead > 100 && sc.lead <= 200 && sc.outLat === 50 && sc.dur === 1800 && sc.path === 'webaudio', JSON.stringify(sc));
+    assert.ok(Math.abs((sc.when - sc.ctxNow) * 1000 - (sc.lead - sc.outLat)) < 2, 'start(when) = now + lead - output latency');
+  });
+  // two-language call-outs: the second buffer follows the first
+  var e2a = ev('clipEnd', 'callout', 1, 0)[0], s2b = ev('clipStart', 'callout', 1, 1)[0];
+  assert.ok(s2b && s2b.path === 'webaudio' && s2b.heardAt >= e2a.at - 25 && s2b.heardAt - e2a.at <= 120, 'second language right after the first');
+  assert.strictEqual(heardOf('two es').length, 1);
+  assert.strictEqual(heardOf('four es').length, 1);
+  assert.strictEqual(logOf('src', elFrom).filter(function (e) { return !/text=five$/.test(e.src); }).length, 0, 'no <audio> element is loaded for decoded clips');
+  assert.strictEqual(Object.keys(A.wa.buffers).length, 0, 'buffers are released when the run ends');
+  lines.forEach(function (l) { console.log('       ' + l); });
+  ok('web audio: every word and call-out is heard within 30 ms of its moment; decode failure falls back per clip');
+
+  // ---- stop and replace: scheduled and playing sources are stopped
+  await toIdle();
+  walog.length = 0;
+  msg({ type: 'run', recipe: recipe() });
+  await until(function () { return app.state === 'playing' && app.tMs >= 4000 + 300; }, 20000);
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'heard' && word(e.url) === 'one'; }).length, 1);
+  r2 = recipe(); r2.events.forEach(function (e) { e.say[0].text = 'new ' + e.say[0].text; });
+  msg({ type: 'run', recipe: r2 });
+  assert.ok(walog.some(function (e) { return e.type === 'stopped' && word(e.url) === 'one'; }), 'the talking call-out is cut when a new run arrives');
+  assert.ok(ctxs[0].sources.every(function (x) { return x.over; }), 'no source left alive');
+  await until(function () { return app.state === 'playing' && app.tMs >= 9500 - 120; }, 20000);
+  var live = ctxs[0].sources.filter(function (x) { return !x.over; });
+  assert.ok(live.length >= 1 && !live[live.length - 1].heard, 'the next call-out is scheduled, not heard yet');
+  stopAt = now;
+  key(10009); await advance(60);
+  assert.strictEqual(app.state, 'results');
+  assert.ok(ctxs[0].sources.every(function (x) { return x.over; }), 'stop cancels scheduled sources');
+  await advance(3000);
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'heard' && e.wall > stopAt + 60; }).length, 0, 'nothing is heard after stop');
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'heard' && /^(two|three)/.test(word(e.url)); }).length, 0, 'clips of the replaced run never play');
+  ok('web audio: stop and a new run cancel every scheduled and playing source');
+
+  // ---- stop while paused leaves the context running for the next run
+  await toIdle();
+  msg({ type: 'run', recipe: recipe() });
+  await until(function () { return app.state === 'playing' && app.tMs >= 1000; }, 20000);
+  msg({ type: 'control', action: 'pause' }); await advance(100);
+  assert.strictEqual(ctxs[0].state, 'suspended');
+  msg({ type: 'control', action: 'stop' }); await advance(100);
+  assert.strictEqual(ctxs[0].state, 'running', 'context running again after stop-while-paused');
+  assert.strictEqual(lastStatus().audio.unlocked, true);
+
+  // ---- the browser suspends the context mid-run: clips go through the element; a key press brings it back
+  await toIdle();
+  var elAt = now;
+  msg({ type: 'run', recipe: recipe() });
+  await until(function () { return app.state === 'playing' && app.tMs >= 1000; }, 20000);
+  ctxs[0]._set('suspended');
+  await until(function () { return app.tMs >= 4000 + 700; });
+  assert.strictEqual(lastStatus().audio.ctxState, 'suspended');
+  assert.strictEqual(lastStatus().audio.path, 'element');
+  assert.ok(logOf('playing', elAt).some(function (e) { return /text=one$/.test(e.src); }), 'call-out spoken through the element while the context is down');
+  key(39); await advance(100);
+  assert.strictEqual(ctxs[0].state, 'running', 'the next key press resumes the context');
+  assert.strictEqual(lastStatus().audio.path, 'webaudio');
+  ok('web audio: a context the browser suspended falls back to the element until a key press');
+
+  // ---- neither path can play: locked, badge
+  await toIdle();
+  policy = 'deny';
+  A.elUnlocked = false; A.slots[0].unlocked = false;
+  ctxs[0]._set('suspended');
+  await advance(100);
+  assert.strictEqual(lastStatus().audio.unlocked, false, 'suspended context and no usable element = sound off');
+  assert.strictEqual(last(calls.idle).needsTap, true);
+  policy = 'allow';
+  key(39); await advance(100);
+  assert.strictEqual(lastStatus().audio.unlocked, true);
+  ok('web audio: suspended with no fallback shows "sound off" until the next key press');
+
+  // =================================================================== prepare (camera scoring)
+  await toIdle();
+  var prepMsg = { type: 'prepare', title: 'Jungle Dash', env: 'jungle', players: [
+    { id: 'p1', name: 'Aisha', color: '#FF6B6B', avatar: 'robot', kind: 'kid' },
+    { id: 'p2', name: 'Grandpa', color: '#4FB7FF', avatar: 'hero', kind: 'grownup' }] };
+  calls.ready.length = 0; prepDraws = 0;
+  var playsAt = logOf('play').length, heardAt = walog.length;
+  msg(prepMsg);
+  await advance(200);
+  assert.strictEqual(app.state, 'prepare');
+  assert.deepStrictEqual([lastStatus().state, lastStatus().title, lastStatus().scores.length, lastStatus().durationMs], ['prepare', 'Jungle Dash', 0, 0]);
+  assert.deepStrictEqual(last(calls.ready), { title: 'Jungle Dash', env: 'jungle', count: '', players: [
+    { id: 'p1', name: 'Aisha', color: '#FF6B6B', kind: 'kid', avatar: 'robot' },
+    { id: 'p2', name: 'Grandpa', color: '#4FB7FF', kind: 'grownup', avatar: 'hero' }] });
+  assert.ok(prepDraws > 0, 'the "Starting when your grown-up presses GO" panel is drawn');
+  key(13); await advance(100);
+  assert.strictEqual(app.state, 'prepare', 'OK on the remote does not start anything');
+  msg({ type: 'run', recipe: recipe() });
+  assert.strictEqual(app.state, 'ready', 'a run replaces the waiting screen at once');
+  var pd0 = prepDraws;
+  await advance(200);
+  assert.strictEqual(prepDraws, pd0, 'panel gone');
+  ok('prepare: waiting screen with the runners, then the run takes over');
+
+  // a prepare during a run is ignored
+  await until(function () { return app.state === 'playing'; }, 8000);
+  msg(prepMsg); await advance(60);
+  assert.strictEqual(app.state, 'playing');
+  msg({ type: 'control', action: 'pause' }); msg(prepMsg); await advance(60);
+  assert.strictEqual(app.state, 'paused');
+  ok('prepare during a run is ignored');
+
+  // from the results screen; then 3 minutes without a run goes home
+  key(10009); await advance(60);
+  assert.strictEqual(app.state, 'results');
+  msg(prepMsg); await advance(60);
+  assert.strictEqual(app.state, 'prepare');
+  var prepFrom = now;
+  await advance(179000);
+  assert.strictEqual(app.state, 'prepare', 'still waiting just before 3 minutes');
+  await advance(1500);
+  assert.strictEqual(app.state, 'idle', 'home after 3 minutes without a run');
+  assert.strictEqual(lastStatus().state, 'idle');
+  assert.strictEqual(logOf('play', prepFrom).length, 0, 'no voice on the waiting screen');
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'heard' && e.wall > prepFrom; }).length, 0);
+  msg(prepMsg); await advance(60);
+  msg({ type: 'control', action: 'stop' }); await advance(60);
+  assert.strictEqual(app.state, 'idle', 'control stop returns home');
+  msg(prepMsg); await advance(60);
+  key(10009); await advance(60);
+  assert.strictEqual(app.state, 'idle', 'Back on the remote returns home');
+  ok('prepare: times out after 3 minutes; stop or Back returns home');
+
+  // hostile fields
+  var many = [];
+  for (var hp = 0; hp < 20; hp++) { many.push({ id: 'x' + hp, name: 'Kid' + hp, color: '#00FF00', avatar: 'kid', kind: 'kid' }); }
+  many[0] = { id: { a: 1 }, name: '  <script>alert(1)</script>' + new Array(500).join('z'), color: 'red; background:url(x)', avatar: '__proto__', kind: 'boss' };
+  many[1] = null; many[2] = 'p'; many[3] = { name: '' }; many[4] = { name: { toString: function () { throw new Error('no'); } } };
+  msg({ type: 'prepare', title: new Array(300).join('T') + '\n\u0000', env: '../../etc/passwd', players: many });
+  await advance(60);
+  assert.strictEqual(app.state, 'prepare');
+  var shown = last(calls.ready);
+  assert.strictEqual(shown.env, 'school', 'unknown env falls back to school');
+  assert.strictEqual(shown.title.length, 40);
+  assert.strictEqual(shown.players.length, 6, 'at most six runners');
+  assert.deepStrictEqual(shown.players[0], { id: 'p1', name: '<script>aler', color: '#FF6B6B', kind: 'kid' });
+  assert.ok(shown.players.every(function (q) { return /^#[0-9a-fA-F]{6}$/.test(q.color) && q.name.length <= 12 && typeof q.id === 'string'; }));
+  key(10009); await advance(60);
+  [null, 7, 'x', {}, { players: 'no' }, { players: [] }, { players: [{ name: '   ' }] }, { players: { length: 3 } }].forEach(function (bad) {
+    var m = { type: 'prepare' };
+    if (bad && typeof bad === 'object') { for (var kk in bad) { m[kk] = bad[kk]; } }
+    msg(m);
+    assert.strictEqual(app.state, 'idle', 'junk prepare is ignored: ' + JSON.stringify(bad));
+  });
+  assert.strictEqual(app.errorCount, 1, 'nothing thrown into the frame loop (the one error is the deliberate setQuality throw)');
+  ok('prepare: hostile fields are clamped, replaced or ignored');
 
   console.log('\nwiring test passed');
   process.exit(0);

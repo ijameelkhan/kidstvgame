@@ -145,7 +145,7 @@
         schedAt: round1(e.at - ((e.tMs || 0) - (e.t || 0))),   // when the run clock crossed t
         calledAt: e.at,
         startAt: null, lateMs: null, clips: [], expected: e.clips || 0,
-        armedMs: null, leadMs: null, latMs: null, ready: null,   // g7: pre-arm and latency figures
+        path: null, armedMs: null, leadMs: null, latMs: null, ready: null,   // g7: pre-arm and latency figures
         started: 0, ended: 0, failed: 0, error: '', status: 'silent'
       };
       rows.push(cur);
@@ -158,9 +158,12 @@
       if (!cur) { continue; }
       if (e.type === 'clipStart') {
         cur.started++;
-        cur.clips.push({ j: e.j, startAt: e.at, endAt: null });
+        // Web Audio clips (build g8) log when the sound was really due out of the speakers
+        var heard = typeof e.heardAt === 'number' ? e.heardAt : e.at;
+        cur.clips.push({ j: e.j, startAt: heard, endAt: null });
+        if (cur.path === null) { cur.path = e.path || 'element'; }
         if (cur.startAt === null) {
-          cur.startAt = e.at; cur.lateMs = round1(e.at - cur.schedAt);
+          cur.startAt = heard; cur.lateMs = round1(heard - cur.schedAt);
           if (typeof e.lat === 'number') { cur.latMs = e.lat; }
         }
       } else if (e.type === 'clipEnd') {
@@ -173,6 +176,9 @@
         if (e.error) { cur.error = e.error; } else if (!cur.error) { cur.error = 'timed out'; }
       } else if (e.type === 'clipArm' && !e.j && cur.armedMs === null) {
         cur.armedMs = round1(cur.schedAt - e.at);              // loaded this long before its moment
+      } else if (e.type === 'clipSched' && !e.j && cur.leadMs === null) {
+        cur.leadMs = round1(cur.schedAt - e.at);               // put on the audio clock this early
+        cur.ready = true;
       } else if (e.type === 'clipPlayCall' && !e.j && cur.leadMs === null) {
         cur.leadMs = round1(cur.schedAt - e.at);               // play() went out this early
         cur.ready = e.ready === true;

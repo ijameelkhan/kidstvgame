@@ -525,8 +525,10 @@ test('audioReport and status extras', function () {
     unlocked: true, started: 4, ended: 3, failed: 1, lastError: 'NotSupportedError: x',
     lastSrc: new Array(61).join('a'), warm: { total: 9, ok: 8, failed: 1, ms: 4321 },
     build: G.AUDIO_BUILD, mode: 'shared', callouts: 5, unlockTries: 2,
-    latency: 250, armedInTime: 0, fallbacks: 0
+    latency: 60, armedInTime: 0, fallbacks: 0, path: 'element', ctxState: 'none'
   });
+  assert.strictEqual(G.audioReport({ path: 'webaudio', ctxState: 'running' }, 0, false).path, 'webaudio');
+  assert.strictEqual(G.audioReport({ path: 'webaudio', ctxState: 'running' }, 0, false).ctxState, 'running');
   assert.strictEqual(G.audioReport({ latency: 512.4, armedInTime: 7, fallbacks: 1 }, 0, false).latency, 512);
   assert.strictEqual(G.audioReport(a, 3500, true).warm.ms, 2500);          // still warming: elapsed so far
   var empty = G.audioReport({}, 0, false);
@@ -539,8 +541,13 @@ test('audioReport and status extras', function () {
   assert.ok(!('audio' in G.buildStatus('idle', null, 0, null)));
 });
 
-test('latency: running median of the last 7, starts at 250, clamped to 0..800', function () {
-  assert.strictEqual(G.medianLatency([]), 250);
+test('latency: running median of the last 7, starts at 60, clamped to 0..800', function () {
+  assert.strictEqual(G.medianLatency([]), 60);
+  // loading bar: a clip counts once when fetched and once when decoded
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 0, failed: 0, fetched: 4 }), 0.5);
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 2, failed: 0, fetched: 4 }), 0.75);
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 3, failed: 1, fetched: 4 }), 1);
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 2, failed: 0 }), 0.5);
   var s = [];
   assert.strictEqual(G.pushLatency(s, 500), 500);
   assert.strictEqual(G.pushLatency(s, 600), 550);
@@ -575,6 +582,21 @@ test('isQuietMoment: not near a call-out, a pose / reveal start or a hitT', func
   assert.strictEqual(G.isQuietMoment(r, 15100), false);
   assert.strictEqual(G.isQuietMoment(r, 20000), true);
   assert.strictEqual(G.isQuietMoment(null, 0), true);
+});
+
+test('sanitizePrepare: every field is checked', function () {
+  var envs = ['school', 'jungle'], avs = ['kid', 'robot'];
+  assert.deepStrictEqual(G.sanitizePrepare({ title: ' Fun  Run ', env: 'jungle', players: [{ id: 'a', name: 'Zayn', color: '#12abEF', avatar: 'robot', kind: 'grownup' }] }, envs, avs),
+    { title: 'Fun Run', env: 'jungle', players: [{ id: 'a', name: 'Zayn', color: '#12abEF', kind: 'grownup', avatar: 'robot' }] });
+  var p = G.sanitizePrepare({ env: 'moon', players: [{ name: 'A very long name indeed', color: '#fff', avatar: 'dragon', kind: 7 }, null, { name: 5 }] }, envs, avs);
+  assert.deepStrictEqual(p, { title: '', env: 'school', players: [
+    { id: 'p1', name: 'A very long', color: '#FF6B6B', kind: 'kid' }, { id: 'p2', name: '5', color: '#4FB7FF', kind: 'kid' }] });
+  assert.strictEqual(G.sanitizePrepare({ players: [] }, envs, avs), null);
+  assert.strictEqual(G.sanitizePrepare({ players: 'x' }, envs, avs), null);
+  assert.strictEqual(G.sanitizePrepare(null, envs, avs), null);
+  assert.strictEqual(G.sanitizePrepare({ env: 'jungle', players: [{ name: 'A', avatar: 'kid' }] }, null, null).env, 'school');
+  var eight = []; for (var i = 0; i < 8; i++) { eight.push({ name: 'K' + i }); }
+  assert.strictEqual(G.sanitizePrepare({ players: eight }, envs, avs).players.length, 6);
 });
 
 // ---------------------------------------------------------------- run log recorder

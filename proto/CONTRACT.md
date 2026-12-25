@@ -65,6 +65,13 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
   sent on every state change and about once a second while playing.
   `status` also carries `quality` (the renderer's current scale number, or null) and
   `audio.latency` / `audio.armedInTime` / `audio.fallbacks` (build g7 pre-armed voice clips).
+- phone → tv: `{ "type": "prepare", "title": "", "env": "jungle", "players": [ { "id", "name", "color", "avatar", "kind" } ] }`
+  — camera scoring: the TV shows a waiting screen (that env, the runners, "Get ready! Starting when your grown-up
+  presses GO", no voice) until the real `run` arrives. Accepted only when the TV is idle, on results or already
+  preparing; ignored during a run. Every field is untrusted: unknown `env` → school, unknown `avatar` dropped, names
+  clamped to 12, colours must be `#rrggbb` (else a default), at most 6 players, title 40 chars; no valid player → ignored.
+  `run` replaces it at once; `control stop`, the remote's Back, or 3 minutes without a run → home screen.
+  While waiting, `status.state` is `"prepare"` (with `title`, no scores).
 - Mac → tv: `{ "type": "quality", "scale": 0.75, "desync": false }` — picture quality for a slow TV. The TV calls
   `RunPlayRender.setQuality({ scale, desync, save: true })`; if that returns true (the saved setting changed) the page
   reloads to apply it. A renderer without `setQuality`, or one that throws, leaves the page untouched.
@@ -266,6 +273,17 @@ Since build g7 clips are pre-armed about 1.5 s ahead and play() is called early 
 (`status.audio.latency`, median of the last 7 `lat` values, starts at 250, clamped 0–800), so clip events can come
 BEFORE their `callout` / `count` event and lateness can be slightly negative. The log header also carries
 `quality` (`RunPlayRender.quality()` or null).
+
+Build g8 — Web Audio is the primary voice path; the `<audio>` element (ONE, one clip at a time) is only the fallback
+(no AudioContext, context not running, or a clip whose decode failed — per clip). Log header: `audioPath:
+'webaudio'|'element'`, `audioCtx { path, state, sampleRate, baseLatency, outputLatency (ms), buffers, decodeFails }`.
+Events: `decode {src, ms, ok, dur|error}` per clip during warm-up · `warmEnd` gains `decoded`, `decodeFails` ·
+`audioCtx {...}` when the countdown starts · `clipSched {k,i,j,path:'webaudio',lead,ctxNow,when,outLat,dur,src}` (start(when)
+on the context clock, `lead` ms before the moment it is to be heard; `when` = `ctxNow` + lead − output latency) ·
+`clipStart {k,i,j,path,heardAt,late,src}` — for Web Audio `heardAt` (log time the sound was due out of the speakers,
+from the context clock) is the time to use, `at` is just the frame that noticed it; `late` = heardAt − scheduled moment ·
+`clipEnd` from the source's `onended`. Voice lateness = (`heardAt` if present, else `clipStart.at`) − scheduled moment.
+`status.audio` gains `path` and `ctxState`; `audio.latency` only describes the element fallback.
 
 Server (`server.js`):
 - `POST /api/recordings?id=<id>&kind=log&ext=json` — raw body streamed to `proto/recordings/<id>.json` (written to a

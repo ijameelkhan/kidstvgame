@@ -27,17 +27,25 @@
   var MAX_HEARTS = 3;
   var READY_STEP_MS = 1000;
   var RESULTS_MS = 20000;
+  var PREPARE_MS = 180000;     // a 'prepare' screen with no run goes home after this long
+  var PREPARE_MAX_PLAYERS = 6;
+  var PREPARE_NAME_MAX = 12;   // same limit as the phone and the recipe
+  var PREPARE_COLORS = ['#FF6B6B', '#4FB7FF', '#2ED3A6', '#FFC93C', '#6C4DF6', '#FF6B6B'];
   var MAX_DT_MS = 100;
   var WARM_CAP_MS = 12000;     // longest the Ready screen waits for voice clips
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g7';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g8';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
-  var AUDIO_POOL = 3;          // pooled <audio> elements (countdown words overlap their arming)
+  var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
+  var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
+  var DECODE_PARALLEL = 2;     // clips decoded at once during the loading bar
+  var DECODE_CAP_MS = 5000;    // a decode that takes longer counts as failed (the clip plays through <audio>)
+  var AUDIO_POOL = 1;          // fallback <audio> elements: ONE - this TV stalls when two load or play at once
   var ARM_AHEAD_MS = 1500;     // set src + load() this long before a clip is due
   var QUIET_MS = 150;          // never arm this close to a call-out, a pose start or a hitT
-  var LATENCY_START_MS = 250;  // assumed play() -> sound delay until it has been measured
+  var LATENCY_START_MS = 60;   // fallback path: assumed play() -> sound delay of a loaded clip until measured
   var LATENCY_MAX_MS = 800;
   var FIRST_WORD_WAIT_MS = 700; // the countdown waits at most this long for its first word to load
   var LATENCY_KEEP = 7;        // running median over this many clips
@@ -412,9 +420,12 @@
 
   // ---- loading panel (voice clips warming up before the countdown)
   // Share of warm-up fetches that have finished, ok or not. Nothing to fetch counts as done.
+  // Each clip counts twice: once fetched, once finished (decoded, or failed).
   function warmFraction(w) {
     if (!w || !(w.total > 0)) { return 1; }
-    return clamp(((w.ok || 0) + (w.failed || 0)) / w.total, 0, 1);
+    var done = (w.ok || 0) + (w.failed || 0);
+    var fetched = typeof w.fetched === 'number' ? Math.max(w.fetched, done) : done;
+    return clamp((done + fetched) / (2 * w.total), 0, 1);
   }
 
   // Displayed bar value: eases toward the target and never moves backwards.
@@ -517,7 +528,47 @@
       unlockTries: a.unlockTries || 0,
       latency: Math.round(typeof a.latency === 'number' ? a.latency : LATENCY_START_MS),   // play() is called this early
       armedInTime: a.armedInTime || 0,          // clips that were loaded before their moment
-      fallbacks: a.fallbacks || 0               // clips that had to be loaded at their moment
+      fallbacks: a.fallbacks || 0,              // clips that had to be loaded at their moment
+      path: a.path || 'element',                // 'webaudio' (decoded buffers on an AudioContext) or 'element'
+      ctxState: a.ctxState || 'none'
+    };
+  }
+
+  function cleanText(v, max) {
+    if (typeof v !== 'string' && typeof v !== 'number') { return ''; }
+    // control characters out, runs of space folded
+    return String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').replace(/^ | $/g, '').slice(0, max).replace(/ $/, '');
+  }
+
+  // A 'prepare' message from the phone, with every field checked. Returns { title, env, players } or
+  // null when there is nobody to show. envIds / avatarIds: the ids the renderer knows.
+  function sanitizePrepare(msg, envIds, avatarIds) {
+    if (!msg || typeof msg !== 'object' || !(msg.players instanceof Array)) { return null; }
+    function known(list, v) {
+      if (typeof v !== 'string' || !(list instanceof Array)) { return false; }
+      for (var i = 0; i < list.length; i++) { if (list[i] === v) { return true; } }
+      return false;
+    }
+    var players = [];
+    for (var i = 0; i < msg.players.length && players.length < PREPARE_MAX_PLAYERS; i++) {
+      var p = msg.players[i];
+      if (!p || typeof p !== 'object') { continue; }
+      var name = cleanText(p.name, PREPARE_NAME_MAX);
+      if (!name) { continue; }
+      var out = {
+        id: cleanText(p.id, 24) || ('p' + (players.length + 1)),
+        name: name,
+        color: typeof p.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.color) ? p.color : PREPARE_COLORS[players.length % PREPARE_COLORS.length],
+        kind: p.kind === 'grownup' ? 'grownup' : 'kid'
+      };
+      if (known(avatarIds, p.avatar)) { out.avatar = p.avatar; }
+      players.push(out);
+    }
+    if (!players.length) { return null; }
+    return {
+      title: cleanText(msg.title, 40),
+      env: known(envIds, msg.env) ? msg.env : 'school',
+      players: players
     };
   }
 
@@ -659,7 +710,8 @@
     loadingShown: loadingShown,
     loadingText: loadingText,
     AUDIO_BUILD: AUDIO_BUILD,
-    isValidRecipe: isValidRecipe
+    isValidRecipe: isValidRecipe,
+    sanitizePrepare: sanitizePrepare
   };
 
   if (typeof module !== 'undefined') { module.exports = RunPlayGame; }
@@ -751,6 +803,8 @@
     var extra = null;
     try {
       var q = renderQuality();
+      audio.path = waUsable() ? 'webaudio' : 'element';
+      audio.ctxState = audio.wa.ctx ? String(audio.wa.ctx.state) : 'none';
       extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
     } catch (e) { extra = null; }
     if (extra && app.recId) {
@@ -761,7 +815,9 @@
     if (extra && app.state === 'ready' && app.loading) {
       extra.loading = { shown: !!app.load.shown, pct: Math.round(clamp(app.load.disp, 0, 1) * 100) };
     }
-    var msg = buildStatus(app.state, app.recipe, app.tMs, app.score, extra);
+    var prep = app.state === 'prepare';
+    if (prep && extra && app.prep) { extra.title = app.prep.title; }
+    var msg = buildStatus(app.state, prep ? null : app.recipe, app.tMs, app.score, extra);
     xhrJson('POST', '/api/send', { to: 'parent', msg: msg }, null);
   }
 
@@ -813,6 +869,8 @@
         fullscreen: isFullscreen(),
         video: false,                            // the TV picture is not captured; see CONTRACT.md
         quality: renderQuality(),
+        audioPath: waUsable() ? 'webaudio' : 'element',
+        audioCtx: waInfo(),
         recStartedAt: Date.now()
       });
       log._t0 = perfNow();
@@ -892,6 +950,13 @@
       if (grew && (app.state === 'ready' || app.state === 'playing' || app.state === 'paused')) { sendRunInfo(); }
     } else if (msg.type === 'run') {
       if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true); }
+    } else if (msg.type === 'prepare') {
+      // camera scoring: the runners wait on the TV until the grown-up presses GO on the phone
+      if (app.state === 'idle' || app.state === 'results' || app.state === 'prepare') {
+        var prep = null;
+        try { prep = sanitizePrepare(msg, knownEnvIds(), knownAvatarIds()); } catch (eP) { prep = null; }
+        if (prep) { startPrepare(prep); }
+      }
     } else if (msg.type === 'control') {
       recNote('msg', { msg: 'control', action: String(msg.action || '') });
       if (msg.action === 'pause') { pauseRun(); }
@@ -944,7 +1009,10 @@
     slots: [],                // { n, el, unlocked, gen, state, clip, timer, resume, unlockAt }
     plan: [],                 // cues being prepared / spoken: { seq, k, i, base, at, clips, armed, called, done, schedWall }
     cueSeq: 0, nextCount: 0, nextCallout: 0,
-    unlocked: false, keySeen: false, paused: false,
+    unlocked: false, elUnlocked: false, keySeen: false, paused: false,
+    path: 'element', ctxState: 'none',
+    wa: { ctx: null, broken: false, buffers: {}, sources: [], queue: [], decoding: 0, decoded: 0, decodeFails: 0,
+      pausedByUs: false, resuming: false, pauseAt: 0, keepToken: -1 },
     preloadToken: 0, warmTimer: null, statusTimer: null,
     mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
     lastError: '', lastSrc: '', unlockTries: 0,
@@ -953,6 +1021,263 @@
     runBase: { callouts: 0, started: 0, failed: 0 }
   };
 
+  // ---------------------------------------------------------------- Web Audio (the primary voice path)
+  // Every clip is fetched and decoded into an AudioBuffer during the loading bar. One AudioContext is
+  // resumed inside the user's key press (that is the unlock). A clip is started with start(when) on the
+  // context's own clock about 200 ms ahead, so nothing is loaded or decoded during the run and the
+  // voice lands on its moment. The <audio> element below is only the fallback (no AudioContext, the
+  // context will not run, or a clip that failed to decode).
+  function waClass() {
+    return window.AudioContext || window.webkitAudioContext || null;
+  }
+
+  function waEnsure() {
+    var W = audio.wa;
+    if (W.ctx) { return W.ctx; }
+    if (W.broken) { return null; }
+    var C = waClass();
+    if (!C) { return null; }
+    try {
+      var ctx = new C();
+      if (typeof ctx.decodeAudioData !== 'function' || typeof ctx.createBufferSource !== 'function') { W.broken = true; return null; }
+      W.ctx = ctx;
+      try { ctx.onstatechange = function () { refreshUnlocked(); }; } catch (e1) { /* ignore */ }
+    } catch (e) {
+      W.broken = true;
+      audio.lastError = 'webaudio: ' + describeError(e);
+      return null;
+    }
+    return W.ctx;
+  }
+
+  function waRunning() {
+    var ctx = audio.wa.ctx;
+    return !!ctx && (ctx.state === 'running' || typeof ctx.state === 'undefined');
+  }
+
+  // Running, or suspended only because the run is paused.
+  function waUsable() {
+    return waRunning() || (!!audio.wa.ctx && (audio.wa.pausedByUs || audio.wa.resuming));
+  }
+
+  function waCan(url) {
+    return waUsable() && !!audio.wa.buffers[url];
+  }
+
+  function waOutLat(ctx) {
+    var l = ctx.outputLatency || ctx.baseLatency || 0;
+    if (!(l > 0)) { l = 0; }
+    return l > WA_MAX_OUT_LAT_S ? WA_MAX_OUT_LAT_S : l;
+  }
+
+  function waInfo() {
+    var ctx = audio.wa.ctx;
+    if (!ctx) { return { path: 'element', state: 'none' }; }
+    return {
+      path: waUsable() ? 'webaudio' : 'element', state: String(ctx.state),
+      sampleRate: ctx.sampleRate || 0,
+      baseLatency: typeof ctx.baseLatency === 'number' ? Math.round(ctx.baseLatency * 10000) / 10 : null,       // ms
+      outputLatency: typeof ctx.outputLatency === 'number' ? Math.round(ctx.outputLatency * 10000) / 10 : null, // ms
+      buffers: audio.wa.decoded, decodeFails: audio.wa.decodeFails
+    };
+  }
+
+  function refreshUnlocked() {
+    var path = waUsable() ? 'webaudio' : 'element';
+    if (path !== audio.path) { audio.path = path; statusLater(); }   // the Mac sees a path change at once
+    setUnlocked(waUsable() || audio.elUnlocked);
+  }
+
+  // Inside a key press / click: start (or restart) the context.
+  function waUnlock() {
+    var ctx = waEnsure();
+    var W = audio.wa;
+    if (!ctx || W.pausedByUs) { return; }
+    if (waRunning()) { refreshUnlocked(); return; }
+    try {
+      var p = ctx.resume();
+      if (p && typeof p.then === 'function') {
+        p.then(function () { refreshUnlocked(); }, function (err) {
+          audio.lastError = 'unlock: webaudio ' + describeError(err);
+          statusLater();
+        });
+      }
+    } catch (e) {
+      audio.lastError = 'unlock: webaudio ' + describeError(e);
+    }
+  }
+
+  function cueNote(type, cue, j, extra) {
+    if (!rec) { return; }
+    var d = extra || {};
+    d.k = cue.k; d.i = cue.i; d.j = j;
+    recNote(type, d);
+  }
+
+  function waDrop(item) {
+    var list = audio.wa.sources;
+    for (var n = list.length - 1; n >= 0; n--) {
+      if (list[n] === item) { list.splice(n, 1); }
+    }
+  }
+
+  // The clip has reached its start time on the context clock: count it and log when it was heard.
+  function waNoteStart(item) {
+    if (item.noted) { return; }
+    item.noted = true;
+    audio.started++;
+    if (!rec) { return; }
+    var ctx = audio.wa.ctx;
+    var heard = perfNow() - (ctx.currentTime - item.when - item.outLat) * 1000;   // wall time the sound left the speakers
+    var d = { path: 'webaudio', heardAt: Math.round((heard - rec._t0) * 10) / 10, src: tail(item.url, 40) };
+    if (item.j === 0 && item.cue.schedWall > 0) { d.late = Math.round(heard - item.cue.schedWall); }
+    cueNote('clipStart', item.cue, item.j, d);
+  }
+
+  // Schedules clip j of a cue to be HEARD delayMs from now.
+  function waStart(cue, j, delayMs) {
+    var W = audio.wa;
+    var ctx = W.ctx;
+    var url = sayUrl(cue.clips[j]);
+    var buf = W.buffers[url];
+    var n;
+    for (n = 0; n < audio.slots.length; n++) {     // an <audio> element armed for this cue is not needed
+      var s = audio.slots[n];
+      if (s.clip && s.clip.kind === 'say' && s.clip.cue === cue) { releaseSlot(s, true); }
+    }
+    var outLat = waOutLat(ctx);
+    var now = ctx.currentTime;
+    var when = now + delayMs / 1000 - outLat;
+    if (when < now) { when = now; }
+    var src = ctx.createBufferSource();
+    var item = { src: src, cue: cue, j: j, url: url, when: when, outLat: outLat, noted: false, dead: false };
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.onended = function () {
+      if (item.dead) { return; }
+      item.dead = true;
+      waDrop(item);
+      waNoteStart(item);
+      audio.ended++;
+      cueNote('clipEnd', cue, j, null);
+      cueAdvance(cue, j);
+    };
+    src.start(when);
+    W.sources.push(item);
+    audio.lastSrc = tail(url, 60);
+    if (cue.k === 'callout' && j === 0) {          // a new call-out cuts off an older one still talking
+      for (n = 0; n < W.sources.length; n++) {
+        var o = W.sources[n];
+        if (o !== item && o.cue.k === 'callout' && o.cue.seq < cue.seq) {
+          o.cue.done = true;
+          try { o.src.stop(when); } catch (e) { /* ignore */ }
+        }
+      }
+    }
+    cueNote('clipSched', cue, j, {
+      path: 'webaudio', lead: Math.round(delayMs), ctxNow: Math.round(now * 1000) / 1000, when: Math.round(when * 1000) / 1000,
+      outLat: Math.round(outLat * 1000), dur: Math.round((buf.duration || 0) * 1000), src: tail(url, 40)
+    });
+  }
+
+  function waPoll() {
+    var W = audio.wa;
+    if (!W.sources.length || !W.ctx) { return; }
+    var t = W.ctx.currentTime;
+    for (var n = 0; n < W.sources.length; n++) {
+      if (!W.sources[n].noted && t >= W.sources[n].when) { waNoteStart(W.sources[n]); }
+    }
+  }
+
+  function waStopAll() {
+    var W = audio.wa;
+    var list = W.sources;
+    W.sources = [];
+    for (var n = 0; n < list.length; n++) {
+      list[n].dead = true;
+      try { list[n].src.onended = null; list[n].src.stop(); } catch (e) { /* ignore */ }
+      try { list[n].src.disconnect(); } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function waResumeCtx() {
+    var W = audio.wa;
+    if (!W.ctx) { return; }
+    W.resuming = true;
+    function settled() { W.resuming = false; refreshUnlocked(); }
+    try {
+      var p = W.ctx.resume();
+      if (p && typeof p.then === 'function') { p.then(settled, settled); } else { settled(); }
+    } catch (e) { settled(); }
+  }
+
+  // Pause: freeze the context, so clips already scheduled keep their place on its clock.
+  function waPause() {
+    var W = audio.wa;
+    if (!W.ctx || !waRunning()) { return; }
+    if (typeof W.ctx.suspend !== 'function') { waStopAll(); return; }
+    W.pausedByUs = true;
+    W.pauseAt = perfNow();
+    try {
+      var p = W.ctx.suspend();
+      if (p && typeof p.then === 'function') { p.then(null, function () { /* ignore */ }); }
+    } catch (e) { /* ignore */ }
+  }
+
+  function waResume() {
+    var W = audio.wa;
+    if (!W.pausedByUs) { return; }
+    W.pausedByUs = false;
+    var gap = perfNow() - W.pauseAt;
+    for (var n = 0; n < W.sources.length; n++) {   // clips not heard yet are due that much later
+      if (!W.sources[n].noted && W.sources[n].j === 0) { W.sources[n].cue.schedWall += gap; }
+    }
+    waResumeCtx();
+  }
+
+  // Decodes fetched clips, a couple at a time, during the loading bar.
+  function waDecode(job) {
+    var W = audio.wa;
+    var t0 = perfNow();
+    var over = false;
+    var timer = null;
+    function done(buffer, err) {
+      if (over) { return; }
+      over = true;
+      if (timer) { clearTimeout(timer); }
+      var ms = Math.round(perfNow() - t0);
+      if (job.token === audio.preloadToken || job.token === W.keepToken) {
+        if (buffer) {
+          W.buffers[job.url] = buffer; W.decoded++;
+          recNote('decode', { src: tail(job.url, 40), ms: ms, ok: true, dur: Math.round((buffer.duration || 0) * 1000) });
+        } else {
+          W.decodeFails++;
+          recNote('decode', { src: tail(job.url, 40), ms: ms, ok: false, error: describeError(err || 'decode failed') });
+        }
+      }
+      W.decoding--;
+      job.finish(true);                          // fetched fine either way; without a buffer it plays through <audio>
+      waDecodePump();
+    }
+    timer = setTimeout(function () { done(null, 'decode timeout'); }, DECODE_CAP_MS);
+    try {
+      // old browsers only take callbacks, new ones also return a promise: use both, first answer wins
+      var p = W.ctx.decodeAudioData(job.buf, function (b) { done(b, null); }, function (e) { done(null, e); });
+      if (p && typeof p.then === 'function') { p.then(function (b) { done(b, null); }, function (e) { done(null, e); }); }
+    } catch (e2) {
+      done(null, e2);
+    }
+  }
+
+  function waDecodePump() {
+    var W = audio.wa;
+    while (W.decoding < DECODE_PARALLEL && W.queue.length) {
+      W.decoding++;
+      waDecode(W.queue.shift());
+    }
+  }
+
+  // ---------------------------------------------------------------- <audio> element (the fallback path)
   function ensureSlots() {
     if (audio.slots.length || typeof Audio === 'undefined') { return; }
     for (var n = 0; n < AUDIO_POOL; n++) {
@@ -1033,7 +1358,7 @@
       try { slot.el = new Audio(); } catch (e1) { /* keep the pooled element */ }
     }
     var el = slot.el;
-    var clip = { cue: cue, j: j, kind: kind, ready: false, armAt: perfNow(), callAt: 0, armedInTime: false, started: false };
+    var clip = { cue: cue, j: j, kind: kind, url: url, ready: false, armAt: perfNow(), callAt: 0, armedInTime: false, started: false };
     slot.clip = clip;
     slot.state = 'armed';
     slot.resume = false;
@@ -1096,6 +1421,7 @@
     clip.armedInTime = clip.ready || (clip.callAt - clip.armAt) >= 400;
     slot.state = 'called';
     if (clip.kind === 'say') {
+      try { slot.el.muted = false; slot.el.volume = 1; } catch (eVol) { /* ignore */ }   // never inherit a silent unlock
       if (clip.armedInTime) { audio.armedInTime++; } else { audio.fallbacks++; }
       clipNote('clipPlayCall', clip, { slot: slot.n, lead: Math.round(lead || 0), ready: clip.ready, armedMs: Math.round(clip.callAt - clip.armAt) });
     }
@@ -1109,15 +1435,17 @@
     clip.started = true;
     slot.state = 'playing';
     slot.unlocked = true;
-    setUnlocked(true);
+    audio.elUnlocked = true;
+    refreshUnlocked();
     if (clip.kind !== 'say') { return; }
     var now = perfNow();
     var lat = now - clip.callAt;
     audio.started++;
-    if (clip.armedInTime) { audio.latency = pushLatency(audio.lat, lat); }
+    // countdown words are left out: they follow a busy warm-up and say little about call-outs
+    if (clip.armedInTime && clip.cue.k === 'callout') { audio.latency = pushLatency(audio.lat, lat); }
     var cue = clip.cue;
     if (rec) {
-      var d = { slot: slot.n, lat: Math.round(lat), src: tail(audio.lastSrc, 40) };
+      var d = { path: 'element', slot: slot.n, lat: Math.round(lat), src: tail(clip.url, 40) };
       if (clip.j === 0 && cue.schedWall > 0) { d.late = Math.round(now - cue.schedWall); }
       clipNote('clipStart', clip, d);
     }
@@ -1148,7 +1476,7 @@
       audio.lastError = 'unlock: ' + describeError(err);
       slot.unlockAt = 0;                         // let the next key press retry at once
     }
-    if (name === 'NotAllowedError') { slot.unlocked = false; setUnlocked(false); }
+    if (name === 'NotAllowedError') { slot.unlocked = false; audio.elUnlocked = false; refreshUnlocked(); }
     if (clip.kind !== 'say') { statusLater(); }
     releaseSlot(slot, false);
     if (clip.kind === 'say') { cueAdvance(clip.cue, clip.j); }
@@ -1166,6 +1494,7 @@
 
   // Plays clip j of a cue now: the pre-armed slot if there is one, else arm + play at once.
   function startCueClip(cue, j, lead) {
+    if (waCan(sayUrl(cue.clips[j]))) { waStart(cue, j, lead > 0 ? lead : 0); return; }
     var slot = null;
     for (var n = 0; n < audio.slots.length; n++) {
       var s = audio.slots[n];
@@ -1199,6 +1528,7 @@
   // True while sound is on and the first countdown word is not loaded yet.
   function firstWordPending() {
     if (!audio.unlocked || !audio.slots.length) { return false; }
+    if (waCan(sayUrl(countdownSay(app.recipe)[0]))) { return false; }   // decoded: nothing to wait for
     if (audio.nextCount === 0) { return true; }                 // not even planned yet
     for (var n = 0; n < audio.slots.length; n++) {
       var c = audio.slots[n].clip;
@@ -1212,7 +1542,8 @@
 
   // Called every frame while ready / playing. Cheap: a few comparisons unless something is due.
   function planAudio() {
-    if (!audio.slots.length || audio.paused || !app.recipe) { return; }
+    if (audio.paused || !app.recipe) { return; }
+    waPoll();
     var evs = app.recipe.events;
     var n, cue, u;
     // 1. cues that are coming up
@@ -1257,6 +1588,17 @@
         continue;
       }
       u = cueUntil(cue);
+      if (waCan(sayUrl(cue.clips[0]))) {
+        // decoded clip: put it on the context clock a little ahead; nothing else to do
+        if (u <= WA_AHEAD_MS) {
+          cue.called = true;
+          cue.schedWall = perfNow() + (u > 0 ? u : 0);
+          if (cue.k === 'callout') { audio.callouts++; }
+          waStart(cue, 0, u > 0 ? u : 0);
+        }
+        continue;
+      }
+      if (app.warming && waUsable()) { continue; }           // still decoding: do not touch the element yet
       if (!cue.armed && (app.state !== 'playing' || isQuietMoment(app.recipe, app.tMs))) {
         var slot = idleSlot();
         if (slot) { armSlot(slot, cue, 0, 'say', sayUrl(cue.clips[0]), 1); cue.armed = true; }
@@ -1280,6 +1622,12 @@
       releaseSlot(s, true);
     }
     for (var c = 0; c < audio.plan.length; c++) { audio.plan[c].done = true; }
+    waStopAll();
+    if (audio.wa.pausedByUs) { audio.wa.pausedByUs = false; waResumeCtx(); }
+    audio.wa.buffers = {};                       // decoded clips are only kept for their run
+    audio.wa.queue.length = 0;
+    audio.wa.keepToken = -1;
+    audio.wa.decoded = 0; audio.wa.decodeFails = 0;
     audio.plan.length = 0;
     audio.nextCount = 0;
     audio.nextCallout = 0;
@@ -1290,6 +1638,7 @@
   // because only the (frozen) run clock triggers them.
   function pauseAudio() {
     audio.paused = true;
+    waPause();
     for (var n = 0; n < audio.slots.length; n++) {
       var s = audio.slots[n];
       if ((s.state === 'called' || s.state === 'playing') && s.clip && s.clip.kind === 'say') {
@@ -1309,6 +1658,7 @@
   function resumeAudio() {
     if (!audio.paused) { return; }
     audio.paused = false;
+    waResume();
     for (var n = 0; n < audio.slots.length; n++) {
       if (audio.slots[n].resume) { resumeSlot(audio.slots[n]); }
     }
@@ -1320,6 +1670,7 @@
 
   // Called inside EVERY key press / click until every pooled element has really played once.
   function tryUnlock() {
+    try { waUnlock(); } catch (eWa) { audio.lastError = 'unlock: webaudio ' + describeError(eWa); }
     ensureSlots();
     if (!audio.slots.length) { audio.lastError = 'no Audio support in this browser'; return; }
     var n, s;
@@ -1330,7 +1681,7 @@
       if (s.clip && s.clip.kind === 'say' && (s.state === 'called' || s.state === 'playing')) { talking = true; }
     }
     if (all && audio.unlocked) { return; }
-    if (!audio.unlocked) { audio.unlockTries++; }
+    if (!audio.unlocked && !audio.wa.pausedByUs) { audio.unlockTries++; }
     var now = Date.now();
     var audible = !audio.unlocked && !talking;    // one element says "OK"; the others unlock silently
     for (n = 0; n < audio.slots.length; n++) {
@@ -1396,6 +1747,46 @@
   }
 
   // "Getting ready..." panel with a progress bar, over the countdown bubble (logical 960,360).
+  // "Get ready!" panel of the prepare screen, over the Ready screen's (empty) countdown bubble.
+  function drawPreparePanel() {
+    if (app.state !== 'prepare' || !app.prep) { return; }
+    var c = badge.canvas;
+    if (!c) { return; }
+    if (!badge.ctx) { badge.ctx = c.getContext('2d'); }
+    var g = badge.ctx;
+    if (!g) { return; }
+    var k = Math.min(c.width / 1920, c.height / 1080);
+    var ox = (c.width - 1920 * k) / 2, oy = (c.height - 1080 * k) / 2;
+    function X(v) { return ox + v * k; }
+    function Y(v) { return oy + v * k; }
+    var face = '"Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.lineJoin = 'round';
+    roundRectPath(g, X(410), Y(226), 1100 * k, 258 * k, 48 * k);
+    g.fillStyle = '#1F2140';
+    g.fill();
+    roundRectPath(g, X(410), Y(212), 1100 * k, 258 * k, 48 * k);
+    g.fillStyle = '#FFF8EC';
+    g.fill();
+    g.strokeStyle = '#1F2140';
+    g.lineWidth = Math.max(2, 9 * k);
+    g.stroke();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#6C4DF6';
+    g.font = 'bold ' + Math.max(12, Math.round(92 * k)) + 'px ' + face;
+    g.fillText('Get ready!', X(960), Y(278));
+    g.fillStyle = '#1F2140';
+    g.font = 'bold ' + Math.max(10, Math.round(46 * k)) + 'px ' + face;
+    g.fillText('Starting when your grown-up presses GO', X(960), Y(358));
+    g.font = 'bold ' + Math.max(9, Math.round(36 * k)) + 'px ' + face;
+    g.globalAlpha = 0.7;
+    g.fillText('\u00A1Prep\u00E1rate! Empieza cuando tu adulto pulse GO', X(960), Y(422));
+    g.restore();
+  }
+
   function drawLoadingPanel() {
     if (app.state !== 'ready' || !app.loading || !app.load.shown) { return; }
     var c = badge.canvas;
@@ -1464,7 +1855,7 @@
 
   function noteWarmEnd() {
     var w = audio.warm;                           // cut: stopped before every clip had answered (12 s cap, stop, new run)
-    recNote('warmEnd', { total: w.total, ok: w.ok, failed: w.failed, ms: w.ms, cut: w.ok + w.failed < w.total });
+    recNote('warmEnd', { total: w.total, ok: w.ok, failed: w.failed, ms: w.ms, cut: w.ok + w.failed < w.total, decoded: audio.wa.decoded, decodeFails: audio.wa.decodeFails });
   }
 
   function cancelWarm() {
@@ -1478,10 +1869,13 @@
     cancelWarm();
     var token = audio.preloadToken;
     var urls = sayUrls(recipe);
-    var stats = { total: urls.length, ok: 0, failed: 0, ms: 0 };
+    var stats = { total: urls.length, ok: 0, failed: 0, fetched: 0, ms: 0 };
     audio.warm = stats;
     audio.warmStart = Date.now();
-    recNote('warmStart', { total: urls.length });
+    var W = audio.wa;
+    var useWa = !!waEnsure();                    // decode needs a context; it may still be suspended
+    W.keepToken = token;
+    recNote('warmStart', { total: urls.length, decode: useWa });
     if (!urls.length || typeof XMLHttpRequest === 'undefined') { return; }
     app.warming = true;
     app.warmMs = 0;
@@ -1490,6 +1884,7 @@
     function pump() {
       if (token !== audio.preloadToken || next >= urls.length) { return; }
       var url = urls[next++];
+      var fetched = false;
       var done = false;
       function finish(ok) {
         if (done) { return; }
@@ -1497,25 +1892,63 @@
         if (ok === true) { stats.ok++; } else { stats.failed++; }
         left--;
         if (left <= 0) { finishWarm(token); }
-        else { setTimeout(pump, 0); }
+      }
+      function afterFetch(ok, x) {
+        if (fetched) { return; }
+        fetched = true;
+        stats.fetched++;
+        setTimeout(pump, 0);
+        if (!ok) { finish(false); return; }
+        var buf = null;
+        if (useWa) { try { buf = x.response; } catch (eR) { buf = null; } }
+        if (buf && typeof buf === 'object' && token === audio.preloadToken) {
+          W.queue.push({ url: url, buf: buf, token: token, finish: finish });
+          waDecodePump();
+        } else {
+          finish(true);
+        }
       }
       try {
         var x = new XMLHttpRequest();
         x.open('GET', url, true);
-        x.onerror = function () { finish(false); };
-        x.onabort = function () { finish(false); };
-        x.ontimeout = function () { finish(false); };
+        if (useWa) { try { x.responseType = 'arraybuffer'; } catch (eT) { /* plain fetch still warms the cache */ } }
+        x.onerror = function () { afterFetch(false, x); };
+        x.onabort = function () { afterFetch(false, x); };
+        x.ontimeout = function () { afterFetch(false, x); };
         x.onreadystatechange = function () {
-          if (x.readyState === 4) { finish(x.status >= 200 && x.status < 300); }
+          if (x.readyState === 4) { afterFetch(x.status >= 200 && x.status < 300, x); }
         };
         x.send(null);
-      } catch (e) { finish(false); }
+      } catch (e) { afterFetch(false, null); }
     }
     audio.warmTimer = setTimeout(function () { finishWarm(token); }, WARM_CAP_MS);
     for (var k = 0; k < WARM_PARALLEL; k++) { pump(); }
   }
 
+  function knownEnvIds() {
+    try { return Render && typeof Render.envIds === 'function' ? Render.envIds() : ['school']; } catch (e) { return ['school']; }
+  }
+
+  function knownAvatarIds() {
+    var out = [];
+    try {
+      var list = (Render && Render.AVATARS) || [];
+      for (var i = 0; i < list.length; i++) { if (list[i] && typeof list[i].id === 'string') { out.push(list[i].id); } }
+    } catch (e) { /* none */ }
+    return out;
+  }
+
+  function startPrepare(prep) {
+    cancelWarm();
+    app.loading = false;
+    stopAudio();
+    app.prep = prep;
+    app.prepMs = 0;
+    setState('prepare');
+  }
+
   function startRun(recipe, record) {
+    app.prep = null;
     stopAudio();
     if (rec) { endRecording('replaced'); }
     app.lastRecord = !!record;
@@ -1571,10 +2004,13 @@
       recNote('control', { action: 'stop' });
       goIdle();
       endRecording('stopped');
+    } else if (app.state === 'prepare') {
+      goIdle();
     }
   }
 
   function goIdle() {
+    app.prep = null;
     cancelWarm();
     app.loading = false;
     stopAudio();
@@ -1596,7 +2032,7 @@
     var firstKey = !audio.keySeen;
     audio.keySeen = true;
     try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
-    var inRun = app.state === 'ready' || app.state === 'playing' || app.state === 'paused';
+    var inRun = app.state === 'ready' || app.state === 'playing' || app.state === 'paused' || app.state === 'prepare';
     if (firstKey) {
       // the first key press only turns sound on (plus the ?demo=1 shortcut)
       if (app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
@@ -1628,6 +2064,16 @@
     if (!(dt > 0)) { dt = 0; }
     if (dt > MAX_DT_MS) { dt = MAX_DT_MS; }
 
+    if (app.state === 'prepare') {
+      app.prepMs += dt;
+      if (app.prepMs >= PREPARE_MS || !app.prep) { goIdle(); }
+      else {
+        // the renderer's Ready screen without a number; drawPreparePanel() covers the empty bubble
+        Render.drawReady({ title: app.prep.title, env: app.prep.env, players: app.prep.players, count: '' });
+        return;
+      }
+    }
+
     if (app.state === 'ready') {
       if (app.loading) {
         // clips still loading: keep the countdown clock at zero (the panel covers the "3")
@@ -1654,7 +2100,11 @@
           L.waitMs = (L.waitMs || 0) + dt;
           if (L.waitMs < FIRST_WORD_WAIT_MS) { app.loading = true; }
         }
-        if (!app.loading) { app.readyMs = audio.unlocked && audio.slots.length ? -audio.latency : 0; }
+        if (!app.loading) {
+          var viaWa = waCan(sayUrl(countdownSay(app.recipe)[0]));
+          app.readyMs = viaWa ? -WA_AHEAD_MS : (audio.unlocked && audio.slots.length ? -audio.latency : 0);
+          recNote('audioCtx', waInfo());
+        }
         app.statusMs += dt;
         if (L.shown !== wasShown || app.statusMs >= 1000 || (!app.loading && L.shown)) { sendStatus(); }
       } else {
@@ -1745,6 +2195,7 @@
     app.drawMs = 0;
     try { tick(Date.now()); } catch (e) { noteError(e); }
     try { drawLoadingPanel(); } catch (e3) { /* never break the loop over the overlay */ }
+    try { drawPreparePanel(); } catch (e4) { /* same */ }
     try { drawSoundBadge(); } catch (e2) { /* the badge is a nicety */ }
     if (rec && p0) {                             // one row of numbers per frame, no allocation
       recFrame(rec, p0 - rec._t0, p0 - rec._lastP, app.drawMs, perfNow() - p0,
@@ -1808,6 +2259,7 @@
 
   RunPlayGame._app = app;                        // for debugging from the console
   RunPlayGame._onMessage = onMessage;
+  RunPlayGame._audio = audio;
 
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', boot, false); }
   else { boot(); }
