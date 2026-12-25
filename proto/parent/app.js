@@ -816,7 +816,7 @@
       var what = h('span', { 'class': 'what', style: 'display:block', text: '' });
       var score = h('span', { 'class': 'score', style: 'display:block', text: '' });
       var b = btn('judge', { 'data-judge': s.id, onclick: function () { judge(s.id); } }, [
-        avatar({ name: s.name, color: colorFor(s.id) }),
+        avatar({ name: s.name, color: colorFor(s.id), avatar: (byId(s.id) || {}).avatar }),
         h('span', { 'class': 'txt' }, [what, score]),
         h('span', { 'class': 'oopsmark', text: '✗' })
       ]);
@@ -869,7 +869,7 @@
     ]));
     scoresOf(st).forEach(function (s) {
       m.appendChild(h('div', { 'class': 'card resrow' }, [
-        avatar({ name: s.name, color: colorFor(s.id) }),
+        avatar({ name: s.name, color: colorFor(s.id), avatar: (byId(s.id) || {}).avatar }),
         h('span', { 'class': 'nm', text: s.name }),
         h('span', { style: 'text-align:right' }, [
           h('span', { 'class': 'stars', style: 'display:block', text: '★ ' + (Number(s.stars) || 0) }),
