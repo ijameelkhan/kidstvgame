@@ -72,6 +72,18 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
   clamped to 12, colours must be `#rrggbb` (else a default), at most 6 players, title 40 chars; no valid player → ignored.
   `run` replaces it at once; `control stop`, the remote's Back, or 3 minutes without a run → home screen.
   While waiting, `status.state` is `"prepare"` (with `title`, no scores).
+- phone → tv: `run` may carry `"camera": true` beside `record` (missing = false): the run uses camera scoring. Only then
+  does the TV also load one praise clip per player ("Great job, Aisha!" / "¡Muy bien, Aisha!" in the run language) and add
+  `cheers` (real moves seen) to every entry of `status.scores`.
+- phone → tv: `{ "type": "cheer", "playerId": "p1", "move": "jump"|"duck"|"left"|"right" }` — the phone camera SAW that
+  child really do the called move. Only while playing; `playerId` must be a player of the recipe and `move` one of the
+  four; at most one cheer per player per call-out (the latest call-out that has started) and at most 3 cheers in any
+  second; anything else is ignored. Effect: ~900 ms burst of stars around that runner and a pop ("Great jump!") above
+  their name (`frame.players[i].cheer = { t: 0..1, text }` → `RunPlayRender`), `cheers` +1. Voice praise is played
+  (Web Audio only) only when the run has `camera: true`, nothing is talking or scheduled, no call-out starts within
+  1.5 s (or the clip's length), and the last praise was more than 6 s ago; it never delays or cuts a call-out.
+  Run log: `cheer {playerId, move, runT, applied}`; a spoken praise shows as `clipSched`/`clipStart`/`clipEnd` with `k:'praise'`.
+  `/tv/?demo=1`: keys 1–3 send a cheer for runner 1–3; `/tv/render-demo.html` has a "cheer" scene.
 - Mac → tv: `{ "type": "quality", "scale": 0.75, "desync": false }` — picture quality for a slow TV. The TV calls
   `RunPlayRender.setQuality({ scale, desync, save: true })`; if that returns true (the saved setting changed) the page
   reloads to apply it. A renderer without `setQuality`, or one that throws, leaves the page untouched.

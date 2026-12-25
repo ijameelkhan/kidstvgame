@@ -115,7 +115,7 @@ FakeCtx.prototype.decodeAudioData = function (buf, ok, err) {
 };
 FakeCtx.prototype.createBufferSource = function () {
   var ctx = this;
-  var s = { buffer: null, when: null, stopAt: null, over: false, heard: false, onended: null,
+  var s = { buffer: null, when: null, stopAt: null, over: false, heard: false, onended: null, bornAt: now,
     connect: function () {}, disconnect: function () {},
     start: function (when) { s.when = Math.max(when || 0, ctx.currentTime); },
     stop: function (when) {
@@ -791,6 +791,101 @@ async function toIdle() {
   });
   assert.strictEqual(app.errorCount, 1, 'nothing thrown into the frame loop (the one error is the deliberate setQuality throw)');
   ok('prepare: hostile fields are clamped, replaced or ignored');
+
+  // =================================================================== cheer (camera saw a real move)
+  await toIdle();
+  function recipe2() {
+    var r = recipe();
+    r.players.push({ id: 'p2', name: 'Zayn', color: '#4FB7FF', kind: 'kid', mode: 'play', lang: 'en', level: 2, lessons: [] });
+    return r;
+  }
+  function cheerOf(id) { var f = last(calls.play); var q = f.players.filter(function (x) { return x.id === id; })[0]; return q ? q.cheer : undefined; }
+  function praiseHeard(from) { return walog.filter(function (e) { return e.type === 'heard' && e.wall >= from && /^Great job/.test(word(e.url)); }); }
+  function praiseSched(from) { return ctxs[0].sources.filter(function (x) { return /Great%20job/.test(x.buffer.url) && x.bornAt >= from; }); }
+
+  // a normal run loads nothing extra and never praises
+  fetchFrom = warmUrls.length;
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' });
+  assert.strictEqual(app.state, 'idle', 'a cheer outside a run is ignored');
+  msg({ type: 'run', recipe: recipe2() });
+  await until(function () { return app.state === 'playing' && app.tMs >= 6000; }, 20000);
+  assert.strictEqual(warmUrls.length - fetchFrom, 12, 'no praise clips fetched when camera is false');
+  var noCam = now;
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' });
+  await advance(300);
+  assert.ok(cheerOf('p1'), 'the visual still shows');
+  assert.ok(!('cheers' in lastStatus().scores[0]));
+  await advance(1500);
+  assert.strictEqual(praiseHeard(noCam).length, 0, 'no voice praise without camera scoring');
+  ok('cheer: a run without camera scoring loads nothing extra');
+
+  // camera run, recorded
+  await toIdle();
+  uploads.length = 0; fetchFrom = warmUrls.length; walog.length = 0;
+  var camFrom = now;
+  msg({ type: 'run', recipe: recipe2(), record: true, camera: true });
+  await until(function () { return app.state === 'playing' && app.tMs >= 3000; }, 20000);
+  assert.strictEqual(warmUrls.length - fetchFrom, 14, 'one praise clip per player');
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' }); await advance(60);
+  assert.strictEqual(cheerOf('p1'), undefined, 'no call-out on screen: ignored');
+  await until(function () { return app.tMs >= 6000; });               // call-out 1 has finished talking (4000..5800)
+  var callsBefore = walog.filter(function (e) { return e.type === 'stopped'; }).length;
+  msg({ type: 'cheer', playerId: 'nobody', move: 'jump' });
+  msg({ type: 'cheer', playerId: 'p1', move: 'somersault' });
+  msg({ type: 'cheer', playerId: { toString: function () { throw new Error('x'); } }, move: 'jump' });
+  msg({ type: 'cheer' });
+  await advance(60);
+  assert.strictEqual(cheerOf('p1'), undefined, 'unknown player / move ignored');
+  var c1 = now;
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' });
+  await advance(100);
+  assert.deepStrictEqual([cheerOf('p1').text, cheerOf('p1').t > 0 && cheerOf('p1').t < 0.3], ['Great jump!', true]);
+  assert.strictEqual(cheerOf('p2'), undefined, 'only that runner celebrates');
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' });               // same call-out again: ignored
+  await advance(1000);
+  assert.strictEqual(cheerOf('p1'), undefined, 'celebration over after 900 ms, the repeat did not restart it');
+  assert.strictEqual(praiseHeard(c1).length, 1, '"Great job, Aisha!" is spoken');
+  assert.strictEqual(word(praiseHeard(c1)[0].url), 'Great job, Aisha!');
+  assert.ok(praiseHeard(c1)[0].wall - c1 <= 120, 'at once');
+  await until(function () { return lastStatus().scores[0].cheers === 1; }, 2000);
+  assert.deepStrictEqual(lastStatus().scores.map(function (x) { return x.cheers; }), [1, 0]);
+  // p2 cheers 1 s later: visual yes, voice no (last praise < 6 s ago)
+  var c2 = now;
+  msg({ type: 'cheer', playerId: 'p2', move: 'jump' }); await advance(200);
+  assert.ok(cheerOf('p2'));
+  await advance(1200);
+  assert.strictEqual(praiseHeard(c2).length, 0, 'not two praises within 6 s');
+  // 1 s before the next call-out (t = 15000): visual yes, voice no
+  await until(function () { return app.tMs >= 14000; });
+  var c3 = now;
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' }); await advance(200);
+  assert.ok(cheerOf('p1'));
+  // while that call-out is talking: voice no
+  await until(function () { return app.tMs >= 15300; });
+  msg({ type: 'cheer', playerId: 'p2', move: 'jump' }); await advance(200);
+  assert.ok(cheerOf('p2'));
+  await until(function () { return app.tMs >= 17200; });
+  assert.strictEqual(praiseHeard(c3).length, 0, 'never just before or over a call-out');
+  assert.strictEqual(walog.filter(function (e) { return e.type === 'stopped'; }).length, callsBefore, 'no call-out was cut');
+  var heard3 = walog.filter(function (e) { return e.type === 'heard' && word(e.url) === 'three'; });
+  assert.strictEqual(heard3.length, 1, 'the call-out itself was spoken');
+  // paused: ignored
+  msg({ type: 'control', action: 'pause' }); await advance(60);
+  var cheersNow = app.score.cheers.p1;
+  msg({ type: 'cheer', playerId: 'p1', move: 'jump' }); await advance(60);
+  assert.strictEqual(app.score.cheers.p1, cheersNow, 'ignored while paused');
+  msg({ type: 'control', action: 'resume' });
+  await until(function () { return app.state === 'results'; }, 60000);
+  await advance(800);
+  saved = JSON.parse(uploads[0].body);
+  var ch = saved.events.filter(function (e) { return e.type === 'cheer'; });
+  assert.deepStrictEqual(ch.filter(function (e) { return e.applied; }).map(function (e) { return [e.playerId, e.move, Math.round(e.runT / 1000)]; }),
+    [['p1', 'jump', 6], ['p2', 'jump', 7], ['p1', 'jump', 14], ['p2', 'jump', 15]]);
+  assert.ok(ch.filter(function (e) { return !e.applied; }).length >= 5, 'ignored cheers are logged as not applied');
+  assert.strictEqual(saved.events.filter(function (e) { return e.type === 'clipSched' && e.k === 'praise'; }).length, 1);
+  assert.deepStrictEqual(lastStatus().scores.map(function (x) { return x.cheers; }), [2, 2], 'results status carries the real moves');
+  assert.strictEqual(app.errorCount, 1);
+  ok('cheer: celebration on that runner, one praise at a quiet moment, never over a call-out, logged and counted');
 
   console.log('\nwiring test passed');
   process.exit(0);

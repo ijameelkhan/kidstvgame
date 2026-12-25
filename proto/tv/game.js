@@ -27,6 +27,15 @@
   var MAX_HEARTS = 3;
   var READY_STEP_MS = 1000;
   var RESULTS_MS = 20000;
+  var CHEER_MS = 900;          // length of a "real move" celebration
+  var CHEER_PER_SEC = 3;       // at most this many cheers in any second, all players together
+  var CHEER_MOVES = { jump: 1, duck: 1, left: 1, right: 1 };
+  var CHEER_TEXT = {
+    en: { jump: 'Great jump!', duck: 'Great duck!', left: 'Great move!', right: 'Great move!' },
+    es: { jump: '\u00A1Gran salto!', duck: '\u00A1Bien abajo!', left: '\u00A1Muy bien!', right: '\u00A1Muy bien!' }
+  };
+  var PRAISE_GAP_MS = 6000;    // at least this long between two spoken praises
+  var PRAISE_CLEAR_MS = 1500;  // and never within this long of the next call-out
   var PREPARE_MS = 180000;     // a 'prepare' screen with no run goes home after this long
   var PREPARE_MAX_PLAYERS = 6;
   var PREPARE_NAME_MAX = 12;   // same limit as the phone and the recipe
@@ -36,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g8';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g9';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -108,6 +117,11 @@
       nextEvent: 0,          // first event not scored yet
       events: [],            // per event index: { pid: { result: 'star'|'oops'|null, judged: bool } }
       flash: {},             // pid -> { fromMs, untilMs } judged "Oops!" mark
+      camera: false,         // run started with camera scoring: scores carry `cheers`
+      cheers: {},            // pid -> real moves seen by the phone camera
+      cheerEv: {},           // pid -> index of the call-out last cheered (one cheer per call-out)
+      cheerFx: {},           // pid -> { fromMs, untilMs, text } celebration being shown
+      cheerTimes: [],        // run times of the latest cheers (rate cap)
       paused: false,
       wallMs: null
     };
@@ -191,13 +205,58 @@
     var ps = recipePlayers(recipe);
     var out = [];
     for (var i = 0; i < ps.length; i++) {
-      out.push({
+      var row = {
         id: ps[i].id, name: ps[i].name,
         stars: (state && state.stars[ps[i].id]) || 0,
         oops: (state && state.oops[ps[i].id]) || 0
-      });
+      };
+      if (state && state.camera) { row.cheers = (state.cheers && state.cheers[ps[i].id]) || 0; }
+      out.push(row);
     }
     return out;
+  }
+
+  function runLang(recipe) {
+    var cd = countdownSay(recipe);
+    return cd.length && cd[0].lang === 'es' ? 'es' : 'en';
+  }
+
+  // The spoken praise for one player, in the run's language.
+  function praiseSay(recipe, player) {
+    var es = runLang(recipe) === 'es';
+    var name = String((player && player.name) || '');
+    return { lang: es ? 'es' : 'en', text: es ? '\u00A1Muy bien, ' + name + '!' : 'Great job, ' + name + '!' };
+  }
+
+  // Index of the latest call-out that has started by tMs, or -1.
+  function lastCalledIndex(recipe, tMs) {
+    var evs = recipeEvents(recipe);
+    var idx = -1;
+    for (var i = 0; i < evs.length && evs[i].t <= tMs; i++) { idx = i; }
+    return idx;
+  }
+
+  // The phone camera saw `playerId` really do `move`. Pure: returns true when it counts (and marks the
+  // celebration in `state`); false for an unknown player or move, a second cheer for the same player on
+  // the same call-out, no call-out yet, or more than CHEER_PER_SEC cheers within a second.
+  function applyCheer(recipe, state, playerId, move, tMs) {
+    if (!state || typeof playerId !== 'string' || typeof move !== 'string') { return false; }
+    if (!Object.prototype.hasOwnProperty.call(CHEER_MOVES, move)) { return false; }
+    var ps = recipePlayers(recipe);
+    var found = false;
+    for (var i = 0; i < ps.length; i++) { if (ps[i].id === playerId) { found = true; } }
+    if (!found) { return false; }
+    var idx = lastCalledIndex(recipe, tMs);      // the phone's message may arrive a little after the move
+    if (idx < 0) { return false; }
+    if (state.cheerEv[playerId] === idx) { return false; }
+    var times = state.cheerTimes;
+    while (times.length && (tMs - times[0] >= 1000 || times[0] > tMs)) { times.shift(); }
+    if (times.length >= CHEER_PER_SEC) { return false; }
+    times.push(tMs);
+    state.cheerEv[playerId] = idx;
+    state.cheers[playerId] = (state.cheers[playerId] || 0) + 1;
+    state.cheerFx[playerId] = { fromMs: tMs, untilMs: tMs + CHEER_MS, text: CHEER_TEXT[runLang(recipe)][move] };
+    return true;
   }
 
   function buildStatus(appState, recipe, tMs, state, extra) {
@@ -313,6 +372,10 @@
         if (ev.type === 'question') { applyQuestionEvent(fp, ev, rel, targeted, funny); }
         else { applyMoveEvent(fp, ev, rel, targeted, funny); }
       }
+      var cf = st && st.cheerFx ? st.cheerFx[p.id] : null;
+      if (cf && tMs >= cf.fromMs && tMs < cf.untilMs) {
+        fp.cheer = { t: (tMs - cf.fromMs) / (cf.untilMs - cf.fromMs), text: cf.text };
+      }
       var fl = st && st.flash ? st.flash[p.id] : null;
       if (fl && tMs >= fl.fromMs && tMs < fl.untilMs) {
         fp.mark = 'oops';
@@ -399,7 +462,7 @@
     return out;
   }
 
-  function sayUrls(recipe) {
+  function sayUrls(recipe, camera) {
     var urls = [];
     var seen = {};
     var evs = recipeEvents(recipe);
@@ -413,6 +476,13 @@
       for (var j = 0; j < say.length; j++) {
         var u = sayUrl(say[j]);
         if (!seen[u]) { seen[u] = true; urls.push(u); }
+      }
+    }
+    if (camera === true) {                         // praise clips: only for runs with camera scoring
+      var ps = recipePlayers(recipe);
+      for (var k = 0; k < ps.length && k < 3; k++) {
+        var pu = sayUrl(praiseSay(recipe, ps[k]));
+        if (!seen[pu]) { seen[pu] = true; urls.push(pu); }
       }
     }
     return urls;
@@ -711,6 +781,8 @@
     loadingText: loadingText,
     AUDIO_BUILD: AUDIO_BUILD,
     isValidRecipe: isValidRecipe,
+    applyCheer: applyCheer,
+    praiseSay: praiseSay,
     sanitizePrepare: sanitizePrepare
   };
 
@@ -949,7 +1021,9 @@
       app.phoneConnected = parents > 0;
       if (grew && (app.state === 'ready' || app.state === 'playing' || app.state === 'paused')) { sendRunInfo(); }
     } else if (msg.type === 'run') {
-      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true); }
+      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true, msg.camera === true); }
+    } else if (msg.type === 'cheer') {
+      onCheer(msg.playerId, msg.move);
     } else if (msg.type === 'prepare') {
       // camera scoring: the runners wait on the TV until the grown-up presses GO on the phone
       if (app.state === 'idle' || app.state === 'results' || app.state === 'prepare') {
@@ -1016,6 +1090,7 @@
     preloadToken: 0, warmTimer: null, statusTimer: null,
     mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
     lastError: '', lastSrc: '', unlockTries: 0,
+    praiseAt: 0, praises: 0,
     lat: [], latency: LATENCY_START_MS, armedInTime: 0, fallbacks: 0,
     warm: { total: 0, ok: 0, failed: 0, ms: 0 }, warmStart: 0,
     runBase: { callouts: 0, started: 0, failed: 0 }
@@ -1165,10 +1240,10 @@
     src.start(when);
     W.sources.push(item);
     audio.lastSrc = tail(url, 60);
-    if (cue.k === 'callout' && j === 0) {          // a new call-out cuts off an older one still talking
+    if (cue.k === 'callout' && j === 0) {          // a new call-out cuts off an older one (or a praise) still talking
       for (n = 0; n < W.sources.length; n++) {
         var o = W.sources[n];
-        if (o !== item && o.cue.k === 'callout' && o.cue.seq < cue.seq) {
+        if (o !== item && (o.cue.k === 'callout' || o.cue.k === 'praise') && o.cue.seq < cue.seq) {
           o.cue.done = true;
           try { o.src.stop(when); } catch (e) { /* ignore */ }
         }
@@ -1868,7 +1943,7 @@
   function warmAudio(recipe) {
     cancelWarm();
     var token = audio.preloadToken;
-    var urls = sayUrls(recipe);
+    var urls = sayUrls(recipe, app.camera);
     var stats = { total: urls.length, ok: 0, failed: 0, fetched: 0, ms: 0 };
     audio.warm = stats;
     audio.warmStart = Date.now();
@@ -1947,14 +2022,52 @@
     setState('prepare');
   }
 
-  function startRun(recipe, record) {
+  // The phone camera saw a tagged child really do the called move.
+  function onCheer(playerId, move) {
+    if (app.state !== 'playing' || !app.recipe || !app.score) { return; }
+    var okCheer = false;
+    try { okCheer = applyCheer(app.recipe, app.score, playerId, move, app.tMs); } catch (e) { okCheer = false; }
+    recNote('cheer', { playerId: cleanText(playerId, 24), move: cleanText(move, 8), runT: Math.round(app.tMs), applied: okCheer });
+    if (okCheer) { try { tryPraise(playerId); } catch (e2) { noteError(e2); } }
+  }
+
+  // "Great job, Aisha!" - only through Web Audio, only when nothing is talking or about to, and rarely.
+  function tryPraise(playerId) {
+    if (!app.camera || audio.paused) { return false; }
+    var W = audio.wa;
+    var nowP = perfNow();
+    if (audio.praiseAt && nowP - audio.praiseAt < PRAISE_GAP_MS) { return false; }
+    var ps = app.recipe.players, player = null, n;
+    for (n = 0; n < ps.length; n++) { if (ps[n].id === playerId) { player = ps[n]; } }
+    if (!player) { return false; }
+    var clip = praiseSay(app.recipe, player);
+    var url = sayUrl(clip);
+    if (!waCan(url) || !waRunning() || W.sources.length) { return false; }
+    for (n = 0; n < audio.slots.length; n++) { if (audio.slots[n].state !== 'idle') { return false; } }
+    for (n = 0; n < audio.plan.length; n++) { if (!audio.plan[n].done) { return false; } }
+    var clear = Math.max(PRAISE_CLEAR_MS, (W.buffers[url].duration || 0) * 1000 + 250);
+    var evs = app.recipe.events;
+    for (n = 0; n < evs.length; n++) {
+      if (evs[n].t > app.tMs - 50 && evs[n].t <= app.tMs + clear) { return false; }   // a call-out is coming
+    }
+    audio.praiseAt = nowP;
+    audio.praises++;
+    waStart({ seq: ++audio.cueSeq, k: 'praise', i: 0, clips: [clip], done: false, schedWall: 0, pendingNext: -1, armNext: -1 }, 0, 0);
+    return true;
+  }
+
+  function startRun(recipe, record, camera) {
     app.prep = null;
+    app.camera = camera === true;
+    app.lastCamera = app.camera;
+    audio.praiseAt = 0;
     stopAudio();
     if (rec) { endRecording('replaced'); }
     app.lastRecord = !!record;
     if (record) { beginRecording(recipe); } else { app.recId = ''; app.recSaved = null; app.recError = ''; }
     app.recipe = recipe;
     app.score = createState(recipe);
+    app.score.camera = app.camera;
     app.tMs = 0;
     app.readyMs = 0;
     app.saidIndex = -1;
@@ -1971,7 +2084,7 @@
     try {
       var R = window.RunPlayRecipe;
       var recipe = R.build(R.defaultSettings());
-      if (isValidRecipe(recipe)) { startRun(recipe, false); }
+      if (isValidRecipe(recipe)) { startRun(recipe, false, true); }   // demo: cheers can be tried with keys 1-3
     } catch (e) { noteError(e); }
   }
 
@@ -2020,7 +2133,7 @@
   // ---------------------------------------------------------------- input
   function onEnter() {
     if (app.state === 'idle') {
-      if (app.recipe) { startRun(app.recipe, app.lastRecord); }
+      if (app.recipe) { startRun(app.recipe, app.lastRecord, app.lastCamera); }
       else { startDemo(); }
     } else if (app.state === 'results') {
       goIdle();
@@ -2043,6 +2156,12 @@
       onEnter();
     } else if (code === 10009) {
       if (inRun) { if (e.preventDefault) { e.preventDefault(); } stopRun(); }
+    } else if (app.demo && code >= 49 && code <= 51) {
+      // demo only: keys 1-3 stand in for the camera seeing that runner do the called move
+      if (app.state === 'playing' && app.recipe && app.recipe.players[code - 49]) {
+        var evD = app.recipe.events[lastCalledIndex(app.recipe, app.tMs)];
+        onCheer(app.recipe.players[code - 49].id, (evD && CHEER_MOVES[evD.move]) ? evD.move : 'jump');
+      }
     } else if (code === 32 || code === 80) {
       if (e.preventDefault) { e.preventDefault(); }
       if (app.state === 'playing') { pauseRun(); }
@@ -2217,6 +2336,7 @@
     Render = window.RunPlayRender;
     var search = String(window.location.search || '');
     app.demoPending = /[?&]demo=1(&|$)/.test(search);
+    app.demo = app.demoPending;
     app.debug = /[?&]debug=1(&|$)/.test(search);
     app.parentUrl = window.location.protocol + '//' + window.location.host + '/parent/';
 

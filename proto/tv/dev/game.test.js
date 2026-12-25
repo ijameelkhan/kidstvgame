@@ -599,6 +599,46 @@ test('sanitizePrepare: every field is checked', function () {
   assert.strictEqual(G.sanitizePrepare({ players: eight }, envs, avs).players.length, 6);
 });
 
+test('cheer: valid once per player per call-out, capped per second, shown for 900 ms, counted when camera is on', function () {
+  function P(id) { return { id: id, name: id.toUpperCase(), color: '#FF6B6B', kind: 'kid', mode: 'play', lang: 'en', level: 1, lessons: [] }; }
+  function E(t) { return { t: t, hitT: t + 3000, type: 'move', target: 'all', move: 'jump', banner: { top: '', main: 'JUMP', sub: '' }, say: [], funnyOops: [], trick: false }; }
+  var r = { v: 1, title: 'T', env: 'school', durationMs: 30000, players: [P('a'), P('b'), P('c'), P('d')], events: [E(2000), E(8000)] };
+  var st = G.createState(r);
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'jump', 1000), false, 'no call-out on screen yet');
+  assert.strictEqual(G.applyCheer(r, st, 'zz', 'jump', 4000), false, 'unknown player');
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'fly', 4000), false, 'unknown move');
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'constructor', 4000), false);
+  assert.strictEqual(G.applyCheer(r, st, { id: 'a' }, 'jump', 4000), false);
+  assert.strictEqual(G.applyCheer(r, null, 'a', 'jump', 4000), false);
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'jump', 4000), true);
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'duck', 4300), false, 'one cheer per player per call-out');
+  assert.strictEqual(G.applyCheer(r, st, 'b', 'duck', 4100), true);
+  assert.strictEqual(G.applyCheer(r, st, 'c', 'left', 4200), true);
+  assert.strictEqual(G.applyCheer(r, st, 'd', 'right', 4300), false, 'at most three in a second');
+  assert.strictEqual(G.applyCheer(r, st, 'd', 'right', 5050), true, 'allowed again once the second has passed');
+  assert.strictEqual(G.applyCheer(r, st, 'a', 'jump', 9000), true, 'next call-out: again');
+  assert.deepStrictEqual(st.cheers, { a: 2, b: 1, c: 1, d: 1 });
+  var f = G.computeFrame(r, 9450, st);
+  assert.deepStrictEqual(f.players[0].cheer, { t: 0.5, text: 'Great jump!' });
+  assert.ok(!('cheer' in f.players[1]), 'only that runner celebrates');
+  assert.ok(!('cheer' in G.computeFrame(r, 9900, st).players[0]), 'over after 900 ms');
+  assert.ok(!('cheers' in G.buildStatus('playing', r, 9000, st).scores[0]), 'no cheers field without camera scoring');
+  st.camera = true;
+  assert.deepStrictEqual(G.buildStatus('playing', r, 9000, st).scores.map(function (s) { return s.cheers; }), [2, 1, 1, 1]);
+  // language and praise clips
+  r.lang = 'es';
+  var st2 = G.createState(r);
+  G.applyCheer(r, st2, 'b', 'jump', 4000);
+  assert.strictEqual(st2.cheerFx.b.text, '\u00A1Gran salto!');
+  assert.deepStrictEqual(G.praiseSay(r, r.players[0]), { lang: 'es', text: '\u00A1Muy bien, A!' });
+  r.lang = 'both';
+  assert.deepStrictEqual(G.praiseSay(r, r.players[1]), { lang: 'en', text: 'Great job, B!' });
+  var plain = G.sayUrls(r), cam = G.sayUrls(r, true);
+  assert.strictEqual(plain.length, 4, 'nothing extra without camera scoring');
+  assert.deepStrictEqual(cam.slice(4), ['A', 'B', 'C'].map(function (n) { return '/api/say?lang=en&text=' + encodeURIComponent('Great job, ' + n + '!'); }));
+  assert.deepStrictEqual(G.sayUrls(r, 'yes'), plain, 'only a real true turns it on');
+});
+
 // ---------------------------------------------------------------- run log recorder
 test('recording id: generated ids are valid, junk is rejected', function () {
   var id = G.makeRecId(new Date(2026, 11, 25, 23, 5, 9).getTime(), 0.5);

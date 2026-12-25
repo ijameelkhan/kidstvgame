@@ -981,6 +981,31 @@
     } else if (p.mark === 'ok') {
       tick(g, tx + w / 2 + 34, tagY, 26);
     }
+    if (p.cheer) { drawCheer(g, p.cheer, idx, cx + dx, ground, tx, tagY, lk.color); }
+  }
+
+  /* "Celebrate a real move": a ring of stars bursting out around one runner and a small pop
+     ("Great jump!") rising above the name tag, in the player's colour.
+     cheer = { t: 0..1 through the ~900 ms celebration, text: '' }. Eight stars, one pill, one text. */
+  function drawCheer(g, cheer, idx, cx, ground, tx, tagY, color) {
+    var t = clamp(Number(cheer.t) || 0, 0, 1);
+    var out = 1 - (1 - t) * (1 - t);                    // fast out, slowing
+    var a = t < 0.65 ? 1 : (1 - t) / 0.35;
+    var cy = ground - 230;
+    var r = 100 + 190 * out, sz = 30 - 12 * t, i, ang;
+    g.globalAlpha = a;
+    for (i = 0; i < 8; i++) {
+      ang = i * Math.PI / 4 + idx * 0.6 + t * 0.9;
+      star(g, cx + Math.cos(ang) * r, cy + Math.sin(ang) * r * 0.82, sz, i % 3 === 0 ? '#fff' : (i % 3 === 1 ? YEL : color), 5);
+    }
+    var label = String(cheer.text || '+1');
+    var grow = t < 0.15 ? 0.6 + 0.4 * (t / 0.15) : 1;   // pops in
+    var size = Math.round(42 * grow);
+    var pw = tw(g, label, size) + 52 * grow, ph = 66 * grow;
+    var px = clamp(tx, pw / 2 + 10, W - pw / 2 - 10), py = tagY - 74 - 46 * out;
+    box(g, px - pw / 2, py - ph / 2, pw, ph, ph / 2, '#fff', 6);
+    text(g, label, px, py, size, color);
+    g.globalAlpha = 1;
   }
 
   function drawRunners(g, players, ground, timeMs, tags) {

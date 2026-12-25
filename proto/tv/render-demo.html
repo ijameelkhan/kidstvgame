@@ -152,6 +152,10 @@ var ENV_FILES = [
     ['poses: cheer / oops / tick marks', play('playground', function () {
         return three({ pose: 'cheer', mark: 'ok' }, { pose: 'oops', mark: 'oops' }, { pose: 'cheer', mark: 'ok' });
       }, function () { return { hud: hud(0.95, 1) }; }), 0.5],
+    ['cheer: a real move seen by the camera', play('playground', function (u) {
+        var c = (u * 3) % 1;
+        return three({ pose: 'jump', poseT: 0.5, cheer: { t: c, text: 'Great jump!' } }, null, { cheer: { t: (c + 0.4) % 1, text: '\u00A1Muy bien!' } });
+      }, function () { return { hud: hud(0.6) }; }), 0.3],
     ['longest banner (34 chars) + sub', play('school', function () { return two(null, null); },
       function () { return { banner: ban('PIP SAYS \u00B7 PIP DICE', 'GRANDPA: RUN TO THE STRAWBERRY NOW', '\u00A1CORRE A LA PUERTA CON LA FRESA!', false, '#9D8AFB') }; }), 0.5],
     ['single player, lane block', play('playground', function (u) { return [P('p1', 'Aisha', COR, 'kid', 0, pz(u, 'left'))]; },
