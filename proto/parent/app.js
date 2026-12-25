@@ -184,7 +184,8 @@
   }
   function avatar(p) {
     var name = (p && p.name) || '?';
-    return h('span', { 'class': 'av', style: 'background:' + ((p && p.color) || '#6C4DF6'), text: name.charAt(0) });
+    var icon = (p && isAvatar(p.avatar)) ? (AVATAR_ICONS[p.avatar] || '') : '';
+    return h('span', { 'class': 'av' + (icon ? ' pic' : ''), style: 'background:' + ((p && p.color) || '#6C4DF6'), text: icon || name.charAt(0) });
   }
 
   // ---------- lookups / labels ----------
@@ -504,7 +505,7 @@
       h('span', { 'class': 't', text: ed.isNew ? 'New runner' : 'Edit runner' }),
       btn('', { style: 'text-align:right', 'data-act': 'save-top', onclick: saveEditor }, 'Save')
     ]));
-    var av = avatar({ name: d.name || '?', color: d.color });
+    var av = avatar({ name: d.name || '?', color: d.color, avatar: d.avatar });
     m.appendChild(h('div', { 'class': 'preview' }, av));
 
     m.appendChild(h('div', { 'class': 'flabel' }, ['Name', h('small', { text: 'Pip says it out loud · max ' + NAME_MAX })]));
