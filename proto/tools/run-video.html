@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RunPlay run video</title>
+</head>
+<body style="margin:0;background:#1F2140;color:#FFF8EC;font:14px Arial,sans-serif">
+<canvas id="stage" width="1920" height="1080" style="width:640px;height:360px"></canvas>
+<pre id="out"></pre>
+<script>
+// Renders a recorded run (its run log) to frames + a sound track, for make-run-video.sh.
+// The run is deterministic from the recipe, so the TV's own drawing code redraws it exactly:
+// every 1/30 s the game state is rebuilt from the log and drawn, scaled to 1280x720 and saved as a
+// JPEG. The sound track is mixed offline: each voice clip at the time the log says it was heard,
+// and the music loop from its logged start, at the same level and with the same ducking.
+window.RUNPLAY_NO_BOOT = true;
+(async function () {
+  'use strict';
+  var FPS = 30, OUT_W = 1280, OUT_H = 720, RESULTS_MS = 5000, LEAD_IN_MS = 600, RATE = 48000;
+  var out = document.getElementById('out');
+  function say(t) { out.textContent = t; document.title = t; }
+  function post(name, body) { return fetch(name, { method: 'POST', body: body }); }
+  function loadScript(src) {
+    return new Promise(function (resolve) {
+      var s = document.createElement('script');
+      s.src = src; s.onload = function () { resolve(true); }; s.onerror = function () { resolve(false); };
+      document.body.appendChild(s);
+    });
+  }
+  try {
+    var log = await (await fetch('/run-log.json')).json();
+    var html = await (await fetch('/tv/index.html')).text();
+    var re = /<script[^>]+src="([^"]+)"/g, m, srcs = [];
+    while ((m = re.exec(html))) { if (!/\/tv\/game\.js(\?|$)/.test(m[1])) { srcs.push(m[1]); } }
+    for (var i = 0; i < srcs.length; i++) { await loadScript(srcs[i]); }
+    await loadScript('/tv/game.js');
+    var R = window.RunPlayRender, G = window.RunPlayGame;
+    if (!R || !G) { throw new Error('could not load the TV drawing code'); }
+    var stage = document.getElementById('stage');
+    R.init(stage);
+    var small = document.createElement('canvas');
+    small.width = OUT_W; small.height = OUT_H;
+    var sg = small.getContext('2d');
+    sg.imageSmoothingQuality = 'high';
+
+    var recipe = log.recipe, evs = log.events || [], F = log.frames || { n: 0 };
+    var counts = evs.filter(function (e) { return e.type === 'count'; });
+    var runStart = log.runStartMs > 0 ? log.runStartMs : (counts.length ? counts[counts.length - 1].at + 1000 : 0);
+    var resultsEv = evs.filter(function (e) { return e.type === 'state' && e.state === 'results'; })[0];
+    var endEv = evs.filter(function (e) { return e.type === 'end'; })[0];
+    var runEnd = resultsEv ? resultsEv.at : (F.n ? F.at[F.n - 1] : runStart + recipe.durationMs);
+    var showResults = !!resultsEv || (endEv && endEv.endedBy === 'finished');
+    var T0 = Math.max(0, (counts.length ? counts[0].at : runStart) - LEAD_IN_MS);
+    var T1 = runEnd + (showResults ? RESULTS_MS : 0);
+    var total = Math.ceil((T1 - T0) / 1000 * FPS);
+
+    // ---------- sound ----------
+    say('sound: fetching clips');
+    var off = new OfflineAudioContext(2, Math.ceil((T1 - T0) / 1000 * RATE), RATE);
+    function sec(at) { return Math.max(0, (at - T0) / 1000); }
+    var cd = G.countdownSay(recipe);
+    function urlFor(e) {
+      if (e.k === 'count') { return cd[e.i] ? G.sayUrl(cd[e.i]) : null; }
+      if (e.k === 'callout') { var s = (recipe.events[e.i] || {}).say || []; return s[e.j] ? G.sayUrl(s[e.j]) : null; }
+      if (e.k === 'praise') {
+        for (var p = 0; p < recipe.players.length; p++) {
+          var u = G.sayUrl(G.praiseSay(recipe, recipe.players[p]));
+          if (e.src && u.slice(-e.src.length) === e.src) { return u; }
+        }
+      }
+      return null;
+    }
+    var buffers = {}, voiceCount = 0, missing = 0;
+    var starts = evs.filter(function (e) { return e.type === 'clipStart'; });
+    var spans = [];                                   // [from, to] log times while a voice is scheduled or talking
+    for (i = 0; i < starts.length; i++) {
+      var e = starts[i], url = urlFor(e);
+      if (!url) { missing++; continue; }
+      if (!buffers[url]) {
+        try { buffers[url] = await off.decodeAudioData(await (await fetch(url)).arrayBuffer()); } catch (x) { buffers[url] = null; }
+      }
+      if (!buffers[url]) { missing++; continue; }
+      var heard = typeof e.heardAt === 'number' ? e.heardAt : e.at;
+      var endE = evs.filter(function (x) { return x.type === 'clipEnd' && x.k === e.k && x.i === e.i && x.j === e.j && x.at >= e.at; })[0];
+      var schedE = evs.filter(function (x) { return (x.type === 'clipSched' || x.type === 'clipPlayCall') && x.k === e.k && x.i === e.i && x.j === e.j && x.at <= e.at + 50; }).pop();
+      var natural = heard + buffers[url].duration * 1000;
+      var src = off.createBufferSource();
+      src.buffer = buffers[url];
+      src.connect(off.destination);
+      src.start(sec(heard));
+      if (endE && endE.at < natural - 150) { src.stop(sec(endE.at)); }          // it was cut off on the TV
+      spans.push([schedE ? schedE.at : heard - 200, endE ? endE.at : natural]);
+      voiceCount++;
+    }
+    var musicNote = 'none';
+    var mStart = evs.filter(function (e) { return e.type === 'music' && e.action === 'start'; });
+    var mStop = evs.filter(function (e) { return e.type === 'music' && e.action === 'stop'; });
+    if (mStart.length && G.createMusicJob) {
+      say('sound: rendering the music loop');
+      var job = G.createMusicJob();
+      G.musicJobStep(job, 1e9, null);
+      var mb = off.createBuffer(1, job.data.length, job.sr);
+      mb.getChannelData(0).set(job.data);
+      for (i = 0; i < mStart.length; i++) {
+        var from = mStart[i].at;
+        var until = (mStop.filter(function (x) { return x.at > from; })[0] || { at: runEnd }).at;
+        var vol = typeof mStart[i].volume === 'number' ? mStart[i].volume : 0.5;
+        var full = G.musicLevel(vol, false), low = G.musicLevel(vol, true);
+        var gain = off.createGain();
+        gain.gain.value = 0;
+        gain.connect(off.destination);
+        var ms = off.createBufferSource();
+        ms.buffer = mb; ms.loop = true;
+        ms.connect(gain);
+        ms.start(sec(from));
+        ms.stop(sec(until) + 0.45);
+        // level changes in time order: fade in, down while a voice is scheduled or talking, fade out
+        var marks = [];
+        spans.forEach(function (sp) { if (sp[1] > from && sp[0] < until) { marks.push([Math.max(sp[0], from), 1]); marks.push([Math.min(sp[1], until), -1]); } });
+        marks.sort(function (a, b) { return a[0] - b[0] || b[1] - a[1]; });
+        var talking = 0, first = true;
+        var startsDucked = marks.length && marks[0][0] <= from;
+        gain.gain.setTargetAtTime(startsDucked ? low : full, sec(from), 0.25);
+        marks.forEach(function (mk) {
+          var was = talking > 0;
+          talking += mk[1];
+          var is = talking > 0;
+          if (is !== was && !(first && startsDucked && is)) { gain.gain.setTargetAtTime(is ? low : full, sec(mk[0]), 0.05); }
+          first = false;
+        });
+        gain.gain.setTargetAtTime(0, sec(until), 0.09);
+      }
+      musicNote = mStart.length + ' start(s)';
+    }
+    say('sound: mixing');
+    var mix = await off.startRendering();
+    var L = mix.getChannelData(0), Rr = mix.getChannelData(1), n = mix.length, peak = 0;
+    var wav = new DataView(new ArrayBuffer(44 + n * 4));
+    function str(o, s) { for (var k = 0; k < s.length; k++) { wav.setUint8(o + k, s.charCodeAt(k)); } }
+    str(0, 'RIFF'); wav.setUint32(4, 36 + n * 4, true); str(8, 'WAVEfmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true);
+    wav.setUint16(22, 2, true); wav.setUint32(24, RATE, true); wav.setUint32(28, RATE * 4, true); wav.setUint16(32, 4, true); wav.setUint16(34, 16, true);
+    str(36, 'data'); wav.setUint32(40, n * 4, true);
+    for (i = 0; i < n; i++) {
+      var a = Math.max(-1, Math.min(1, L[i])), b = Math.max(-1, Math.min(1, Rr[i]));
+      if (Math.abs(a) > peak) { peak = Math.abs(a); }
+      wav.setInt16(44 + i * 4, Math.round(a * 32767), true);
+      wav.setInt16(46 + i * 4, Math.round(b * 32767), true);
+    }
+    await post('/save/audio.wav', wav.buffer);
+
+    // ---------- picture ----------
+    var st = G.createState(recipe);
+    st.camera = evs.some(function (e) { return e.type === 'cheer'; });
+    var acts = evs.filter(function (e) { return e.type === 'judge' || e.type === 'cheer'; });
+    var ai = 0, fi = 0;
+    function riders(p) { return p && (p.rider === true || p.avatar === 'baby'); }
+    function blob() { return new Promise(function (r) { small.toBlob(r, 'image/jpeg', 0.92); }); }
+    for (var k = 0; k < total; k++) {
+      var T = T0 + k * 1000 / FPS;
+      if (T < runStart) {
+        var step = -1;
+        for (i = 0; i < counts.length; i++) { if (counts[i].at <= T) { step = counts[i].step; } }
+        R.drawReady({ title: recipe.title || '', env: recipe.env, players: recipe.players, count: [3, 2, 1, 'GO'][Math.max(0, step)] });
+      } else if (T < runEnd || !showResults) {
+        while (fi + 1 < F.n && F.at[fi + 1] <= T) { fi++; }
+        var tMs = T - runStart;
+        if (F.n && F.runT[fi] >= 0) {               // follow the logged run clock (it stops during a pause)
+          var moving = fi + 1 >= F.n || F.runT[fi + 1] > F.runT[fi];
+          tMs = F.runT[fi] + (moving ? Math.max(0, T - F.at[fi]) : 0);
+          st.paused = !moving && fi + 1 < F.n;
+        }
+        tMs = Math.max(0, Math.min(recipe.durationMs, tMs));
+        while (ai < acts.length && acts[ai].at <= T) {
+          var ac = acts[ai++];
+          if (ac.type === 'judge' && ac.applied) { G.applyJudge(recipe, st, ac.playerId, ac.tMs); }
+          if (ac.type === 'cheer' && ac.applied && G.applyCheer) { G.applyCheer(recipe, st, ac.playerId, ac.move, ac.runT); }
+        }
+        G.scoreStep(recipe, st, tMs);
+        st.wallMs = T;
+        R.drawPlay(G.computeFrame(recipe, tMs, st));
+      } else {
+        G.scoreStep(recipe, st, recipe.durationMs);
+        var list = [];
+        recipe.players.forEach(function (p) {
+          if (!riders(p)) { list.push({ name: p.name, color: p.color, kind: p.kind, avatar: p.avatar, stars: st.stars[p.id] || 0, oops: st.oops[p.id] || 0 }); }
+        });
+        R.drawResults({ title: recipe.title || '', players: list });
+      }
+      sg.drawImage(stage, 0, 0, OUT_W, OUT_H);
+      await post('/save/f' + ('00000' + k).slice(-5) + '.jpg', await blob());
+      if (k % 30 === 0) { say('picture: frame ' + k + ' of ' + total); }
+    }
+    await post('/done', JSON.stringify({ ok: true, frames: total, fps: FPS, width: OUT_W, height: OUT_H, seconds: (T1 - T0) / 1000,
+      voiceClips: voiceCount, voiceMissing: missing, music: musicNote, audioPeak: Math.round(peak * 1000) / 1000, title: recipe.title, build: log.build }));
+    say('done');
+  } catch (err) {
+    say('failed: ' + (err && err.stack || err));
+    await post('/done', JSON.stringify({ ok: false, error: String(err && err.message || err) }));
+  }
+})();
+</script>
+</body>
+</html>
