@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>RunPlay: question draw cost</title>
+<style>html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1F2140; } #stage { display: block; position: fixed; left: 0; top: 0; }</style></head>
+<body>
+<!-- Dev only. Measures what a question (doors) frame costs against a move frame, with the door signs
+     drawn directly every frame (the way up to g13) and as sprites (g14), compares the two pictures
+     pixel by pixel, and saves before/after pictures of the smaller banner. Results go to POST /done and
+     /save/<name>.png (proto/tools/run-video-server.js takes both). ?q=0.667 = the TV's quality. -->
+<canvas id="stage" width="1920" height="1080"></canvas>
+<script>window.RUNPLAY_NO_BOOT = true;</script>
+<script src="/shared/content.js"></script>
+<script src="/shared/recipe.js"></script>
+<script src="/shared/qr.js"></script>
+<script src="/tv/render.js"></script>
+<script src="/tv/envs/candy.js"></script>
+<script src="/tv/game.js"></script>
+<script>
+(async function () {
+  var out = { ok: true, cases: [], diffs: [], notes: [] };
+  try {
+    var R = RunPlayRender, G = RunPlayGame, canvas = document.getElementById('stage');
+    R.init(canvas);
+    var g2 = canvas.getContext('2d');
+    var tag = /[?&]q=/.test(location.search) ? 'q667-' : '';
+    out.canvas = canvas.width + 'x' + canvas.height;
+    var players = [
+      { id: 'a', name: 'Ayesha', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 1, lessons: [], avatar: 'doll', lang: 'en' },
+      { id: 'b', name: 'Ibrahim', color: '#4FB7FF', kind: 'kid', mode: 'play', level: 1, lessons: [], avatar: 'prince', lang: 'en' },
+      { id: 'c', name: 'Fatima', color: '#2ED3A6', kind: 'kid', mode: 'play', level: 1, lessons: [], avatar: 'princess', lang: 'en' }
+    ];
+    function ev(type, extra) {
+      var e = { t: 2000, hitT: 6500, type: type, target: 'all', banner: { top: 'PIP SAYS', main: '', sub: '' }, say: [], funnyOops: [], trick: false };
+      for (var k in extra) { e[k] = extra[k]; }
+      return e;
+    }
+    function q(name, target, main, sub, doors, answer) {
+      return { name: name, ev: ev('question', { target: target, banner: { top: 'PIP SAYS', main: main, sub: sub || '' }, lesson: 'x', doors: doors, answer: answer || 0 }) };
+    }
+    var cases = [
+      { name: 'move, everybody', ev: ev('move', { move: 'jump', banner: { top: 'PIP SAYS', main: 'EVERYBODY JUMP!', sub: '' } }) },
+      { name: 'move, one player', ev: ev('move', { move: 'left', target: 'a', banner: { top: 'PIP SAYS', main: 'AYESHA, GO LEFT!', sub: '' } }) },
+      q('emoji x3, one player', 'a', 'AYESHA: FISH!', '', [{ kind: 'emoji', emoji: '\uD83D\uDC1F', label: 'fish' }, { kind: 'emoji', emoji: '\uD83D\uDC35', label: 'monkey' }, { kind: 'emoji', emoji: '\uD83D\uDC37', label: 'pig' }]),
+      q('emoji x3 both languages, everybody', 'all', 'EVERYBODY: MONKEY!', '\u00A1TODOS: MONO!', [{ kind: 'emoji', emoji: '\uD83D\uDC1F', label: 'fish \u00B7 pez' }, { kind: 'emoji', emoji: '\uD83D\uDC35', label: 'monkey \u00B7 mono' }, { kind: 'emoji', emoji: '\uD83D\uDC37', label: 'pig \u00B7 cerdo' }], 1),
+      q('emoji x2 (fruit, no label)', 'b', 'IBRAHIM: APPLE!', '', [{ kind: 'emoji', emoji: '\uD83C\uDF4E' }, { kind: 'emoji', emoji: '\uD83C\uDF4C' }]),
+      q('count x3', 'b', 'IBRAHIM: 6 LEMONS!', '', [{ kind: 'count', n: 1, item: 'lemon' }, { kind: 'count', n: 6, item: 'lemon' }, { kind: 'count', n: 9, item: 'apple' }], 1),
+      q('letters x3', 'a', 'AYESHA: LETTER G!', '', [{ kind: 'text', text: 'K' }, { kind: 'text', text: 'G' }, { kind: 'text', text: 'A' }], 1),
+      q('numbers as text x2', 'all', 'EVERYBODY: NUMBER 10!', '', [{ kind: 'text', text: '10' }, { kind: 'text', text: '7' }]),
+      q('shapes x3', 'c', 'FATIMA: TRIANGLE!', '', [{ kind: 'shape', shape: 'triangle', color: '#FF6B6B' }, { kind: 'shape', shape: 'circle', color: '#4FB7FF' }, { kind: 'shape', shape: 'square', color: '#2ED3A6' }]),
+      q('colours x3', 'a', 'AYESHA: PURPLE!', '', [{ kind: 'color', color: '#6C4DF6' }, { kind: 'color', color: '#FFC93C' }, { kind: 'color', color: '#8B5A2B' }])
+    ];
+    function recipeOf(c) { return { v: 1, id: 'bench', title: 'Candy Run', env: 'candy', durationMs: 60000, players: players, events: [c.ev] }; }
+    function frameAt(c, tMs) {
+      var recipe = c.recipe || (c.recipe = recipeOf(c));
+      var st = G.createState(recipe);
+      G.scoreStep(recipe, st, tMs);
+      st.wallMs = tMs;
+      return G.computeFrame(recipe, tMs, st);
+    }
+    function flush() { return g2.getImageData(0, 0, 1, 1).data[0]; }       // makes the browser really paint what was drawn
+    // every frame of the event at 60 fps, from the call-out to 0.9 s after the doors arrive
+    function timeCase(c, sprites, rounds) {
+      R.signSprites = sprites;
+      R.prepareDoors(c.ev.doors ? [c.ev.doors] : null);
+      while (R.prepStep() > 0) { /* build */ }
+      R.prepStep();
+      var n = 0, t0 = performance.now(), worst = 0;
+      for (var r = 0; r < rounds; r++) {
+        for (var t = c.ev.t; t <= c.ev.hitT + 900; t += 16.67) {
+          var f0 = performance.now();
+          R.drawPlay(frameAt(c, t));
+          flush();
+          var d = performance.now() - f0;
+          if (d > worst) { worst = d; }
+          n++;
+        }
+      }
+      return { ms: (performance.now() - t0) / n, worst: worst };
+    }
+    // warm everything once so no case pays for first-time work
+    cases.forEach(function (c) { timeCase(c, false, 1); timeCase(c, true, 1); });
+    var rounds = 4;
+    cases.forEach(function (c) {
+      var a = timeCase(c, false, rounds), b = timeCase(c, true, rounds), a2 = timeCase(c, false, rounds), b2 = timeCase(c, true, rounds);
+      out.cases.push({ name: c.name, directMs: Math.round(Math.min(a.ms, a2.ms) * 100) / 100, spriteMs: Math.round(Math.min(b.ms, b2.ms) * 100) / 100 });
+    });
+
+    // the first frame of a question: signs built at that moment (not prepared) against prepared
+    var cold = cases[2];
+    function firstFrame(prepared, label1, label2) {
+      R.signSprites = true;
+      var doors = [{ kind: 'emoji', emoji: '\uD83D\uDC18', label: label1 }, { kind: 'emoji', emoji: '\uD83E\uDD81', label: label2 }, { kind: 'emoji', emoji: '\uD83D\uDC22', label: label1 + label2 }];
+      var c = q('cold', 'a', 'AYESHA: ELEPHANT!', '', doors);
+      R.prepareDoors(prepared ? [doors] : null);
+      var build = 0;
+      if (prepared) { var b0 = performance.now(); while (R.prepStep() > 0) { /* one a frame on the TV */ } R.prepStep(); flush(); build = performance.now() - b0; }
+      R.drawPlay(frameAt(c, 1990)); flush();
+      var f0 = performance.now();
+      R.drawPlay(frameAt(c, 2017)); flush();
+      return { frameMs: Math.round((performance.now() - f0) * 100) / 100, buildMs: Math.round(build * 100) / 100 };
+    }
+    out.firstFrame = { notPrepared: firstFrame(false, 'elephant', 'lion'), prepared: firstFrame(true, 'tortoise', 'tiger') };
+
+    // same picture? direct against sprites, far / middle / near / answer shown / passing
+    function grab() { return g2.getImageData(0, 0, canvas.width, canvas.height).data; }
+    async function save(name) {
+      var b = await new Promise(function (r) { canvas.toBlob(r, 'image/png'); });
+      await fetch('/save/' + tag + name + '.png', { method: 'POST', body: b });
+    }
+    var times = [2300, 3500, 4700, 5600, 6400, 6700];
+    for (var ci = 2; ci < cases.length; ci++) {
+      var c = cases[ci], worstMax = 0, worstPct = 0, worstMean = 0;
+      for (var ti = 0; ti < times.length; ti++) {
+        R.signSprites = false; R.prepareDoors(null);
+        R.drawPlay(frameAt(c, times[ti])); var A = grab();
+        if (ci === 2 && ti === 4) { await save('doors-direct'); }
+        R.signSprites = true; R.prepareDoors([c.ev.doors]); while (R.prepStep() > 0) { /* build */ } R.prepStep();
+        R.drawPlay(frameAt(c, times[ti])); var B = grab();
+        if (ci === 2 && ti === 4) { await save('doors-sprites'); }
+        var mx = 0, over = 0, sum = 0;
+        for (var i = 0; i < A.length; i += 4) {
+          var d = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2]));
+          if (d > mx) { mx = d; }
+          if (d > 24) { over++; }
+          sum += d;
+        }
+        var pct = over / (A.length / 4) * 100, mean = sum / (A.length / 4);
+        if (mx > worstMax) { worstMax = mx; }
+        if (pct > worstPct) { worstPct = pct; }
+        if (mean > worstMean) { worstMean = mean; }
+      }
+      out.diffs.push({ name: c.name, maxDiff: worstMax, pctOver24: Math.round(worstPct * 1000) / 1000, meanDiff: Math.round(worstMean * 1000) / 1000 });
+    }
+
+    // the smaller banner: before (scale 1, as up to g13) and after
+    R.signSprites = true;
+    var shots = [['banner-move-one', cases[1], 3000], ['banner-move-all', cases[0], 3000], ['banner-question', cases[2], 4700], ['banner-question-both', cases[3], 4700]];
+    for (var s = 0; s < shots.length; s++) {
+      R.bannerScale = 1; R.drawPlay(frameAt(shots[s][1], shots[s][2])); await save(shots[s][0] + '-before');
+      R.bannerScale = 0; R.drawPlay(frameAt(shots[s][1], shots[s][2])); await save(shots[s][0] + '-after');
+    }
+    // the run label with and without the Stop pill
+    var fr = frameAt(cases[1], 3000); fr.runLabel = 'Run 2 of 3 \u00B7 Candy Run'; fr.runStop = false;
+    R.drawPlay(fr); await save('run-label');
+    fr.runStop = true; R.drawPlay(fr); await save('run-label-stop');
+    out.signStats = R._signStats;
+  } catch (e) { out.ok = false; out.error = String(e && e.stack || e); }
+  await fetch('/done', { method: 'POST', body: JSON.stringify(out) });
+  document.title = 'done';
+})();
+</script>
+</body>
+</html>

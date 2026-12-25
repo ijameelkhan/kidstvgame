@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g13';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g14';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -910,15 +910,8 @@
   var INPUT_KEEP = 12;             // input events kept for status.input
   var PRESS_GUARD_MS = 300;        // one press arrives as several events (pointerdown, mousedown, ..., click): one action
   var PRESS_HOLD_MS = 3000;        // ... and its release may come this much later
+  var POINTER_SHOW_MS = 3000;      // during a run the cursor and the Stop pill show this long after the pointer moved
   var PRESS_DOWN = { pointerdown: 1, mousedown: 1, touchstart: 1 };
-  var RUN_BUTTONS = {
-    keyPlay: [{ id: 'pause', label: 'Pause', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }],
-    keyPaused: [{ id: 'pause', label: 'Play', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }],
-    keyReady: [{ id: 'stop', label: 'Stop', key: 'Back' }],
-    ptrPlay: [{ id: 'pause', label: 'Pause', key: '' }, { id: 'stop', label: 'Stop', key: '' }],
-    ptrPaused: [{ id: 'pause', label: 'Play', key: '' }, { id: 'stop', label: 'Stop', key: '' }],
-    ptrReady: [{ id: 'stop', label: 'Stop', key: '' }]
-  };
 
   // A point of the page (client px) -> the 1920x1080 stage. rect: the canvas's getBoundingClientRect().
   // The picture is letterboxed inside the canvas; the quality scale changes pixels, not this.
@@ -1267,7 +1260,8 @@
     auto: null,               // auto mode session (kids with the remote), or null
     autoEnabled: false, autoSeq: 0, autoPre: 0,
     // what the remote / mouse really sends (status.input): the last few events, and the pointer
-    input: { ring: [], moves: 0, pmoves: 0, pointer: false, arrows: false, dirty: false, sinceMs: 0, act: null,
+    cursorShown: true,
+    input: { ring: [], moves: 0, pmoves: 0, pointer: false, arrows: false, dirty: false, sinceMs: 0, act: null, showUntil: 0,
       ptr: { cx: 0, cy: 0, moved: false, has: false, at: null } },
     errorCount: 0,
     debug: false
@@ -2855,16 +2849,32 @@
       pointer: ptrMode, pointerAt: (ptrMode && I.ptr.has) ? I.ptr.at : null };
   }
 
-  function runButtons() {
-    var ptrMode = app.input.pointer && !app.input.arrows;
-    var which = app.state === 'ready' ? 'Ready' : (app.state === 'paused' ? 'Paused' : 'Play');
-    return RUN_BUTTONS[(ptrMode ? 'ptr' : 'key') + which];
+  // During the countdown and the run the screen is kept clean: the cursor and (auto runs) the small
+  // Stop pill show only for 3 s after the pointer moved or a press, and while paused.
+  function runUiVisible(now) {
+    if (app.state === 'paused') { return true; }
+    return (now || Date.now()) < app.input.showUntil;
+  }
+
+  // Is there something to choose with the pointer right now?
+  function cursorWanted(now) {
+    if (app.state === 'ready' || app.state === 'playing') { return runUiVisible(now); }
+    return true;                                   // menus, the break, results, waiting screens, paused
+  }
+
+  function applyCursor(now) {
+    var want = cursorWanted(now);
+    if (want === app.cursorShown) { return; }
+    app.cursorShown = want;
+    var css = want ? (app.autoEnabled ? 'pointer' : '') : 'none';
+    try { if (badge.canvas && badge.canvas.style) { badge.canvas.style.cursor = css; } } catch (e) { /* ignore */ }
+    try { if (document.body && document.body.style) { document.body.style.cursor = want ? '' : 'none'; } } catch (e2) { /* ignore */ }
   }
 
   function autoZonesNow(now) {
     if (typeof Render.autoZones !== 'function') { return []; }
     var A = app.auto;
-    if (A && A.screen === 'run') { return Render.autoZones({ screen: 'run', ready: app.state === 'ready' }); }
+    if (A && A.screen === 'run') { return Render.autoZones({ screen: 'run', ready: app.state === 'ready', label: A.label }); }
     return Render.autoZones(autoView(A, autoViewOpts(now || 0)));
   }
 
@@ -2885,15 +2895,14 @@
   }
 
   // A press (mouse, touch, or the remote's OK in pointer mode) at stage point p.
-  function autoClick(p) {
+  function autoClick(p, uiWasVisible) {
     var A = app.auto;
     if (!A || !p) { return; }
     var z = zoneAt(autoZonesNow(0), p.x, p.y);
     if (A.screen === 'run') {
-      // during a run only the Pause and Stop buttons react: a bumped remote changes nothing
-      if (!z) { return; }
-      if (z.id === 'stop') { stopRun(); }
-      else if (z.id === 'pause') { if (app.state === 'playing') { pauseRun(); } else if (app.state === 'paused') { resumeRun(); } }
+      // during a run only the small Stop pill reacts, and only while it is on screen: a bumped
+      // remote changes nothing (a press while it is hidden just brings it up for 3 s)
+      if (z && z.id === 'stop' && uiWasVisible) { stopRun(); }
       return;
     }
     var k = autoPoint(A, z, true);
@@ -2929,6 +2938,27 @@
     }
   }
 
+  // Door signs are drawn once into sprites by the renderer (emoji are slow to draw on the TV): tell it
+  // every question's doors now; it builds one sign a frame during the loading bar and the countdown.
+  function prepareDoorSigns(recipe) {
+    app.signsLeft = 0;
+    try {
+      if (!Render || typeof Render.prepareDoors !== 'function') { return; }
+      var qs = null;
+      if (recipe) {
+        qs = [];
+        var evs = recipeEvents(recipe);
+        for (var i = 0; i < evs.length; i++) { if (evs[i].doors && evs[i].doors.length) { qs.push(evs[i].doors); } }
+      }
+      app.signsLeft = Render.prepareDoors(qs) || 0;
+    } catch (e) { app.signsLeft = 0; }
+  }
+
+  function doorSignStep() {
+    if (!(app.signsLeft > 0)) { return; }
+    try { app.signsLeft = Render.prepStep() || 0; } catch (e) { app.signsLeft = 0; }
+  }
+
   function startRun(recipe, record, camera, music) {
     app.prep = null;
     app.camera = camera === true;
@@ -2949,6 +2979,7 @@
     app.countSaid = -1;
     audio.runBase = { callouts: audio.callouts, started: audio.started, failed: audio.failed };
     warmAudio(recipe);
+    prepareDoorSigns(recipe);
     app.loading = true;
     app.load = { shown: false, disp: 0, holdMs: 0 };
     setState('ready');
@@ -2979,6 +3010,7 @@
 
   function finishRun(endedBy) {
     stopAudio();
+    prepareDoorSigns(null);                      // free the door sprites
     app.resultsMs = 0;
     if (app.auto && app.auto.screen === 'run') { try { autoAfterRun(endedBy || 'finished'); } catch (eA) { noteError(eA); app.auto = null; } }
     setState('results');
@@ -3004,6 +3036,7 @@
     cancelWarm();
     app.loading = false;
     stopAudio();
+    prepareDoorSigns(null);
     setState('idle');
   }
 
@@ -3090,6 +3123,8 @@
     var p = null;
     try { p = eventPoint(e); } catch (eP) { p = null; }
     var entry = inputNote('click', { via: type, also: [], x: p ? Math.round(p.x) : -1, y: p ? Math.round(p.y) : -1 });
+    var uiWasVisible = runUiVisible(Date.now());
+    I.showUntil = Date.now() + POINTER_SHOW_MS;
     I.act = { at: nowP, relAt: -1e9, down: !!PRESS_DOWN[type], released: false, entry: entry };
     if (type !== 'touchstart' && type !== 'touchend') { I.pointer = true; }
     if (p) { I.ptr.at = p; I.ptr.has = true; }
@@ -3099,7 +3134,7 @@
       // on the first screen a press anywhere opens the picker
       if (app.state === 'idle') { autoOpen(); }
     } else {
-      autoClick(p);
+      autoClick(p, uiWasVisible);
     }
     if (app.state === 'idle' || (app.auto && app.auto.screen !== 'run')) { statusLater(); }
   }
@@ -3110,8 +3145,10 @@
     if (!e || typeof e.clientX !== 'number') { return; }
     if (!I.pointer) { I.pointer = true; I.sinceMs = 2000; }   // first sign of a pointer: tell the Mac soon
     I.dirty = true;
+    if (I.ptr.has && e.clientX === I.ptr.cx && e.clientY === I.ptr.cy) { return; }   // not really a move
     I.ptr.cx = e.clientX; I.ptr.cy = e.clientY;
     I.ptr.moved = true; I.ptr.has = true;
+    I.showUntil = Date.now() + POINTER_SHOW_MS;
   }
 
   // ---------------------------------------------------------------- loop
@@ -3177,6 +3214,7 @@
         app.readyMs += dt;
       }
       try { planAudio(); musicFrame(app.loading ? 6 : 3); } catch (ePlan) { noteError(ePlan); }
+      doorSignStep();
       var step = app.readyMs < 0 ? 0 : Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
         app.tMs = 0;
@@ -3191,7 +3229,7 @@
         Render.drawReady({
           title: app.recipe.title || '', env: app.recipe.env,
           players: app.recipe.players, count: [3, 2, 1, 'GO'][step],
-          runLabel: app.auto ? app.auto.label : '', runButtons: app.auto ? runButtons() : null
+          runLabel: app.auto ? app.auto.label : '', runStop: !!app.auto && runUiVisible(now)
         });
         if (rec) { app.drawMs = perfNow() - r0; }
         return;
@@ -3209,6 +3247,7 @@
         recNote('callout', { i: latest, t: evs[latest].t, tMs: Math.round(app.tMs * 10) / 10, clips: (evs[latest].say || []).length });
       }
       try { planAudio(); musicFrame(isQuietMoment(app.recipe, app.tMs) ? 3 : 0); } catch (e) { noteError(e); }
+      if (app.signsLeft > 0 && isQuietMoment(app.recipe, app.tMs)) { doorSignStep(); }   // only if the countdown was too short
       if (app.tMs >= app.recipe.durationMs) {
         app.tMs = app.recipe.durationMs;
         finishRun('finished');
@@ -3223,7 +3262,7 @@
       app.score.paused = app.state === 'paused';
       app.score.wallMs = now;
       var fr = computeFrame(app.recipe, app.tMs, app.score);
-      if (app.auto) { fr.runLabel = app.auto.label; fr.runButtons = runButtons(); }
+      if (app.auto) { fr.runLabel = app.auto.label; fr.runStop = runUiVisible(now); }
       var d0 = rec ? perfNow() : 0;
       Render.drawPlay(fr);
       if (rec) { app.drawMs = perfNow() - d0; }
@@ -3265,6 +3304,7 @@
     var p0 = rec ? perfNow() : 0;
     app.drawMs = 0;
     try { tick(Date.now()); } catch (e) { noteError(e); }
+    try { applyCursor(Date.now()); } catch (e5) { /* a nicety */ }
     try { drawLoadingPanel(); } catch (e3) { /* never break the loop over the overlay */ }
     try { drawPreparePanel(); } catch (e4) { /* same */ }
     try { drawSoundBadge(); } catch (e2) { /* the badge is a nicety */ }

@@ -61,7 +61,7 @@ var rect = { left: 0, top: 0, width: 1920, height: 1080 };   // where the canvas
 var canvas = { width: 1920, height: 1080, style: {}, getContext: function () { return fakeCtx; }, getBoundingClientRect: function () { return rect; } };
 var listeners = {}, frameFn = null, reloads = 0;
 global.document = {
-  readyState: 'complete', fullscreenElement: null, documentElement: {}, body: { appendChild: function () {} },
+  readyState: 'complete', fullscreenElement: null, documentElement: {}, body: { style: {}, appendChild: function () {} },
   getElementById: function (id) { return id === 'stage' ? canvas : null; },
   createElement: function () { return { style: {} }; },
   addEventListener: function (n, fn) { listeners[n] = fn; }
@@ -211,9 +211,10 @@ function press(x, y) { ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'cli
 function centre(z) { return { x: z.x + z.w / 2, y: z.y + z.h / 2 }; }
 function zonesNow() {
   var A = app.auto;
-  if (A && A.screen === 'run') { return render.autoZones({ screen: 'run', ready: app.state === 'ready' }); }
+  if (A && A.screen === 'run') { return render.autoZones({ screen: 'run', ready: app.state === 'ready', label: A.label }); }
   return render.autoZones(view());
 }
+function lastPlay() { return playFrames[playFrames.length - 1]; }
 function zone(id, i) { return zonesNow().filter(function (z) { return z.id === id && (i === undefined || z.i === i); })[0]; }
 async function pressZone(id, i) { var c = centre(zone(id, i)); press(c.x, c.y); await advance(400); }
 
@@ -289,19 +290,41 @@ async function pointerTests() {
     await pressZone('size', 0);                      // a press on the card starts
     assert.strictEqual(screen(), 'run', rects[ri].name);
     assert.strictEqual(app.auto.total, 3);
-    assert.deepStrictEqual(readyDraws[readyDraws.length - 1].runButtons, [{ id: 'stop', label: 'Stop', key: '' }]);
     await until(function () { return app.state === 'playing'; }, 20000, 'playing');
-    await advance(300);
-    assert.deepStrictEqual(playFrames[playFrames.length - 1].runButtons, [{ id: 'pause', label: 'Pause', key: '' }, { id: 'stop', label: 'Stop', key: '' }]);
-    // during a run: nothing but the two buttons reacts
+    await advance(3200);                             // the pointer has been still for 3 s
+    assert.strictEqual(lastPlay().runStop, false, 'run screen: only the label');
+    assert.strictEqual(canvas.style.cursor, 'none', 'cursor hidden during the run');
+    assert.strictEqual(document.body.style.cursor, 'none');
+    assert.deepStrictEqual(zonesNow().map(function (z) { return z.id; }), ['stop'], 'no Pause button any more');
+    // a stray press does nothing - not even on the place where Stop would be
+    var sz = centre(zone('stop'));
+    press(960, 540); await advance(3200);
+    press(sz.x, sz.y); await advance(100);
+    assert.strictEqual(app.state, 'playing', 'a press on the hidden Stop only brings it up');
+    assert.strictEqual(lastPlay().runStop, true);
+    assert.strictEqual(canvas.style.cursor, 'pointer', 'cursor back while the pill is up');
+    await advance(3200);
+    assert.strictEqual(lastPlay().runStop, false, 'and it goes away again after 3 s');
+    assert.strictEqual(canvas.style.cursor, 'none');
+    // moving the pointer shows cursor + Stop for 3 s
+    fire('mousemove', 800, 500); await advance(100);
+    assert.strictEqual(lastPlay().runStop, true, 'a move shows the Stop pill');
+    assert.strictEqual(canvas.style.cursor, 'pointer');
+    fire('mousemove', 800, 500); await advance(2000);
+    assert.strictEqual(lastPlay().runStop, true);
+    await advance(1200);
+    assert.strictEqual(lastPlay().runStop, false, 'an event without movement does not keep it up');
+    fire('mousemove', 820, 500); await advance(2000); fire('mousemove', 840, 500); await advance(2000);
+    assert.strictEqual(lastPlay().runStop, true, 'still moving: still shown');
     press(960, 540); press(1700, 900); await advance(400); press(200, 60); await advance(400);
-    assert.strictEqual(app.state, 'playing', 'a bumped remote does not pause or stop');
-    c = centre(zone('pause'));
-    fire('mousemove', c.x, c.y); await advance(80);
-    assert.strictEqual(app.state, 'playing', 'hover does nothing in a run');
-    await pressZone('pause'); assert.strictEqual(app.state, 'paused');
-    assert.strictEqual(playFrames[playFrames.length - 1].runButtons[0].label, 'Play');
-    await pressZone('pause'); assert.strictEqual(app.state, 'playing');
+    assert.strictEqual(app.state, 'playing', 'presses elsewhere do nothing while it is shown');
+    key(OK); await advance(100);
+    assert.strictEqual(app.state, 'paused', 'the OK key still pauses');
+    await advance(4000);
+    assert.strictEqual(lastPlay().runStop, true, 'paused: the pill and the cursor stay');
+    assert.strictEqual(canvas.style.cursor, 'pointer');
+    key(OK); await advance(400);                     // (a press within 0.3 s of an OK key counts as the same press)
+    assert.strictEqual(app.state, 'playing');
     if (ri === 0) {
       await until(function () { return screen() === 'next'; }, 70000, 'break');
       await advance(500);
@@ -314,22 +337,25 @@ async function pointerTests() {
       await pressZone('panel');
       assert.strictEqual(app.state, 'ready', 'a press on the break panel = go now');
       assert.strictEqual(app.auto.index, 1);
+      assert.strictEqual(readyDraws[readyDraws.length - 1].runStop, true, 'the press just made keeps the pill up on the countdown');
       await pressZone('stop');                       // Stop while the countdown runs
       assert.strictEqual(screen(), 'end');
+      assert.strictEqual(canvas.style.cursor, 'pointer', 'cursor shown on the final screen');
     } else if (ri === 1) {
       await until(function () { return screen() === 'next'; }, 70000, 'break');
       await advance(500);
       await pressZone('back');                       // Stop on the break
       assert.strictEqual(screen(), 'end');
     } else {
-      await pressZone('stop');                       // Stop during the run
+      fire('mousemove', 500, 500); await advance(100);
+      await pressZone('stop');                       // Stop during the run, while the pill is up
       assert.strictEqual(screen(), 'end');
     }
     assert.strictEqual(view().back, undefined);
     press(1500, 200); await advance(400);
     assert.strictEqual(screen(), 'home', 'a press anywhere on the final screen = home');
   }
-  ok('pointer only: every screen at scale 1, 0.667 letterboxed and offset; hover focus; Back / Stop buttons; a run ignores stray presses');
+  ok('pointer only: every screen at scale 1, 0.667 letterboxed and offset; hover focus; Back button; run screen clean, Stop pill + cursor only for 3 s after a move');
 
   // one press = one action, whichever events the browser sends
   rect = { left: 0, top: 0, width: 1920, height: 1080 };
@@ -466,7 +492,8 @@ async function pointerTests() {
   await advance(400);
   var fr = playFrames[playFrames.length - 1];
   assert.strictEqual(fr.runLabel, 'Run 1 of 3 \u00B7 ' + app.recipe.title);
-  assert.deepStrictEqual(fr.runButtons, [{ id: 'pause', label: 'Pause', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }]);
+  assert.strictEqual(fr.runStop, false, 'nothing but the label on the run screen');
+  assert.strictEqual(fr.runButtons, undefined);
   key(OK); assert.strictEqual(app.state, 'paused', 'OK pauses an auto run');
   await advance(400);
   key(OK); assert.strictEqual(app.state, 'playing');

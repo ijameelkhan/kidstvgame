@@ -400,3 +400,10 @@ with no key codes. So every auto screen also works with presses alone:
   (`{ kind: 'key', code }` or `{ kind: 'click', via, also: [other event types of that press], x, y }` in stage
   coordinates, each with `screen` and `t` ms since page load) and the number of `mousemove` / `pointermove` events.
   A status follows every key or press in a menu, and pointer movement within about 2 s.
+
+## Build g14 — door signs as sprites, clean run screen, smaller banner (Agent GAME)
+
+- **Door signs are sprites.** `RunPlayRender.prepareDoors(questions)` takes every question's `doors` array of the run (`null` frees everything) and returns how many signs wait; `RunPlayRender.prepStep()` builds at most one per call and returns how many are left. The game calls `prepareDoors` when a run loads, `prepStep` once a frame during the loading bar and the countdown (and in quiet moments if any are left), and `prepareDoors(null)` when the run ends or stops. A sign that was not prepared is built when first drawn. Sprites are made for the current quality scale (dropped and rebuilt on resize / quality change) and freed when their question has passed. `RunPlayRender.signSprites = false` draws the old way (for comparing). Both functions are optional for a renderer.
+- **Run screen (auto mode).** Only the label "Run 2 of 3 · Place". `frame.runStop` / `drawReady({runStop})` (boolean) replaces `runButtons`: a small "Stop" pill right of the label, shown only for 3 s (`POINTER_SHOW_MS`) after the pointer moved or a press, and while paused. `autoZones({screen:'run', ready, label})` returns just that `stop` zone; the game acts on it only if the pill was on screen before the press. No Pause button; the OK key still pauses.
+- **Pointer.** During `ready` and `playing` (phone runs and auto runs) the canvas and body get `cursor: none` unless the pointer moved in the last 3 s; menus, the break, results and `paused` show it. A `mousemove` with unchanged coordinates does not count as a move.
+- **Banner.** `BANNER_SCALE` in `tv/render.js` (0.78; 1 = size up to g13) scales the whole call-out banner. `RunPlayRender.bannerScale` > 0 overrides it at run time.

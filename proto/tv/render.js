@@ -113,6 +113,7 @@
     ox = Math.floor((cw - contW) / 2);
     oy = Math.floor((ch - contH) / 2);
     bgKey = '';
+    signCache = {};                                // made for the old size: rebuilt when next drawn
     if (last) { last.fn(last.arg); }
   }
 
@@ -1358,6 +1359,94 @@
 
   var DOOR_W = 470, DOOR_H = 720;
 
+  /* ---- door signs as sprites ---------------------------------------------
+     What is on a door's sign (emoji + word, a letter, fruit to count, a shape, a paint splat) used to be
+     drawn again every frame at a new size as the doors came closer. On the TV that is slow for emoji:
+     the JS is quick, but the browser rasterises each colour glyph afresh at every size (real TV: 33 ms
+     a frame with emoji doors against 23 ms without). So each sign is drawn ONCE into small canvases
+     (three sizes, so a far door is not a big picture squeezed small) and then only copied.
+     prepareDoors() + prepStep() build them before the question, one per frame; a sign that was not
+     prepared is built when first drawn. Sprites are freed when their question has passed. */
+  var SIGN_W = 470, SIGN_H = 300;                 // stage units, centred on the sign's centre
+  var SIGN_LEVELS = [1.25, 0.6, 0.3];             // perspective scales the sprites are made for
+  var signCache = {}, signRefs = {}, signQueue = [], signLast = null;
+  var signStats = { built: 0, lazy: 0, drawn: 0 };
+
+  function signKey(d) {
+    return [d.kind, d.n, d.item, d.text, d.emoji, d.label, d.shape, d.color].join('|');
+  }
+  function buildSign(d) {
+    if (typeof document === 'undefined' || !document.createElement) { return null; }
+    var levels = [];
+    try {
+      for (var i = 0; i < SIGN_LEVELS.length; i++) {
+        var k = scale * SIGN_LEVELS[i];
+        var c = document.createElement('canvas');
+        c.width = Math.max(2, Math.ceil(SIGN_W * k));
+        c.height = Math.max(2, Math.ceil(SIGN_H * k));
+        var q = c.getContext('2d');
+        if (!q) { return null; }
+        q.setTransform(k, 0, 0, k, c.width / 2, c.height / 2);
+        q.lineJoin = 'round';
+        q.lineCap = 'round';
+        doorContent(q, d, 0, DOOR_W - 110, 232);
+        levels.push({ c: c, w: c.width / k, h: c.height / k });
+      }
+    } catch (e) { return null; }
+    signStats.built++;
+    return { levels: levels };
+  }
+  function clearSigns() { signCache = {}; signRefs = {}; signQueue = []; signLast = null; }
+  /* questions: [[door, door, ...], ...] for the run that is about to start; null frees everything. */
+  function prepareDoors(questions) {
+    clearSigns();
+    for (var i = 0; questions && i < questions.length; i++) {
+      var items = questions[i] || [];
+      for (var j = 0; j < items.length; j++) {
+        if (!items[j]) { continue; }
+        var key = signKey(items[j]);
+        if (!signRefs[key]) { signRefs[key] = 0; signQueue.push({ key: key, d: items[j] }); }
+        signRefs[key]++;
+      }
+    }
+    return signQueue.length;
+  }
+  /* Builds at most one waiting sign; returns how many are still waiting. Call once a frame while nothing moves much. */
+  function prepStep() {
+    while (signQueue.length) {
+      var job = signQueue.shift();
+      if (signCache[job.key] || !(signRefs[job.key] > 0)) { continue; }
+      var sp = buildSign(job.d);
+      if (sp) { signCache[job.key] = sp; }
+      break;
+    }
+    return signQueue.length;
+  }
+  function releaseSigns(items) {
+    for (var i = 0; items && i < items.length; i++) {
+      if (!items[i]) { continue; }
+      var key = signKey(items[i]);
+      signRefs[key] = (signRefs[key] || 0) - 1;
+      if (signRefs[key] <= 0) { delete signRefs[key]; delete signCache[key]; }
+    }
+  }
+  /* The sign of door d, centred at (0, cy), under a context already scaled by the perspective scale s. */
+  function drawSign(g, d, cy, s) {
+    var key = signKey(d), sp = signCache[key];
+    if (!sp) {
+      sp = buildSign(d);
+      if (!sp) { doorContent(g, d, cy, DOOR_W - 110, 232); return; }   // no canvas to cache in: draw directly
+      signCache[key] = sp;
+      signStats.lazy++;
+    }
+    var lv = sp.levels[0];
+    for (var i = SIGN_LEVELS.length - 1; i > 0; i--) {
+      if (SIGN_LEVELS[i] >= s * 0.98) { lv = sp.levels[i]; break; }
+    }
+    signStats.drawn++;
+    g.drawImage(lv.c, -lv.w / 2, cy - lv.h / 2, lv.w, lv.h);
+  }
+
   function drawDoors(g, doors, timeMs) {
     var items = doors.items || [];
     var n = items.length;
@@ -1366,6 +1455,10 @@
     var reveal = (doors.reveal === null || doors.reveal === undefined) ? -1 : doors.reveal;
     var cols = n === 2 ? DOOR_COLS2 : DOOR_COLS3;
     var pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.011);
+    if (items !== signLast) {                     // a new question: the last one's sprites are no longer needed
+      if (signLast) { releaseSigns(signLast); }
+      signLast = items;
+    }
     var al = farAlpha(z);
     if (al <= 0) { return; }
     g.save();
@@ -1395,7 +1488,8 @@
       archPath(g, -DOOR_W / 2 + 30, -DOOR_H + 30, DOOR_W - 60, 280, 122);
       g.fillStyle = CREAM; g.fill();
       g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
-      doorContent(g, items[i], -DOOR_H + 30 + 146, DOOR_W - 110, 232);
+      if (api.signSprites) { drawSign(g, items[i], -DOOR_H + 30 + 146, s); }
+      else { doorContent(g, items[i], -DOOR_H + 30 + 146, DOOR_W - 110, 232); }
       if (dim) {
         archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
         g.fillStyle = 'rgba(31,33,64,0.55)';
@@ -1470,30 +1564,34 @@
     }
   }
 
+  /* Size of the call-out banner: 1 = the size up to build g13 (text up to 124 px, box up to 1200 wide).
+     Everything in it - text, box, lip, the PIP SAYS tab, the star - scales together. Tune here. */
+  var BANNER_SCALE = 0.78;
+
   function drawBanner(g, b) {
     var main = String(b.main || ''), sub = String(b.sub || ''), top = String(b.top || '');
-    var muted = !!b.muted;
+    var muted = !!b.muted, k = api.bannerScale > 0 ? api.bannerScale : BANNER_SCALE;
     var col = muted ? GREY3 : (b.color || PUR);
-    var maxW = 1070;
-    var ms = fitSize(g, main, sub ? 100 : 124, maxW);
-    var ss = sub ? Math.min(ms * 0.62, fitSize(g, sub, 62, maxW)) : 0;
-    var wText = Math.max(tw(g, main, ms), sub ? tw(g, sub, ss) : 0, 300);
-    var w = wText + 130, h = 40 + ms * 1.06 + (sub ? ss * 1.2 : 0) + 30;
+    var maxW = 1070 * k;
+    var ms = fitSize(g, main, (sub ? 100 : 124) * k, maxW);
+    var ss = sub ? Math.min(ms * 0.62, fitSize(g, sub, 62 * k, maxW)) : 0;
+    var wText = Math.max(tw(g, main, ms), sub ? tw(g, sub, ss) : 0, 300 * k);
+    var w = wText + 130 * k, h = 40 * k + ms * 1.06 + (sub ? ss * 1.2 : 0) + 30 * k;
     var x = VX - w / 2, y = 38;
-    rr(g, x, y + 10, w, h, 46);
+    rr(g, x, y + 10 * k, w, h, 46 * k);
     g.fillStyle = 'rgba(31,33,64,0.28)';
     g.fill();
-    box(g, x, y, w, h, 46, col, 0);                       // coloured lip along the bottom
-    box(g, x, y, w, h - 14, 46, muted ? GREY1 : CREAM, 0);
-    box(g, x, y, w, h, 46, null, 8);
-    text(g, main, VX, y + 40 + ms * 0.5, ms, muted ? GREY3 : INK);
-    if (sub) { text(g, sub, VX, y + 40 + ms * 1.06 + ss * 0.5, ss, muted ? GREY3 : '#4B3BC9'); }
+    box(g, x, y, w, h, 46 * k, col, 0);                   // coloured lip along the bottom
+    box(g, x, y, w, h - 14 * k, 46 * k, muted ? GREY1 : CREAM, 0);
+    box(g, x, y, w, h, 46 * k, null, Math.max(6, 8 * k));
+    text(g, main, VX, y + 40 * k + ms * 0.5, ms, muted ? GREY3 : INK);
+    if (sub) { text(g, sub, VX, y + 40 * k + ms * 1.06 + ss * 0.5, ss, muted ? GREY3 : '#4B3BC9'); }
     if (top) {
-      var tsz = 30, tww = tw(g, top, tsz) + 56;
-      box(g, VX - tww / 2, y - 24, tww, 50, 25, col, 6);
+      var tsz = 30 * k, tww = tw(g, top, tsz) + 56 * k;
+      box(g, VX - tww / 2, y - 24 * k, tww, 50 * k, 25 * k, col, 6);
       text(g, top, VX, y + 1, tsz, '#fff');
     }
-    pip(g, x + w - 14, y + 16, 54, muted);
+    pip(g, x + w - 14 * k, y + 16 * k, 54 * k, muted);
   }
 
   function drawPaused(g) {
@@ -1589,7 +1687,7 @@
     drawHud(g, frame.hud, players);
         if (frame.banner) { drawBanner(g, frame.banner); }
     if (frame.paused) { drawPaused(g); }
-    if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), frame.runButtons, RUN_LABEL_Y_PLAY); }   // auto mode: below the banner, over the pause veil
+    if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), !!frame.runStop, RUN_LABEL_Y_PLAY); }   // auto mode: below the banner, over the pause veil
     end();
   }
 
@@ -1630,7 +1728,7 @@
     circle(g, VX, 360, 112, go ? MINT : YEL, 12);
     circle(g, VX, 360, 90, null, 6, '#fff');
     text(g, label, VX, 360, go ? 96 : 150, go ? '#fff' : INK);
-    if (o.runLabel) { drawRunLabel(g, String(o.runLabel), o.runButtons, RUN_LABEL_Y_READY); }   // auto mode
+    if (o.runLabel) { drawRunLabel(g, String(o.runLabel), !!o.runStop, RUN_LABEL_Y_READY); }   // auto mode
     end();
   }
 
@@ -1922,30 +2020,29 @@
   }
 
   /* "Run 2 of 5 · Candy Run" chip (+ hints) over a run or its Ready screen. */
-  function drawRunLabel(g, label, buttons, y) {
+  var RUN_LABEL_Y_READY = 28, RUN_LABEL_Y_PLAY = 256, RUN_STOP_W = 150, RUN_CHIP_H = 62;
+  /* Width of the run label chip. Measured when there is a canvas, estimated otherwise (Node tests). */
+  function runLabelWidth(g, label) {
+    if (g) { return tw(g, label, fitSize(g, label, 36, 560)) + 56; }
+    return Math.min(560, label.length * 19) + 56;
+  }
+  /* The small "Stop" pill sits right after the label, in the same style. */
+  function runStopRect(g, label, y) {
+    return { x: 30 + runLabelWidth(g, label) + 14, y: y, w: RUN_STOP_W, h: RUN_CHIP_H };
+  }
+  function drawRunLabel(g, label, showStop, y) {
     if (!label) { return; }
     var s = fitSize(g, label, 36, 560);
-    var w = tw(g, label, s) + 56;
-    box(g, 30, y, w, 62, 26, '#fff', 6);
-    text(g, label, 30 + w / 2, y + 31, s, INK);
-    // big buttons a pointer can hit: [{ id, label, key }], same boxes as runZones()
-    for (var i = 0; buttons && i < buttons.length; i++) {
-      var b = buttons[i], bx = RUN_BTN_X + i * (RUN_BTN_W + RUN_BTN_GAP), by = y + RUN_BTN_DY;
-      box(g, bx, by + 6, RUN_BTN_W, RUN_BTN_H, 30, 'rgba(31,33,64,0.28)', 0);
-      box(g, bx, by, RUN_BTN_W, RUN_BTN_H, 30, '#fff', 7);
-      var lab = String(b.label || ''), key = String(b.key || '');
-      if (key) {
-        var kw = tw(g, key, 30) + 28;
-        box(g, bx + 16, by + 18, kw, RUN_BTN_H - 36, 12, INK, 0);
-        text(g, key, bx + 16 + kw / 2, by + RUN_BTN_H / 2, 30, '#fff');
-        text(g, lab, bx + 16 + kw + (RUN_BTN_W - 32 - kw) / 2, by + RUN_BTN_H / 2, fitSize(g, lab, 38, RUN_BTN_W - 44 - kw), INK);
-      } else {
-        text(g, lab, bx + RUN_BTN_W / 2, by + RUN_BTN_H / 2, 42, INK);
-      }
+    var w = runLabelWidth(g, label);
+    box(g, 30, y, w, RUN_CHIP_H, 26, '#fff', 6);
+    text(g, label, 30 + w / 2, y + RUN_CHIP_H / 2, s, INK);
+    if (showStop) {                                // only while the pointer is in use: a remote in pointer mode has no Back key
+      var r = runStopRect(g, label, y);
+      box(g, r.x, r.y, r.w, r.h, 26, '#fff', 6);
+      box(g, r.x + 24, r.y + 20, 22, 22, 5, COR, 0);
+      text(g, 'Stop', r.x + 24 + 22 + (r.w - 60) / 2, r.y + r.h / 2, 36, INK);
     }
   }
-  var RUN_BTN_X = 30, RUN_BTN_W = 236, RUN_BTN_H = 84, RUN_BTN_GAP = 18, RUN_BTN_DY = 76;
-  var RUN_LABEL_Y_READY = 28, RUN_LABEL_Y_PLAY = 256;
 
   /* Top-left Back / Home / Stop button of the auto screens (a pointer has no Back key). */
   var BACK_X = 40, BACK_Y = 34, BACK_W = 290, BACK_H = 100;
@@ -1980,11 +2077,9 @@
     o = o || {};
     var z = [], i, s = String(o.screen || 'home');
     if (s === 'run') {
-      var y = (o.ready ? RUN_LABEL_Y_READY : RUN_LABEL_Y_PLAY) + RUN_BTN_DY;
-      var ids = o.ready ? ['stop'] : ['pause', 'stop'];
-      for (i = 0; i < ids.length; i++) {
-        z.push({ id: ids[i], i: i, x: RUN_BTN_X + i * (RUN_BTN_W + RUN_BTN_GAP) - 8, y: y - 10, w: RUN_BTN_W + 16, h: RUN_BTN_H + 22 });
-      }
+      // only the Stop pill; the game asks for it only while the pill is on screen
+      var sr = runStopRect(ctx, String(o.label || ''), o.ready ? RUN_LABEL_Y_READY : RUN_LABEL_Y_PLAY);
+      z.push({ id: 'stop', i: 0, x: sr.x - 10, y: sr.y - 12, w: sr.w + 24, h: sr.h + 24 });
       return z;
     }
     if (s === 'home' || s === 'end' || s === 'nofamily') { z.push({ id: 'all', i: 0, x: 0, y: 0, w: W, h: H }); }
@@ -2202,6 +2297,11 @@
   }
 
   var api = {
+    prepareDoors: prepareDoors,
+    prepStep: prepStep,
+    bannerScale: 0,             // > 0 overrides BANNER_SCALE (for trying sizes / comparing)
+    signSprites: true,          // false: draw door signs directly every frame (the old way; for comparing)
+    _signStats: signStats,
     autoZones: autoZones,
     init: init,
     drawIdle: drawIdle,
