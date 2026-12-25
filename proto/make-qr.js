@@ -15,9 +15,10 @@ function svg(text) {
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + ' ' + s + '" shape-rendering="crispEdges"><rect width="' + s + '" height="' + s + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
 }
 const host = ip();
+const name = os.hostname().replace(/\.local$/, '') + '.local';   // covered by the home certificate; survives an address change
 const cards = [
   ['1', 'Set up this phone', 'Once per phone, about two minutes. Do this first.', 'http://' + host + ':8080/parent/setup/'],
-  ['2', 'Open RunPlay', 'After setup. Then Share → Add to Home Screen.', 'https://' + host + '/parent/']
+  ['2', 'Open RunPlay', 'After setup. Then Share → Add to Home Screen.', 'https://' + name + '/parent/']
 ];
 const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>RunPlay — scan with your phone</title><style>' +
   'body{margin:0;padding:28px;background:#F4F1EA;color:#1E1B2E;font:18px/1.4 -apple-system,"Helvetica Neue",Arial,sans-serif;text-align:center}' +
