@@ -57,7 +57,8 @@ global.EventSource = function () { es = this; };
 function nop() {}
 var fakeCtx = { save: nop, restore: nop, setTransform: nop, fillRect: nop, beginPath: nop, moveTo: nop, lineTo: nop,
   quadraticCurveTo: nop, closePath: nop, fill: nop, stroke: nop, arc: nop, fillText: nop };
-var canvas = { width: 1920, height: 1080, getContext: function () { return fakeCtx; } };
+var rect = { left: 0, top: 0, width: 1920, height: 1080 };   // where the canvas is on the page (CSS px)
+var canvas = { width: 1920, height: 1080, style: {}, getContext: function () { return fakeCtx; }, getBoundingClientRect: function () { return rect; } };
 var listeners = {}, frameFn = null, reloads = 0;
 global.document = {
   readyState: 'complete', fullscreenElement: null, documentElement: {}, body: { appendChild: function () {} },
@@ -68,7 +69,9 @@ global.document = {
 var Content = require(path.join(__dirname, '..', '..', 'shared', 'content.js'));
 var ENV_IDS = Content.ENVS.map(function (e) { return e.id; });
 var autoViews = [], idleDraws = 0, playFrames = [], readyDraws = [], resultsDraws = 0;
+var RealRender = require('../render.js').RunPlayRender;
 var render = {
+  autoZones: RealRender.autoZones,
   init: nop,
   drawIdle: function () { idleDraws++; },
   drawAuto: function (v) { autoViews.push(v); if (autoViews.length > 2000) { autoViews.splice(0, 1500); } },
@@ -196,6 +199,187 @@ function screen() { return app.auto ? app.auto.screen : (app.state === 'idle' ? 
   ok('session plan: 3 / 5 / 8 runs, a different place and seed each, recipes build from the family');
 })();
 
+// ---- pointer mode: the remote moves a cursor and OK is a mouse press
+// stage point (1920x1080) -> page point for the current rect, and back through the game's own maths
+function page(x, y) {
+  var k = Math.min(rect.width / 1920, rect.height / 1080);
+  return { clientX: rect.left + (rect.width - 1920 * k) / 2 + x * k, clientY: rect.top + (rect.height - 1080 * k) / 2 + y * k };
+}
+function fire(type, x, y) { listeners[type](page(x, y)); }
+// one physical press the way a desktop Chrome reports it
+function press(x, y) { ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function (t) { fire(t, x, y); }); }
+function centre(z) { return { x: z.x + z.w / 2, y: z.y + z.h / 2 }; }
+function zonesNow() {
+  var A = app.auto;
+  if (A && A.screen === 'run') { return render.autoZones({ screen: 'run', ready: app.state === 'ready' }); }
+  return render.autoZones(view());
+}
+function zone(id, i) { return zonesNow().filter(function (z) { return z.id === id && (i === undefined || z.i === i); })[0]; }
+async function pressZone(id, i) { var c = centre(zone(id, i)); press(c.x, c.y); await advance(400); }
+
+async function pointerTests() {
+  // maths: letterboxed rects, any quality scale (the scale changes canvas pixels, never the CSS rect)
+  assert.deepStrictEqual(G.toLogical(960, 540, { left: 0, top: 0, width: 1920, height: 1080 }), { x: 960, y: 540 });
+  var p = G.toLogical(100 + 640, 50 + 60 + 360, { left: 100, top: 50, width: 1280, height: 840 });   // 60 px bars above and below
+  assert.ok(Math.abs(p.x - 960) < 1e-6 && Math.abs(p.y - 540) < 1e-6);
+  p = G.toLogical(0, 0, { left: 0, top: 0, width: 1600, height: 720 });                             // bars left and right
+  assert.ok(Math.abs(p.x + 240) < 1e-6 && Math.abs(p.y) < 1e-6, 'a point on a side bar is outside the stage');
+  assert.strictEqual(G.toLogical(5, 5, { left: 0, top: 0, width: 0, height: 0 }), null);
+  assert.strictEqual(G.zoneAt([{ id: 'a', x: 0, y: 0, w: 100, h: 100 }, { id: 'b', x: 50, y: 50, w: 100, h: 100 }], 60, 60).id, 'b', 'a later box wins');
+  assert.strictEqual(G.zoneAt([{ id: 'a', x: 0, y: 0, w: 100, h: 100 }], 101, 50), null);
+  ok('page point -> stage point with letterboxing; hit boxes');
+
+  app.input.arrows = false;                       // the key tests above pressed arrows; a TV in pointer mode never does
+  var rects = [
+    { name: 'scale 1', r: { left: 0, top: 0, width: 1920, height: 1080 }, q: 1 },
+    { name: 'scale 0.667, letterboxed', r: { left: 0, top: 0, width: 1280, height: 800 }, q: 0.667 },
+    { name: 'offset and pillarboxed', r: { left: 30, top: 20, width: 1700, height: 720 }, q: 0.667 }
+  ];
+  for (var ri = 0; ri < rects.length; ri++) {
+    rect = rects[ri].r;
+    canvas.width = Math.round(rect.width * rects[ri].q); canvas.height = Math.round(rect.height * rects[ri].q);
+    assert.strictEqual(screen(), 'home');
+    press(300, 300); await advance(300);            // anywhere on the first screen
+    assert.strictEqual(screen(), 'who', rects[ri].name + ': a press on the first screen opens the picker');
+    assert.strictEqual(view().back, 'Home');
+    assert.deepStrictEqual(view().hints, [['OK', 'Point and press OK']], 'pointer wording once a pointer was seen and no arrow key');
+    assert.strictEqual(view().count, 1);
+    // hover: the face under the pointer gets the focus ring, nothing is picked
+    var c = centre(zone('face', 3));
+    fire('mousemove', c.x, c.y); await advance(80);
+    assert.strictEqual(view().people[3].focus, true, 'hover focuses');
+    assert.strictEqual(view().count, 1);
+    assert.ok(Math.abs(view().pointerAt.x - c.x) < 1 && Math.abs(view().pointerAt.y - c.y) < 1, 'our own pointer marker follows');
+    // a press on a face toggles it - once, although five events arrive
+    await pressZone('face', 0);
+    assert.strictEqual(view().people[0].on, true); assert.strictEqual(view().count, 2);
+    await pressZone('face', 0);
+    assert.strictEqual(view().people[0].on, false, 'a second press takes it out again');
+    await pressZone('face', 0); await pressZone('face', 2);
+    assert.strictEqual(view().count, 3);
+    await pressZone('face', 3);
+    assert.strictEqual(view().count, 3, 'a fourth is refused');
+    // the name under a face belongs to it; the gap between rows of controls does nothing
+    var z4 = zone('face', 4);
+    press(z4.x + z4.w / 2, z4.y + z4.h - 12); await advance(400);
+    assert.strictEqual(app.auto.focus, 4, 'the name is part of the hit box');
+    press(960, 1000); await advance(400);
+    assert.strictEqual(screen(), 'who', 'a press on nothing does nothing');
+    // Back button
+    c = centre(zone('back'));
+    fire('mousemove', c.x, c.y); await advance(80);
+    assert.strictEqual(view().backFocus, true);
+    assert.strictEqual(view().people.filter(function (x) { return x.focus; }).length, 0, 'only one focus ring');
+    await pressZone('back');
+    assert.strictEqual(screen(), 'home', 'the on-screen Home button');
+    press(900, 700); await advance(300);
+    await pressZone('face', 0);
+    c = centre(zone('start'));
+    fire('mousemove', c.x, c.y); await advance(80);
+    assert.strictEqual(view().startFocus, true);
+    await pressZone('start');
+    assert.strictEqual(screen(), 'long');
+    assert.strictEqual(view().back, 'Back');
+    c = centre(zone('size', 2));
+    fire('mousemove', c.x, c.y); await advance(80);
+    assert.strictEqual(view().focus, 2, 'hover focuses a size card');
+    await pressZone('back');
+    assert.strictEqual(screen(), 'who');
+    await pressZone('start');
+    await pressZone('size', 0);                      // a press on the card starts
+    assert.strictEqual(screen(), 'run', rects[ri].name);
+    assert.strictEqual(app.auto.total, 3);
+    assert.deepStrictEqual(readyDraws[readyDraws.length - 1].runButtons, [{ id: 'stop', label: 'Stop', key: '' }]);
+    await until(function () { return app.state === 'playing'; }, 20000, 'playing');
+    await advance(300);
+    assert.deepStrictEqual(playFrames[playFrames.length - 1].runButtons, [{ id: 'pause', label: 'Pause', key: '' }, { id: 'stop', label: 'Stop', key: '' }]);
+    // during a run: nothing but the two buttons reacts
+    press(960, 540); press(1700, 900); await advance(400); press(200, 60); await advance(400);
+    assert.strictEqual(app.state, 'playing', 'a bumped remote does not pause or stop');
+    c = centre(zone('pause'));
+    fire('mousemove', c.x, c.y); await advance(80);
+    assert.strictEqual(app.state, 'playing', 'hover does nothing in a run');
+    await pressZone('pause'); assert.strictEqual(app.state, 'paused');
+    assert.strictEqual(playFrames[playFrames.length - 1].runButtons[0].label, 'Play');
+    await pressZone('pause'); assert.strictEqual(app.state, 'playing');
+    if (ri === 0) {
+      await until(function () { return screen() === 'next'; }, 70000, 'break');
+      await advance(500);
+      assert.strictEqual(view().back, 'Stop');
+      press(960, 1040); await advance(400);
+      assert.strictEqual(screen(), 'next', 'outside the panel: nothing');
+      c = centre(zone('panel'));
+      fire('mousemove', c.x, c.y); await advance(80);
+      assert.strictEqual(view().panelFocus, true);
+      await pressZone('panel');
+      assert.strictEqual(app.state, 'ready', 'a press on the break panel = go now');
+      assert.strictEqual(app.auto.index, 1);
+      await pressZone('stop');                       // Stop while the countdown runs
+      assert.strictEqual(screen(), 'end');
+    } else if (ri === 1) {
+      await until(function () { return screen() === 'next'; }, 70000, 'break');
+      await advance(500);
+      await pressZone('back');                       // Stop on the break
+      assert.strictEqual(screen(), 'end');
+    } else {
+      await pressZone('stop');                       // Stop during the run
+      assert.strictEqual(screen(), 'end');
+    }
+    assert.strictEqual(view().back, undefined);
+    press(1500, 200); await advance(400);
+    assert.strictEqual(screen(), 'home', 'a press anywhere on the final screen = home');
+  }
+  ok('pointer only: every screen at scale 1, 0.667 letterboxed and offset; hover focus; Back / Stop buttons; a run ignores stray presses');
+
+  // one press = one action, whichever events the browser sends
+  rect = { left: 0, top: 0, width: 1920, height: 1080 };
+  press(500, 500); await advance(400);
+  assert.strictEqual(screen(), 'who');
+  var before = view().count;
+  var f = centre(zone('face', 2));
+  fire('touchstart', f.x, f.y); fire('touchend', f.x, f.y); await advance(40);
+  fire('mousedown', f.x, f.y); fire('mouseup', f.x, f.y); fire('click', f.x, f.y); await advance(400);
+  assert.strictEqual(view().count, before + 1, 'touch + the mouse events that follow it: one toggle');
+  listeners.touchend({ changedTouches: [page(f.x, f.y)] }); await advance(400);
+  assert.strictEqual(view().count, before, 'touchend alone (coordinates in changedTouches) acts');
+  fire('click', f.x, f.y); await advance(400);
+  assert.strictEqual(view().count, before + 1, 'click alone acts');
+  fire('mouseup', f.x, f.y); fire('click', f.x, f.y); await advance(400);
+  assert.strictEqual(view().count, before, 'mouseup + click: once');
+  fire('pointerdown', f.x, f.y); fire('mousedown', f.x, f.y); await advance(1500);            // a long press
+  assert.strictEqual(view().count, before + 1);
+  fire('pointerup', f.x, f.y); fire('mouseup', f.x, f.y); fire('click', f.x, f.y); await advance(400);
+  assert.strictEqual(view().count, before + 1, 'the release of a long press does not act again');
+  press(f.x, f.y); await advance(400); press(f.x, f.y); await advance(400);
+  assert.strictEqual(view().count, before + 1, 'two presses 0.4 s apart are two actions');
+  ok('one press = one action: touch, click only, mouseup + click, long press');
+
+  // telemetry for the Mac
+  var st = status();
+  assert.strictEqual(st.input.pointer, true);
+  assert.ok(st.input.moves > 0, 'mouse moves are counted, not listed');
+  assert.ok(st.input.last.length <= 12 && st.input.last.length >= 8, 'a ring of the last events');
+  assert.ok(st.input.last.every(function (e) { return e.kind === 'click' || e.kind === 'key'; }));
+  var lastIn = st.input.last[st.input.last.length - 1];
+  assert.strictEqual(lastIn.kind, 'click'); assert.strictEqual(lastIn.via, 'pointerdown'); assert.strictEqual(lastIn.screen, 'who');
+  assert.deepStrictEqual(lastIn.also, ['mousedown', 'pointerup', 'mouseup', 'click'], 'which event types arrived for the press');
+  assert.ok(Math.abs(lastIn.x - Math.round(f.x)) <= 1 && Math.abs(lastIn.y - Math.round(f.y)) <= 1, 'in stage coordinates');
+  sent.length = 0;
+  key(RIGHT); await advance(100);
+  st = status();
+  assert.ok(st, 'a status follows a key in a menu');
+  assert.deepStrictEqual([st.input.last[st.input.last.length - 1].kind, st.input.last[st.input.last.length - 1].code], ['key', 39]);
+  assert.strictEqual(st.input.arrows, true);
+  assert.deepStrictEqual(view().hints, [['<>', 'Move'], ['OK', 'Pick'], ['v', 'Start'], ['Back', 'Home']], 'arrow keys arrive: the arrow hints are back');
+  assert.strictEqual(view().pointerAt, undefined);
+  sent.length = 0;
+  fire('mousemove', 700, 700); await advance(2500);
+  assert.ok(sent.length >= 1 && status().input.moves > st.input.moves, 'pointer movement alone reaches the Mac within a few seconds');
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'home');
+  ok('status.input: last events with type, place and screen; move count; hints follow what arrives');
+}
+
 // ---- the page
 (async function () {
   await advance(200);
@@ -282,7 +466,7 @@ function screen() { return app.auto ? app.auto.screen : (app.state === 'idle' ? 
   await advance(400);
   var fr = playFrames[playFrames.length - 1];
   assert.strictEqual(fr.runLabel, 'Run 1 of 3 \u00B7 ' + app.recipe.title);
-  assert.deepStrictEqual(fr.hints, [['OK', 'Pause'], ['Back', 'Stop']]);
+  assert.deepStrictEqual(fr.runButtons, [{ id: 'pause', label: 'Pause', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }]);
   key(OK); assert.strictEqual(app.state, 'paused', 'OK pauses an auto run');
   await advance(400);
   key(OK); assert.strictEqual(app.state, 'playing');
@@ -422,17 +606,13 @@ function screen() { return app.auto ? app.auto.screen : (app.state === 'idle' ? 
   key(BACK);
   ok('phone run / prepare take over, control stop and the auto stop message end the session');
 
-  listeners.click({}); await advance(200);
-  assert.strictEqual(screen(), 'who', 'a click on the first screen (remote in pointer mode) opens the picker');
-  listeners.click({}); await advance(80);
-  assert.strictEqual(screen(), 'who', 'a click in a menu changes nothing');
-  key(BACK); await advance(80);
-
   // a menu left alone goes home
   key(OK); await advance(200);
   await advance(181000);
   assert.strictEqual(screen(), 'home');
   ok('a menu nobody touches goes back to the first screen');
+
+  await pointerTests();
 
   assert.strictEqual(app.errorCount, 0, 'no frame errors');
   console.log('\n' + passed + ' passed, 0 failed');

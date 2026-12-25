@@ -1587,9 +1587,9 @@
     drawRunners(g, players, FEET, t, true);        // name tags stay on top
 
     drawHud(g, frame.hud, players);
-    if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), frame.hints, 256); }   // auto mode: below the banner
-    if (frame.banner) { drawBanner(g, frame.banner); }
+        if (frame.banner) { drawBanner(g, frame.banner); }
     if (frame.paused) { drawPaused(g); }
+    if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), frame.runButtons, RUN_LABEL_Y_PLAY); }   // auto mode: below the banner, over the pause veil
     end();
   }
 
@@ -1630,7 +1630,7 @@
     circle(g, VX, 360, 112, go ? MINT : YEL, 12);
     circle(g, VX, 360, 90, null, 6, '#fff');
     text(g, label, VX, 360, go ? 96 : 150, go ? '#fff' : INK);
-    if (o.runLabel) { drawRunLabel(g, String(o.runLabel), o.hints, 28); }   // auto mode
+    if (o.runLabel) { drawRunLabel(g, String(o.runLabel), o.runButtons, RUN_LABEL_Y_READY); }   // auto mode
     end();
   }
 
@@ -1922,13 +1922,90 @@
   }
 
   /* "Run 2 of 5 · Candy Run" chip (+ hints) over a run or its Ready screen. */
-  function drawRunLabel(g, label, hints, y) {
+  function drawRunLabel(g, label, buttons, y) {
     if (!label) { return; }
     var s = fitSize(g, label, 36, 560);
     var w = tw(g, label, s) + 56;
     box(g, 30, y, w, 62, 26, '#fff', 6);
     text(g, label, 30 + w / 2, y + 31, s, INK);
-    if (hints) { drawHints(g, hints, y + 74, 26); }
+    // big buttons a pointer can hit: [{ id, label, key }], same boxes as runZones()
+    for (var i = 0; buttons && i < buttons.length; i++) {
+      var b = buttons[i], bx = RUN_BTN_X + i * (RUN_BTN_W + RUN_BTN_GAP), by = y + RUN_BTN_DY;
+      box(g, bx, by + 6, RUN_BTN_W, RUN_BTN_H, 30, 'rgba(31,33,64,0.28)', 0);
+      box(g, bx, by, RUN_BTN_W, RUN_BTN_H, 30, '#fff', 7);
+      var lab = String(b.label || ''), key = String(b.key || '');
+      if (key) {
+        var kw = tw(g, key, 30) + 28;
+        box(g, bx + 16, by + 18, kw, RUN_BTN_H - 36, 12, INK, 0);
+        text(g, key, bx + 16 + kw / 2, by + RUN_BTN_H / 2, 30, '#fff');
+        text(g, lab, bx + 16 + kw + (RUN_BTN_W - 32 - kw) / 2, by + RUN_BTN_H / 2, fitSize(g, lab, 38, RUN_BTN_W - 44 - kw), INK);
+      } else {
+        text(g, lab, bx + RUN_BTN_W / 2, by + RUN_BTN_H / 2, 42, INK);
+      }
+    }
+  }
+  var RUN_BTN_X = 30, RUN_BTN_W = 236, RUN_BTN_H = 84, RUN_BTN_GAP = 18, RUN_BTN_DY = 76;
+  var RUN_LABEL_Y_READY = 28, RUN_LABEL_Y_PLAY = 256;
+
+  /* Top-left Back / Home / Stop button of the auto screens (a pointer has no Back key). */
+  var BACK_X = 40, BACK_Y = 34, BACK_W = 290, BACK_H = 100;
+  function drawBackButton(g, label, focused) {
+    if (!label) { return; }
+    if (focused) { focusRing(g, BACK_X, BACK_Y, BACK_W, BACK_H, 44); }
+    box(g, BACK_X, BACK_Y + 7, BACK_W, BACK_H, 44, 'rgba(31,33,64,0.28)', 0);
+    box(g, BACK_X, BACK_Y, BACK_W, BACK_H, 44, '#fff', 8);
+    poly(g, [BACK_X + 44, BACK_Y + BACK_H / 2, BACK_X + 84, BACK_Y + 26, BACK_X + 84, BACK_Y + BACK_H - 26], INK, 0);
+    text(g, String(label), BACK_X + 100 + (BACK_W - 124) / 2, BACK_Y + BACK_H / 2, fitSize(g, String(label), 52, BACK_W - 130), INK);
+  }
+
+  /* Where the picker puts person i of n (shared by the drawing and the hit boxes). */
+  function whoLayout(n) {
+    var rows = n > 6 ? 2 : 1;
+    var cols = rows === 1 ? n : Math.ceil(n / 2);
+    var r = rows === 1 ? 104 : 76, pitch = Math.min(rows === 1 ? 306 : 290, 1780 / Math.max(1, cols));
+    if (pitch < r * 2.5) { r = pitch / 2.5; }
+    return { rows: rows, cols: cols, r: r, pitch: pitch, ns: rows === 1 ? 44 : 30,
+      startY: rows === 1 ? 850 : 900, startSize: rows === 1 ? 64 : 54,
+      at: function (i) {
+        var row = i < cols ? 0 : 1, col = row ? i - cols : i, inRow = row ? n - cols : cols;
+        return { x: VX + (col - (inRow - 1) / 2) * pitch, y: rows === 1 ? 440 : (row ? 640 : 330) };
+      } };
+  }
+  var LONG_W = 500, LONG_H = 380, LONG_GAP = 60, LONG_Y = 320;
+  var NIGHT_W = 1420;
+
+  /* Hit boxes of an auto screen, in the 1920x1080 stage: [{ id, i, x, y, w, h }]. A later box wins.
+     ids: face, start, size, panel, all, back, pause, stop. No drawing, no canvas: also runs in Node. */
+  function autoZones(o) {
+    o = o || {};
+    var z = [], i, s = String(o.screen || 'home');
+    if (s === 'run') {
+      var y = (o.ready ? RUN_LABEL_Y_READY : RUN_LABEL_Y_PLAY) + RUN_BTN_DY;
+      var ids = o.ready ? ['stop'] : ['pause', 'stop'];
+      for (i = 0; i < ids.length; i++) {
+        z.push({ id: ids[i], i: i, x: RUN_BTN_X + i * (RUN_BTN_W + RUN_BTN_GAP) - 8, y: y - 10, w: RUN_BTN_W + 16, h: RUN_BTN_H + 22 });
+      }
+      return z;
+    }
+    if (s === 'home' || s === 'end' || s === 'nofamily') { z.push({ id: 'all', i: 0, x: 0, y: 0, w: W, h: H }); }
+    if (s === 'who' && !o.loading) {
+      var people = o.people || [], L = whoLayout(people.length);
+      var half = Math.min(L.pitch / 2, L.r * 1.5), top = L.r * 1.1 + 40;
+      for (i = 0; i < people.length; i++) {
+        var c = L.at(i);
+        z.push({ id: 'face', i: i, x: c.x - half, y: c.y - top, w: half * 2, h: top + L.r * 1.1 + 42 + L.ns * 2.3 });
+      }
+      z.push({ id: 'start', i: 0, x: VX - 380, y: L.startY - L.startSize * 0.93 - 22, w: 760, h: L.startSize * 1.85 + 44 });
+    } else if (s === 'long') {
+      var n = (o.sizes || []).length, x0 = VX - (n * LONG_W + (n - 1) * LONG_GAP) / 2;
+      for (i = 0; i < n; i++) {
+        z.push({ id: 'size', i: i, x: x0 + i * (LONG_W + LONG_GAP) - LONG_GAP / 2, y: LONG_Y - 30, w: LONG_W + LONG_GAP, h: LONG_H + 60 });
+      }
+    } else if (s === 'next') {
+      z.push({ id: 'panel', i: 0, x: VX - NIGHT_W / 2, y: 150, w: NIGHT_W, h: 690 });
+    }
+    if (o.back) { z.push({ id: 'back', i: 0, x: BACK_X - 14, y: BACK_Y - 14, w: BACK_W + 28, h: BACK_H + 30 }); }
+    return z;
   }
 
   function focusRing(g, x, y, w, h, r) {
@@ -2032,31 +2109,24 @@
         text(g, 'Finding your family\u2026', VX, 480, 64, '#3B3760');
       } else {
         text(g, 'Pick up to ' + (o.max || 3), VX, 198, 44, '#3B3760');
-        var n = people.length, rows = n > 6 ? 2 : 1;
-        var cols = rows === 1 ? n : Math.ceil(n / 2);
-        var r = rows === 1 ? 104 : 76, pitch = Math.min(rows === 1 ? 306 : 290, 1780 / Math.max(1, cols));
-        if (pitch < r * 2.5) { r = pitch / 2.5; }
-        var ns = rows === 1 ? 44 : 30;
+        var n = people.length, L = whoLayout(n);
         for (var pass = 0; pass < 2; pass++) {       // the focused one last, on top
           for (i = 0; i < n; i++) {
             if (!!people[i].focus !== (pass === 1)) { continue; }
-            var row = i < cols ? 0 : 1, col = row ? i - cols : i;
-            var inRow = row ? n - cols : cols;
-            var cx = VX + (col - (inRow - 1) / 2) * pitch;
-            var cy = rows === 1 ? 440 : (row ? 640 : 330);
-            autoPerson(g, people[i], i, cx, cy, r, ns);
+            var c = L.at(i);
+            autoPerson(g, people[i], i, c.x, c.y, L.r, L.ns);
           }
         }
         var cnt = o.count || 0;
-        greenButton(g, cnt ? ('Start with ' + cnt) : 'Pick someone', rows === 1 ? 850 : 900, rows === 1 ? 64 : 54, !!o.canStart, !!o.startFocus);
+        greenButton(g, cnt ? ('Start with ' + cnt) : 'Pick someone', L.startY, L.startSize, !!o.canStart, !!o.startFocus);
       }
     } else if (s === 'long') {
       begin('autoday', paintAutoDay);
       text(g, 'How long?', VX, 112, 92, INK);
-      var sizes = o.sizes || [], cwid = 500, chgt = 380, gap = 60;
+      var sizes = o.sizes || [], cwid = LONG_W, chgt = LONG_H, gap = LONG_GAP;
       var x0 = VX - (sizes.length * cwid + (sizes.length - 1) * gap) / 2;
       for (i = 0; i < sizes.length; i++) {
-        var z = sizes[i], x = x0 + i * (cwid + gap), y = 320, f = o.focus === i;
+        var z = sizes[i], x = x0 + i * (cwid + gap), y = LONG_Y, f = o.focus === i;
         if (f) { x -= 15; y -= 12; }
         var ww = f ? cwid + 30 : cwid, hh = f ? chgt + 24 : chgt;
         if (f) { focusRing(g, x, y, ww, hh, 56); }
@@ -2067,7 +2137,8 @@
       }
     } else if (s === 'next' || s === 'end') {
       begin('autonight', paintAutoNight);
-      var pw = 1420, ph = s === 'next' ? 690 : 720, px = VX - pw / 2, py = s === 'next' ? 150 : 130;
+      var pw = NIGHT_W, ph = s === 'next' ? 690 : 720, px = VX - pw / 2, py = s === 'next' ? 150 : 130;
+      if (s === 'next' && o.panelFocus) { focusRing(g, px, py, pw, ph, 70); }
       panel(g, px, py, pw, ph, 70, '#fff', 9, 14);
       var players = o.players || [];
       if (s === 'next') {
@@ -2119,11 +2190,19 @@
       text(g, 'then press OK here to try again.', 230, 650, 44, '#4A4660', 'left');
       qrCard(g, String(o.parentUrl || ''), 1330, 190, 400, ['Grown-ups: scan me']);
     }
+    drawBackButton(g, o.back, !!o.backFocus);
     drawHints(g, o.hints, 986, 34);
+    if (o.pointerAt) {                             // our own marker: the browser's cursor can be tiny on a TV
+      var mx = o.pointerAt.x, my = o.pointerAt.y;
+      circle(g, mx, my, 34, 'rgba(255,201,60,0.35)', 8, INK);
+      circle(g, mx, my, 34, null, 4, YEL);
+      circle(g, mx, my, 7, INK, 0);
+    }
     end();
   }
 
   var api = {
+    autoZones: autoZones,
     init: init,
     drawIdle: drawIdle,
     drawAuto: drawAuto,

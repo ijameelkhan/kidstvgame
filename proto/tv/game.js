@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g12';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g13';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -903,6 +903,63 @@
     nofamily: [['OK', 'Try again'], ['Back', 'Home']]
   };
 
+  // Pointer mode (the Samsung browser turns the remote into an on-screen cursor: arrows move it and
+  // OK arrives as a mouse press, no key codes): one wording for every menu.
+  var AUTO_POINT_HINT = [['OK', 'Point and press OK']];
+  var AUTO_BACK = { wait: 'Home', who: 'Home', 'long': 'Back', next: 'Stop', nofamily: 'Home' };
+  var INPUT_KEEP = 12;             // input events kept for status.input
+  var PRESS_GUARD_MS = 300;        // one press arrives as several events (pointerdown, mousedown, ..., click): one action
+  var PRESS_HOLD_MS = 3000;        // ... and its release may come this much later
+  var PRESS_DOWN = { pointerdown: 1, mousedown: 1, touchstart: 1 };
+  var RUN_BUTTONS = {
+    keyPlay: [{ id: 'pause', label: 'Pause', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }],
+    keyPaused: [{ id: 'pause', label: 'Play', key: 'OK' }, { id: 'stop', label: 'Stop', key: 'Back' }],
+    keyReady: [{ id: 'stop', label: 'Stop', key: 'Back' }],
+    ptrPlay: [{ id: 'pause', label: 'Pause', key: '' }, { id: 'stop', label: 'Stop', key: '' }],
+    ptrPaused: [{ id: 'pause', label: 'Play', key: '' }, { id: 'stop', label: 'Stop', key: '' }],
+    ptrReady: [{ id: 'stop', label: 'Stop', key: '' }]
+  };
+
+  // A point of the page (client px) -> the 1920x1080 stage. rect: the canvas's getBoundingClientRect().
+  // The picture is letterboxed inside the canvas; the quality scale changes pixels, not this.
+  function toLogical(clientX, clientY, rect) {
+    var w = rect ? rect.width : 0, h = rect ? rect.height : 0;
+    if (!(w > 0 && h > 0) || typeof clientX !== 'number' || typeof clientY !== 'number') { return null; }
+    var k = Math.min(w / 1920, h / 1080);
+    return { x: (clientX - (rect.left || 0) - (w - 1920 * k) / 2) / k, y: (clientY - (rect.top || 0) - (h - 1080 * k) / 2) / k };
+  }
+
+  // The hit box under a point (a later box wins), or null.
+  function zoneAt(zones, x, y) {
+    var hit = null;
+    for (var i = 0; zones && i < zones.length; i++) {
+      var z = zones[i];
+      if (x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) { hit = z; }
+    }
+    return hit;
+  }
+
+  // The pointer is over (click false) or pressed on (click true) a hit box of a menu: moves the focus
+  // there and returns the remote key that the press stands for ('' for none).
+  function autoPoint(A, zone, click) {
+    if (!A) { return ''; }
+    A.hover = '';
+    if (!zone) { return ''; }
+    if (zone.id === 'face' && A.screen === 'who') {
+      if (zone.i >= 0 && zone.i < A.people.length) { A.focus = zone.i; A.onStart = false; return click ? 'ok' : ''; }
+      return '';
+    }
+    if (zone.id === 'start' && A.screen === 'who') { A.onStart = true; return click ? 'ok' : ''; }
+    if (zone.id === 'size' && A.screen === 'long') {
+      if (zone.i >= 0 && zone.i < AUTO_SIZES.length) { A.sizeFocus = zone.i; return click ? 'ok' : ''; }
+      return '';
+    }
+    if (zone.id === 'back') { A.hover = 'back'; return click ? 'back' : ''; }
+    if (zone.id === 'panel') { A.hover = 'panel'; return click ? 'ok' : ''; }
+    if (zone.id === 'all') { return click ? 'ok' : ''; }
+    return '';
+  }
+
   // The family as GET /api/family answers it -> the people the picker shows (never trusts a field).
   function autoPeople(resp, avatarIds) {
     var out = [], seen = {};
@@ -968,6 +1025,7 @@
   // what the wiring has to do: '' | 'home' | 'begin' | 'skip' | 'stop' | 'retry'.
   function autoKey(A, key) {
     if (!A) { return ''; }
+    A.hover = '';
     var n = A.people.length, cols = autoCols(n);
     if (A.screen === 'who') {
       if (key === 'back') { return 'home'; }
@@ -1067,8 +1125,15 @@
     o = o || {};
     var v = { screen: A ? A.screen : 'home', timeMs: o.timeMs || 0, parentUrl: o.parentUrl || '', phoneConnected: !!o.phoneConnected };
     v.hints = AUTO_HINTS[v.screen] || null;
+    if (o.pointer) {                               // pointer mode: no arrow hints, and a marker where the pointer is
+      v.pointer = true;
+      v.hints = v.screen === 'wait' ? null : AUTO_POINT_HINT;
+      if (o.pointerAt) { v.pointerAt = o.pointerAt; }
+    }
     if (!A) { return v; }
     var i, p, ps;
+    var onBack = A.hover === 'back';
+    if (AUTO_BACK[A.screen]) { v.back = AUTO_BACK[A.screen]; v.backFocus = onBack; }
     if (A.screen === 'wait') { v.screen = 'who'; v.loading = true; }
     else if (A.screen === 'who') {
       v.people = [];
@@ -1077,18 +1142,18 @@
         p = A.people[i];
         var on = has(A.picked, p.id);
         v.people.push({ name: p.name, color: p.color, kind: p.kind, avatar: p.avatar, rider: p.rider,
-          on: on, focus: !A.onStart && i === A.focus, dim: full && !on });
+          on: on, focus: !onBack && !A.onStart && i === A.focus, dim: full && !on });
       }
       v.max = AUTO_MAX_PICK;
       v.count = A.picked.length;
       v.canStart = autoCanStart(A);
-      v.startFocus = A.onStart;
+      v.startFocus = A.onStart && !onBack;
     } else if (A.screen === 'long') {
       v.sizes = [];
       for (i = 0; i < AUTO_SIZES.length; i++) {
         v.sizes.push({ label: AUTO_SIZES[i].label, sub: AUTO_SIZES[i].minutes.length + ' runs \u00B7 about ' + AUTO_SIZES[i].about + ' min' });
       }
-      v.focus = A.sizeFocus;
+      v.focus = onBack ? -1 : A.sizeFocus;
     } else if (A.screen === 'next' || A.screen === 'end') {
       var fin = A.screen === 'end';
       v.players = [];
@@ -1109,6 +1174,7 @@
         v.frac = clamp(A.breakMs / AUTO_BREAK_MS, 0, 1);
         v.done = A.index + 1;
         v.total = A.total;
+        v.panelFocus = A.hover === 'panel';
       }
     }
     return v;
@@ -1126,6 +1192,9 @@
     autoAddRun: autoAddRun,
     autoStatus: autoStatus,
     autoView: autoView,
+    autoPoint: autoPoint,
+    toLogical: toLogical,
+    zoneAt: zoneAt,
     isValidRecId: isValidRecId,
     makeRecId: makeRecId,
     recCapacity: recCapacity,
@@ -1197,6 +1266,9 @@
     demoPending: false,
     auto: null,               // auto mode session (kids with the remote), or null
     autoEnabled: false, autoSeq: 0, autoPre: 0,
+    // what the remote / mouse really sends (status.input): the last few events, and the pointer
+    input: { ring: [], moves: 0, pmoves: 0, pointer: false, arrows: false, dirty: false, sinceMs: 0, act: null,
+      ptr: { cx: 0, cy: 0, moved: false, has: false, at: null } },
     errorCount: 0,
     debug: false
   };
@@ -1265,6 +1337,9 @@
       audio.musicInfo = musicInfo();
       extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
       extra.auto = autoStatus(app.auto);
+      var I = app.input;
+      extra.input = { pointer: I.pointer, arrows: I.arrows, moves: I.moves, pmoves: I.pmoves, last: I.ring.slice() };
+      I.dirty = false; I.sinceMs = 0;
     } catch (e) { extra = null; }
     if (extra && app.recId) {
       extra.recId = app.recId;                   // lets a phone video be matched to the saved log
@@ -2749,8 +2824,80 @@
     return '';
   }
 
+  function autoScreenName() {
+    return app.auto ? app.auto.screen : (app.state === 'idle' ? 'home' : app.state);
+  }
+
+  function inputNote(kind, data) {
+    var I = app.input, e = { kind: kind, screen: autoScreenName(), t: Math.round(perfNow()) };
+    for (var k in data) { if (Object.prototype.hasOwnProperty.call(data, k)) { e[k] = data[k]; } }
+    I.ring.push(e);
+    if (I.ring.length > INPUT_KEEP) { I.ring.shift(); }
+    I.dirty = true;
+    return e;
+  }
+
+  function canvasRect() {
+    var c = badge.canvas;
+    try { if (c && typeof c.getBoundingClientRect === 'function') { return c.getBoundingClientRect(); } } catch (e) { /* below */ }
+    return { left: 0, top: 0, width: window.innerWidth || 1920, height: window.innerHeight || 1080 };
+  }
+
+  function eventPoint(e) {
+    var t = e && ((e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]) || e);
+    if (!t || typeof t.clientX !== 'number') { return null; }
+    return toLogical(t.clientX, t.clientY, canvasRect());
+  }
+
+  function autoViewOpts(now) {
+    var I = app.input, ptrMode = I.pointer && !I.arrows;
+    return { timeMs: now, parentUrl: app.parentUrl, phoneConnected: app.phoneConnected,
+      pointer: ptrMode, pointerAt: (ptrMode && I.ptr.has) ? I.ptr.at : null };
+  }
+
+  function runButtons() {
+    var ptrMode = app.input.pointer && !app.input.arrows;
+    var which = app.state === 'ready' ? 'Ready' : (app.state === 'paused' ? 'Paused' : 'Play');
+    return RUN_BUTTONS[(ptrMode ? 'ptr' : 'key') + which];
+  }
+
+  function autoZonesNow(now) {
+    if (typeof Render.autoZones !== 'function') { return []; }
+    var A = app.auto;
+    if (A && A.screen === 'run') { return Render.autoZones({ screen: 'run', ready: app.state === 'ready' }); }
+    return Render.autoZones(autoView(A, autoViewOpts(now || 0)));
+  }
+
   function autoDraw(now) {
-    Render.drawAuto(autoView(app.auto, { timeMs: now, parentUrl: app.parentUrl, phoneConnected: app.phoneConnected }));
+    var I = app.input;
+    if (I.ptr.moved) {                             // at most once a frame: where the pointer is, and what is under it
+      I.ptr.moved = false;
+      try {
+        I.ptr.at = toLogical(I.ptr.cx, I.ptr.cy, canvasRect());
+        if (app.auto && I.ptr.at) { autoPoint(app.auto, zoneAt(autoZonesNow(now), I.ptr.at.x, I.ptr.at.y), false); }
+      } catch (e) { I.ptr.at = null; }
+    }
+    Render.drawAuto(autoView(app.auto, autoViewOpts(now)));
+    if (I.dirty) {                                 // the Mac sees pointer movement even when nothing is pressed
+      I.sinceMs += 34;
+      if (I.sinceMs >= 2000) { sendStatus(); }
+    }
+  }
+
+  // A press (mouse, touch, or the remote's OK in pointer mode) at stage point p.
+  function autoClick(p) {
+    var A = app.auto;
+    if (!A || !p) { return; }
+    var z = zoneAt(autoZonesNow(0), p.x, p.y);
+    if (A.screen === 'run') {
+      // during a run only the Pause and Stop buttons react: a bumped remote changes nothing
+      if (!z) { return; }
+      if (z.id === 'stop') { stopRun(); }
+      else if (z.id === 'pause') { if (app.state === 'playing') { pauseRun(); } else if (app.state === 'paused') { resumeRun(); } }
+      return;
+    }
+    var k = autoPoint(A, z, true);
+    if (k) { autoPress(k); }
   }
 
   // One frame of a menu, the break or the final screen.
@@ -2874,6 +3021,20 @@
 
   function onKeyDown(e) {
     var code = e.keyCode || e.which || 0;
+    var I = app.input, nowK = perfNow();
+    inputNote('key', { code: code });
+    if (code >= 37 && code <= 40) { I.arrows = true; }
+    if (code === 13) {
+      // a browser may report the remote's OK both as a key and as a mouse press: one action
+      if (I.act && nowK - I.act.at < PRESS_GUARD_MS && app.auto && app.auto.screen !== 'run') { return; }
+      I.okAt = nowK;
+    }
+    try { onKeyDownInner(e, code); } finally {
+      if (app.state === 'idle' || (app.auto && app.auto.screen !== 'run')) { statusLater(); }
+    }
+  }
+
+  function onKeyDownInner(e, code) {
     var firstKey = !audio.keySeen;
     audio.keySeen = true;
     try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
@@ -2910,13 +3071,47 @@
     }
   }
 
-  function onClick() {
+  // Any of pointerdown / mousedown / touchstart / pointerup / mouseup / touchend / click. One physical
+  // press arrives as several of them (which ones depends on the browser): the first one acts, the rest
+  // of the same press are only noted.
+  function onPress(e, type) {
     var firstKey = !audio.keySeen;
     audio.keySeen = true;
     try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
+    var I = app.input, nowP = perfNow(), L = I.act;
+    if (I.okAt && nowP - I.okAt < PRESS_GUARD_MS && app.auto) { inputNote('click', { via: type, dup: 'key' }); return; }
+    var samePress = !!L && (nowP - L.at < PRESS_GUARD_MS || nowP - L.relAt < PRESS_GUARD_MS ||
+      (!PRESS_DOWN[type] && L.down && !L.released && nowP - L.at < PRESS_HOLD_MS));
+    if (samePress) {
+      if (!PRESS_DOWN[type] && !L.released) { L.released = true; L.relAt = nowP; }   // a long press: its release events come now
+      if (L.entry && L.entry.also.indexOf(type) === -1) { L.entry.also.push(type); I.dirty = true; }
+      return;
+    }
+    var p = null;
+    try { p = eventPoint(e); } catch (eP) { p = null; }
+    var entry = inputNote('click', { via: type, also: [], x: p ? Math.round(p.x) : -1, y: p ? Math.round(p.y) : -1 });
+    I.act = { at: nowP, relAt: -1e9, down: !!PRESS_DOWN[type], released: false, entry: entry };
+    if (type !== 'touchstart' && type !== 'touchend') { I.pointer = true; }
+    if (p) { I.ptr.at = p; I.ptr.has = true; }
     if (firstKey && app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); return; }
-    // a remote in pointer mode sends OK as a click: on the first screen that opens the picker too
-    if (app.autoEnabled && !app.demo && !app.auto && app.state === 'idle') { autoOpen(); }
+    if (!app.autoEnabled || app.demo) { return; }
+    if (!app.auto) {
+      // on the first screen a press anywhere opens the picker
+      if (app.state === 'idle') { autoOpen(); }
+    } else {
+      autoClick(p);
+    }
+    if (app.state === 'idle' || (app.auto && app.auto.screen !== 'run')) { statusLater(); }
+  }
+
+  function onPointerMove(e, type) {
+    var I = app.input;
+    if (type === 'mousemove') { I.moves++; } else { I.pmoves++; }
+    if (!e || typeof e.clientX !== 'number') { return; }
+    if (!I.pointer) { I.pointer = true; I.sinceMs = 2000; }   // first sign of a pointer: tell the Mac soon
+    I.dirty = true;
+    I.ptr.cx = e.clientX; I.ptr.cy = e.clientY;
+    I.ptr.moved = true; I.ptr.has = true;
   }
 
   // ---------------------------------------------------------------- loop
@@ -2996,7 +3191,7 @@
         Render.drawReady({
           title: app.recipe.title || '', env: app.recipe.env,
           players: app.recipe.players, count: [3, 2, 1, 'GO'][step],
-          runLabel: app.auto ? app.auto.label : '', hints: app.auto ? AUTO_HINTS.run : null
+          runLabel: app.auto ? app.auto.label : '', runButtons: app.auto ? runButtons() : null
         });
         if (rec) { app.drawMs = perfNow() - r0; }
         return;
@@ -3028,7 +3223,7 @@
       app.score.paused = app.state === 'paused';
       app.score.wallMs = now;
       var fr = computeFrame(app.recipe, app.tMs, app.score);
-      if (app.auto) { fr.runLabel = app.auto.label; fr.hints = AUTO_HINTS.run; }
+      if (app.auto) { fr.runLabel = app.auto.label; fr.runButtons = runButtons(); }
       var d0 = rec ? perfNow() : 0;
       Render.drawPlay(fr);
       if (rec) { app.drawMs = perfNow() - d0; }
@@ -3110,10 +3305,19 @@
       goFullscreen();
       try { onKeyDown(e); } catch (err) { noteError(err); }
     }, false);
-    document.addEventListener('click', function () {
-      goFullscreen();
-      try { onClick(); } catch (err) { noteError(err); }
-    }, false);
+    var pressTypes = ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click'];
+    function listenPress(type) {
+      // on the document, capture phase: every press on the page passes here once, the canvas included
+      document.addEventListener(type, function (e) {
+        if (type !== 'touchstart' && type !== 'pointerdown') { goFullscreen(); }
+        try { onPress(e, type); } catch (err) { noteError(err); }
+      }, true);
+    }
+    for (var pt = 0; pt < pressTypes.length; pt++) { listenPress(pressTypes[pt]); }
+    document.addEventListener('mousemove', function (e) { try { onPointerMove(e, 'mousemove'); } catch (err) { /* ignore */ } }, true);
+    document.addEventListener('pointermove', function (e) { try { onPointerMove(e, 'pointermove'); } catch (err) { /* ignore */ } }, true);
+    // a pointer must look usable over the picture (the Samsung browser shows its own cursor)
+    try { if (app.autoEnabled && canvas.style) { canvas.style.cursor = 'pointer'; } } catch (eC) { /* ignore */ }
 
     xhrJson('GET', '/api/info', null, function (info) {
       if (info && info.parentUrl) { app.parentUrl = info.parentUrl; }

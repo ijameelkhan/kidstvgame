@@ -377,3 +377,26 @@ Not built: the parent limit (longest session, rest time before auto mode may sta
 `autoOpen()` in `tv/game.js`. The on-screen texts are English only. Pure logic (`autoPeople`, `autoCreate`, `autoKey`,
 `autoPlan`, `autoSettings`, `autoAddRun`, `autoStatus`, `autoView`) is exported; tests: `node tv/dev/auto.test.js`.
 `tv/dev/auto-shots.html` walks the real page through a session and saves a PNG per screen (dev only).
+
+### Auto mode with a pointer (build g13)
+
+The Samsung browser keeps the remote in pointer mode: the arrows move an on-screen cursor and OK is a mouse press,
+with no key codes. So every auto screen also works with presses alone:
+- `RunPlayRender.autoZones(view)` → hit boxes `[{ id, i, x, y, w, h }]` in the 1920x1080 stage (`face`, `start`,
+  `size`, `panel`, `all`, `back`, `pause`, `stop`; a later box wins; for a run pass `{ screen: 'run', ready }`).
+  The game maps a page point to the stage with the canvas's `getBoundingClientRect()` (letterboxing included; the
+  quality scale does not matter) — `RunPlayGame.toLogical`, `zoneAt`, `autoPoint`.
+- A press on a face toggles it, on "Start with N" goes on, on a size card starts, on the break panel = go now,
+  anywhere on the final or no-family screen = OK. `view.back` (`Home` / `Back` / `Stop`) is a top-left button on the
+  picker, "How long?", the break and the no-family screen. Moving the pointer over an item gives it the focus ring
+  (menus only, once a frame); `view.pointerAt` draws our own marker under the pointer.
+- During an auto run only the on-screen **Pause / Play** and **Stop** buttons (`frame.runButtons`, also on the Ready
+  screen as `runButtons`) react to a press. A press anywhere else does nothing.
+- Listened on the document (capture): `pointerdown, mousedown, touchstart, pointerup, mouseup, touchend, click`. The
+  first event of a press acts; the others of that press (within 0.3 s, or the release of a held press) and an OK key
+  that arrives with it are only noted. Two presses less than 0.3 s apart count as one.
+- Hints say "Point and press OK" once a pointer was seen and no arrow key was.
+- `status.input = { pointer, arrows, moves, pmoves, last: [...] }`: the last 12 key / press events
+  (`{ kind: 'key', code }` or `{ kind: 'click', via, also: [other event types of that press], x, y }` in stage
+  coordinates, each with `screen` and `t` ms since page load) and the number of `mousemove` / `pointermove` events.
+  A status follows every key or press in a menu, and pointer movement within about 2 s.
