@@ -21,6 +21,8 @@
   var MAX_DT_MS = 100;
   var WARM_CAP_MS = 12000;     // longest the Ready screen waits for voice clips
   var WARM_PARALLEL = 4;
+  var AUDIO_BUILD = 'g3';      // bump when the audio code changes, so status shows which build the TV runs
+  var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var PURPLE = '#6C4DF6';
 
   var WRONG_MOVE = { jump: 'duck', duck: 'jump', left: 'right', right: 'left' };
@@ -172,7 +174,7 @@
     return out;
   }
 
-  function buildStatus(appState, recipe, tMs, state) {
+  function buildStatus(appState, recipe, tMs, state, extra) {
     var idx = -1;
     var banner = '';
     if (recipe && (appState === 'playing' || appState === 'paused')) {
@@ -180,7 +182,7 @@
       if (idx >= 0 && recipe.events[idx].banner) { banner = recipe.events[idx].banner.main || ''; }
     }
     var showRun = !!recipe && appState !== 'idle';
-    return {
+    var out = {
       type: 'status',
       state: appState,
       title: showRun ? (recipe.title || '') : '',
@@ -190,6 +192,12 @@
       banner: banner,
       scores: showRun ? scoresOf(recipe, state) : []
     };
+    if (extra) {
+      for (var k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) { out[k] = extra[k]; }
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- frame building (pure)
@@ -358,6 +366,48 @@
     return urls;
   }
 
+  function tail(str, n) {
+    str = String(str === undefined || str === null ? '' : str);
+    return str.length > n ? str.slice(str.length - n) : str;
+  }
+
+  // 'NotAllowedError: play() failed ...' from a rejected play(), or 'MediaError 4: ...' from an element error.
+  function describeError(err) {
+    if (!err) { return 'unknown error'; }
+    if (typeof err === 'string') { return err.slice(0, 140); }
+    var out;
+    if (typeof err.code === 'number' && !err.name) { out = 'MediaError ' + err.code + (err.message ? ': ' + err.message : ''); }
+    else { out = (err.name || 'Error') + (err.message ? ': ' + err.message : ''); }
+    return String(out).slice(0, 140);
+  }
+
+  // Some TVs only ever play the first src put on an element: after 3 call-outs with nothing
+  // started and something failed (while unlocked), switch to a fresh Audio per clip.
+  function shouldUseFresh(a) {
+    return !!a && !!a.unlocked && a.mode === 'shared' && a.callouts >= 3 && a.started === 0 && a.failed > 0;
+  }
+
+  // The `audio` field of a status message.
+  function audioReport(a, nowMs, warming) {
+    var w = a.warm || {};
+    return {
+      unlocked: !!a.unlocked,
+      started: a.started || 0,
+      ended: a.ended || 0,
+      failed: a.failed || 0,
+      lastError: a.lastError || '',
+      lastSrc: tail(a.lastSrc || '', 60),
+      warm: {
+        total: w.total || 0, ok: w.ok || 0, failed: w.failed || 0,
+        ms: warming ? Math.max(0, Math.round(nowMs - (a.warmStart || nowMs))) : (w.ms || 0)
+      },
+      build: AUDIO_BUILD,
+      mode: a.mode || 'shared',
+      callouts: a.callouts || 0,
+      unlockTries: a.unlockTries || 0
+    };
+  }
+
   function isValidRecipe(r) {
     return !!r && typeof r === 'object' && r.events instanceof Array &&
       r.players instanceof Array && r.players.length > 0 && r.durationMs > 0;
@@ -376,6 +426,11 @@
     scrollSpeed: scrollSpeed,
     sayUrl: sayUrl,
     sayUrls: sayUrls,
+    tail: tail,
+    describeError: describeError,
+    shouldUseFresh: shouldUseFresh,
+    audioReport: audioReport,
+    AUDIO_BUILD: AUDIO_BUILD,
     isValidRecipe: isValidRecipe
   };
 
@@ -458,7 +513,9 @@
 
   function sendStatus() {
     app.statusMs = 0;
-    var msg = buildStatus(app.state, app.recipe, app.tMs, app.score);
+    var extra = null;
+    try { extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen() }; } catch (e) { extra = null; }
+    var msg = buildStatus(app.state, app.recipe, app.tMs, app.score, extra);
     xhrJson('POST', '/api/send', { to: 'parent', msg: msg }, null);
   }
 
@@ -468,6 +525,10 @@
   }
 
   // Ask the browser for true full screen (no address bar). Only allowed inside a key press or click.
+  function isFullscreen() {
+    try { return !!(document.fullscreenElement || document.webkitFullscreenElement); } catch (e) { return false; }
+  }
+
   function goFullscreen() {
     try {
       if (document.fullscreenElement || document.webkitFullscreenElement) { return; }
@@ -512,27 +573,22 @@
   }
 
   // ---------------------------------------------------------------- audio
-  // One <audio> element is unlocked by the first key press and reused for every clip
+  // One shared <audio> element is started inside a key press and reused for every clip
   // (some TV browsers only allow elements that were started inside a key press).
+  // "Unlocked" means a play() on it has really resolved (or 'playing' fired) - not just that
+  // a key was pressed. If the shared element never plays, mode flips to 'fresh' (new Audio per clip).
   var audio = {
-    el: null, unlocked: false, queue: [], idx: 0, seq: 0,
-    active: false, paused: false, timer: null, preloadToken: 0, warmTimer: null
+    el: null,                 // the shared element
+    cur: null,                // element holding the current clip (shared, or a fresh one)
+    unlocked: false, keySeen: false,
+    queue: [], idx: 0, seq: 0,
+    active: false, paused: false, timer: null, preloadToken: 0, warmTimer: null,
+    clipKind: '', clipStarted: false,
+    mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
+    lastError: '', lastSrc: '', unlockTries: 0, unlockAt: 0,
+    warm: { total: 0, ok: 0, failed: 0, ms: 0 }, warmStart: 0,
+    runBase: { callouts: 0, started: 0, failed: 0 }
   };
-
-  function silentClipUrl() {
-    // 0.1 s of 8 kHz 8-bit mono silence as a WAV data URI
-    var n = 800;
-    var bytes = [];
-    function str(s) { for (var i = 0; i < s.length; i++) { bytes.push(s.charCodeAt(i)); } }
-    function u32(v) { bytes.push(v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >> 24) & 255); }
-    function u16(v) { bytes.push(v & 255, (v >> 8) & 255); }
-    str('RIFF'); u32(36 + n); str('WAVE'); str('fmt '); u32(16); u16(1); u16(1);
-    u32(8000); u32(8000); u16(1); u16(8); str('data'); u32(n);
-    for (var i = 0; i < n; i++) { bytes.push(128); }
-    var bin = '';
-    for (var j = 0; j < bytes.length; j++) { bin += String.fromCharCode(bytes[j]); }
-    return 'data:audio/wav;base64,' + btoa(bin);
-  }
 
   function audioEl() {
     if (!audio.el && typeof Audio !== 'undefined') {
@@ -541,18 +597,86 @@
     return audio.el;
   }
 
+  function statusSoon() {
+    try { sendStatus(); } catch (e) { /* ignore */ }
+  }
+
+  function setUnlocked(v) {
+    if (audio.unlocked === v) { return; }
+    audio.unlocked = v;
+    statusSoon();                                // tell the phone / lead straight away
+  }
+
   function clearAudioTimer() {
     if (audio.timer) { clearTimeout(audio.timer); audio.timer = null; }
   }
 
-  function safePlay(el, onFail) {
+  function noteStarted(seq) {
+    if (seq !== audio.seq || audio.clipStarted) { return; }
+    audio.clipStarted = true;
+    if (audio.clipKind === 'say') { audio.started++; }
+    setUnlocked(true);
+  }
+
+  // Returns true when it was a real failure of the current clip (not a stale or aborted one).
+  function noteFailed(seq, err) {
+    if (seq !== audio.seq) { return false; }
+    var name = err && err.name ? String(err.name) : '';
+    if (name === 'AbortError') { return false; }  // we changed src or paused; not a failure
+    audio.lastError = describeError(err);
+    if (audio.clipKind === 'say') { audio.failed++; }
+    else { audio.unlockAt = 0; }                  // let the next key press retry at once
+    if (name === 'NotAllowedError') { setUnlocked(false); }
+    return true;
+  }
+
+  // Points an element at a clip and wires its events. Does not call play().
+  function startClip(url, kind) {
+    clearAudioTimer();
+    audio.seq++;
+    var seq = audio.seq;
+    audio.clipKind = kind;
+    audio.clipStarted = false;
+    var el = null;
+    if (audio.mode === 'fresh' && kind === 'say') {
+      try { if (audio.cur) { audio.cur.pause(); } } catch (e0) { /* ignore */ }
+      try { el = new Audio(); } catch (e1) { el = null; }
+    } else {
+      el = audioEl();
+    }
+    if (!el) { audio.cur = null; return null; }
+    audio.cur = el;
+    el.onended = function () {
+      if (seq !== audio.seq) { return; }
+      if (kind === 'say') { audio.ended++; }
+      clipDone(seq);
+    };
+    el.onerror = function () {
+      var me = null;
+      try { me = el.error; } catch (e2) { me = null; }
+      if (noteFailed(seq, me || 'media element error')) { clipDone(seq); }
+    };
+    el.onplaying = function () {
+      if (kind === 'unlock') { setUnlocked(true); }
+      noteStarted(seq);
+    };
+    try { el.muted = false; el.volume = 1; el.preload = 'auto'; } catch (e3) { /* ignore */ }
+    el.src = url;
+    audio.lastSrc = tail(url, 60);
+    try { el.load(); } catch (e4) { /* ignore */ }
+    return el;
+  }
+
+  function playEl(el, seq) {
     try {
       var p = el.play();
       if (p && typeof p.then === 'function') {
-        p.then(function () {}, function () { if (onFail) { onFail(); } });
+        p.then(function () { noteStarted(seq); }, function (err) {
+          if (noteFailed(seq, err) && !audio.paused) { clipDone(seq); }
+        });
       }
     } catch (e) {
-      if (onFail) { onFail(); }
+      if (noteFailed(seq, e)) { clipDone(seq); }
     }
   }
 
@@ -568,26 +692,29 @@
 
   function playNextClip() {
     clearAudioTimer();
-    var el = audioEl();
-    audio.seq++;
-    var seq = audio.seq;
-    if (!el || audio.idx >= audio.queue.length) { audio.active = false; return; }
+    if (audio.idx >= audio.queue.length) { audio.seq++; audio.active = false; return; }
     var s = audio.queue[audio.idx++];
+    var el = null;
+    try { el = startClip(sayUrl(s), 'say'); } catch (e) { audio.lastError = describeError(e); el = null; }
+    if (!el) { audio.active = false; return; }
     audio.active = true;
-    try {
-      el.onended = function () { clipDone(seq); };
-      el.onerror = function () { clipDone(seq); };
-      el.src = sayUrl(s);
-      if (audio.paused) { return; }             // resumeAudio() starts it
-      safePlay(el, function () { if (!audio.paused) { clipDone(seq); } });
-      armWatchdog(seq);
-    } catch (e) {
-      clipDone(seq);
-    }
+    var seq = audio.seq;
+    if (audio.paused) { return; }               // resumeAudio() starts it
+    playEl(el, seq);
+    armWatchdog(seq);
   }
 
   function playSay(list) {
     stopAudio();
+    var b = audio.runBase;                       // counted per run
+    if (shouldUseFresh({
+      unlocked: audio.unlocked, mode: audio.mode, callouts: audio.callouts - b.callouts,
+      started: audio.started - b.started, failed: audio.failed - b.failed
+    })) {
+      audio.mode = 'fresh';
+      audio.lastError = 'switched to fresh after: ' + audio.lastError;
+    }
+    audio.callouts++;
     audio.queue = (list || []).slice();
     audio.idx = 0;
     playNextClip();
@@ -595,43 +722,95 @@
 
   function stopAudio() {
     clearAudioTimer();
-    audio.seq++;
+    var unlockInFlight = audio.clipKind === 'unlock' && (Date.now() - audio.unlockAt) < 3000;
     audio.queue = [];
     audio.idx = 0;
     audio.active = false;
     audio.paused = false;
-    try { if (audio.el) { audio.el.onended = null; audio.el.onerror = null; audio.el.pause(); } } catch (e) { /* ignore */ }
+    if (unlockInFlight) { return; }              // let the "OK" unlock clip finish
+    audio.seq++;
+    try { if (audio.cur) { audio.cur.pause(); } } catch (e) { /* ignore */ }
   }
 
   function pauseAudio() {
     audio.paused = true;
     clearAudioTimer();
-    try { if (audio.el) { audio.el.pause(); } } catch (e) { /* ignore */ }
+    try { if (audio.cur) { audio.cur.pause(); } } catch (e) { /* ignore */ }
   }
 
   function resumeAudio() {
     if (!audio.paused) { return; }
     audio.paused = false;
-    if (!audio.active || !audio.el) { return; }
+    if (!audio.active || !audio.cur) { return; }
     var seq = audio.seq;
-    safePlay(audio.el, function () { if (!audio.paused) { clipDone(seq); } });
+    playEl(audio.cur, seq);
     armWatchdog(seq);
   }
 
-  function unlockAudio() {
+  // Called inside EVERY key press / click until a play() has really worked.
+  function tryUnlock() {
     if (audio.unlocked) { return; }
-    audio.unlocked = true;                       // the key press happened; never ask twice
     var el = audioEl();
-    if (!el) { return; }
+    if (!el) { audio.lastError = 'no Audio support in this browser'; return; }
+    audio.unlockTries++;
+    if (audio.active && audio.cur) {
+      // a call-out is waiting: start it inside this key press
+      if (!audio.paused) { playEl(audio.cur, audio.seq); armWatchdog(audio.seq); }
+      return;
+    }
+    var now = Date.now();
+    if (now - audio.unlockAt < 1500) { return; } // the previous attempt is still in flight
+    audio.unlockAt = now;
+    var mine = startClip(UNLOCK_CLIP, 'unlock');
+    if (!mine) { return; }
+    var seq = audio.seq;
     try {
-      if (audio.active) {
-        if (!audio.paused) { safePlay(el, null); }   // a run is already going: start its clip now
-      } else {
-        el.src = silentClipUrl();
-        el.volume = 1;
-        safePlay(el, null);
+      var p = mine.play();
+      if (p && typeof p.then === 'function') {
+        p.then(function () { setUnlocked(true); }, function (err) {
+          if (err && err.name === 'AbortError') { return; }
+          audio.lastError = 'unlock: ' + describeError(err);
+          audio.unlockAt = 0;
+          statusSoon();
+        });
       }
-    } catch (e) { /* sound stays off; the game still runs */ }
+    } catch (e) {
+      audio.lastError = 'unlock: ' + describeError(e);
+      audio.unlockAt = 0;
+    }
+    if (seq === audio.seq) { armWatchdog(seq); }
+  }
+
+  // "Sound is off" badge, drawn over the renderer's picture in the canvas's own pixels.
+  var badge = { canvas: null, ctx: null, text: 'Sound is off \u2014 press OK on the remote' };
+
+  function drawSoundBadge() {
+    if (audio.unlocked) { return; }
+    if (app.state !== 'ready' && app.state !== 'playing' && app.state !== 'paused') { return; }
+    var c = badge.canvas;
+    if (!c) { return; }
+    if (!badge.ctx) { badge.ctx = c.getContext('2d'); }
+    var g = badge.ctx;
+    if (!g) { return; }
+    var cw = c.width, ch = c.height;
+    var k = Math.min(cw / 1920, ch / 1080);      // same letterbox maths as the renderer
+    var cx = cw / 2;
+    var cy = (ch - 1080 * k) / 2 + 926 * k;      // just above the score pills
+    var fs = Math.max(12, Math.round(40 * k));
+    var w = 900 * k, h = 68 * k;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.fillStyle = '#1F2140';
+    g.fillRect(cx - w / 2 - 6 * k, cy - h / 2 - 6 * k, w + 12 * k, h + 12 * k);
+    g.fillStyle = '#FFC93C';
+    g.fillRect(cx - w / 2, cy - h / 2, w, h);
+    g.fillStyle = '#1F2140';
+    g.font = 'bold ' + fs + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(badge.text, cx, cy);
+    g.restore();
   }
 
   // Warm the server cache and the browser cache for every clip before the countdown:
@@ -640,12 +819,14 @@
   function finishWarm(token) {
     if (token !== audio.preloadToken) { return; }
     if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
+    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; }
     app.warming = false;
   }
 
   function cancelWarm() {
     audio.preloadToken++;
     if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
+    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; }
     app.warming = false;
   }
 
@@ -653,6 +834,9 @@
     cancelWarm();
     var token = audio.preloadToken;
     var urls = sayUrls(recipe);
+    var stats = { total: urls.length, ok: 0, failed: 0, ms: 0 };
+    audio.warm = stats;
+    audio.warmStart = Date.now();
     if (!urls.length || typeof XMLHttpRequest === 'undefined') { return; }
     app.warming = true;
     app.warmMs = 0;
@@ -662,9 +846,10 @@
       if (token !== audio.preloadToken || next >= urls.length) { return; }
       var url = urls[next++];
       var done = false;
-      function finish() {
+      function finish(ok) {
         if (done) { return; }
         done = true;
+        if (ok === true) { stats.ok++; } else { stats.failed++; }
         left--;
         if (left <= 0) { finishWarm(token); }
         else { setTimeout(pump, 0); }
@@ -672,13 +857,14 @@
       try {
         var x = new XMLHttpRequest();
         x.open('GET', url, true);
-        x.onload = finish;
-        x.onerror = finish;
-        x.onabort = finish;
-        x.ontimeout = finish;
-        x.onreadystatechange = function () { if (x.readyState === 4) { finish(); } };
+        x.onerror = function () { finish(false); };
+        x.onabort = function () { finish(false); };
+        x.ontimeout = function () { finish(false); };
+        x.onreadystatechange = function () {
+          if (x.readyState === 4) { finish(x.status >= 200 && x.status < 300); }
+        };
         x.send(null);
-      } catch (e) { finish(); }
+      } catch (e) { finish(false); }
     }
     audio.warmTimer = setTimeout(function () { finishWarm(token); }, WARM_CAP_MS);
     for (var k = 0; k < WARM_PARALLEL; k++) { pump(); }
@@ -691,6 +877,7 @@
     app.tMs = 0;
     app.readyMs = 0;
     app.saidIndex = -1;
+    audio.runBase = { callouts: audio.callouts, started: audio.started, failed: audio.failed };
     warmAudio(recipe);
     setState('ready');
   }
@@ -744,10 +931,11 @@
 
   function onKeyDown(e) {
     var code = e.keyCode || e.which || 0;
-    var wasUnlocked = audio.unlocked;
-    unlockAudio();
+    var firstKey = !audio.keySeen;
+    audio.keySeen = true;
+    try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
     var inRun = app.state === 'ready' || app.state === 'playing' || app.state === 'paused';
-    if (!wasUnlocked) {
+    if (firstKey) {
       // the first key press only turns sound on (plus the ?demo=1 shortcut)
       if (app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
       if (code === 10009 && inRun) { if (e.preventDefault) { e.preventDefault(); } stopRun(); }
@@ -765,9 +953,10 @@
   }
 
   function onClick() {
-    var wasUnlocked = audio.unlocked;
-    unlockAudio();
-    if (!wasUnlocked && app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
+    var firstKey = !audio.keySeen;
+    audio.keySeen = true;
+    try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
+    if (firstKey && app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
   }
 
   // ---------------------------------------------------------------- loop
@@ -854,6 +1043,7 @@
   function loop() {
     scheduleFrame();                             // first, so one bad frame never ends the loop
     try { tick(Date.now()); } catch (e) { noteError(e); }
+    try { drawSoundBadge(); } catch (e2) { /* the badge is a nicety */ }
   }
 
   // ---------------------------------------------------------------- boot
@@ -873,6 +1063,7 @@
     app.parentUrl = window.location.protocol + '//' + window.location.host + '/parent/';
 
     var canvas = document.getElementById('stage');
+    badge.canvas = canvas;
     try { Render.init(canvas); } catch (e) {
       showFatal('RunPlay could not start.\n\nThe drawing code failed: ' + (e && e.message ? e.message : e));
       return;

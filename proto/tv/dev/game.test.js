@@ -408,6 +408,53 @@ test('sayUrls: every distinct clip once, in play order', function () {
   assert.deepStrictEqual(G.sayUrls({ events: [{ t: 1, hitT: 2 }] }), []);
 });
 
+test('tail and describeError', function () {
+  assert.strictEqual(G.tail('abcdef', 3), 'def');
+  assert.strictEqual(G.tail('ab', 60), 'ab');
+  assert.strictEqual(G.tail(null, 5), '');
+  assert.strictEqual(G.describeError({ name: 'NotAllowedError', message: 'play() needs a gesture' }), 'NotAllowedError: play() needs a gesture');
+  assert.strictEqual(G.describeError({ code: 4, message: 'bad format' }), 'MediaError 4: bad format');
+  assert.strictEqual(G.describeError({ code: 2 }), 'MediaError 2');
+  assert.strictEqual(G.describeError(null), 'unknown error');
+  assert.strictEqual(G.describeError('plain'), 'plain');
+  assert.ok(G.describeError({ name: 'X', message: new Array(500).join('y') }).length <= 140);
+});
+
+test('shouldUseFresh: only when unlocked, 3 call-outs, nothing started, something failed', function () {
+  var base = { unlocked: true, mode: 'shared', callouts: 3, started: 0, failed: 2 };
+  function v(k, val) { var o = JSON.parse(JSON.stringify(base)); o[k] = val; return G.shouldUseFresh(o); }
+  assert.strictEqual(G.shouldUseFresh(base), true);
+  assert.strictEqual(v('unlocked', false), false);
+  assert.strictEqual(v('mode', 'fresh'), false);
+  assert.strictEqual(v('callouts', 2), false);
+  assert.strictEqual(v('started', 1), false);
+  assert.strictEqual(v('failed', 0), false);
+  assert.strictEqual(G.shouldUseFresh(null), false);
+});
+
+test('audioReport and status extras', function () {
+  var a = {
+    unlocked: true, started: 4, ended: 3, failed: 1, lastError: 'NotSupportedError: x', mode: 'shared', callouts: 5, unlockTries: 2,
+    lastSrc: '/api/say?lang=en&text=' + new Array(80).join('a'),
+    warm: { total: 9, ok: 8, failed: 1, ms: 4321 }, warmStart: 1000
+  };
+  var rep = G.audioReport(a, 9999, false);
+  assert.deepStrictEqual(rep, {
+    unlocked: true, started: 4, ended: 3, failed: 1, lastError: 'NotSupportedError: x',
+    lastSrc: new Array(61).join('a'), warm: { total: 9, ok: 8, failed: 1, ms: 4321 },
+    build: G.AUDIO_BUILD, mode: 'shared', callouts: 5, unlockTries: 2
+  });
+  assert.strictEqual(G.audioReport(a, 3500, true).warm.ms, 2500);          // still warming: elapsed so far
+  var empty = G.audioReport({}, 0, false);
+  assert.strictEqual(empty.unlocked, false);
+  assert.deepStrictEqual(empty.warm, { total: 0, ok: 0, failed: 0, ms: 0 });
+  var st = G.buildStatus('idle', null, 0, null, { audio: rep, fullscreen: true });
+  assert.strictEqual(st.audio, rep);
+  assert.strictEqual(st.fullscreen, true);
+  assert.strictEqual(st.state, 'idle');
+  assert.ok(!('audio' in G.buildStatus('idle', null, 0, null)));
+});
+
 test('recipe validation rejects junk', function () {
   assert.strictEqual(G.isValidRecipe(fixture()), true);
   assert.strictEqual(G.isValidRecipe(null), false);

@@ -1,0 +1,217 @@
+// Drives the browser wiring of tv/game.js with fake DOM / Audio / XHR objects (no browser, no server).
+//   node proto/tv/dev/wiring.test.js
+'use strict';
+var assert = require('assert');
+var path = require('path');
+
+var now = 1000000;
+Date.now = function () { return now; };
+var timers = [];
+global.setTimeout = function (fn, ms) { var t = { fn: fn, at: now + (ms || 0), dead: false }; timers.push(t); return t; };
+global.clearTimeout = function (t) { if (t) { t.dead = true; } };
+function runTimers() {
+  for (var i = 0; i < timers.length; i++) {
+    var t = timers[i];
+    if (!t.dead && t.at <= now) { t.dead = true; t.fn(); }
+  }
+}
+
+var policy = 'deny';            // deny | allow | broken
+var players = [];
+function FakeAudio() { this.src = ''; this.paused = true; this.plays = 0; players.push(this); }
+FakeAudio.prototype.load = function () {};
+FakeAudio.prototype.pause = function () { this.paused = true; };
+FakeAudio.prototype.play = function () {
+  this.plays++;
+  var self = this;
+  if (policy === 'allow') { self.paused = false; return Promise.resolve(); }
+  if (policy === 'broken') { return Promise.reject({ name: 'NotSupportedError', message: 'no decoder' }); }
+  return Promise.reject({ name: 'NotAllowedError', message: 'needs a key press' });
+};
+global.Audio = FakeAudio;
+
+var sent = [];                  // status messages posted to /api/send
+var warmUrls = [];
+var warmHold = [];              // pending warm requests when holdWarm is on
+var holdWarm = false;
+function FakeXHR() {}
+FakeXHR.prototype.open = function (m, url) { this.method = m; this.url = url; };
+FakeXHR.prototype.setRequestHeader = function () {};
+FakeXHR.prototype.send = function (body) {
+  var x = this;
+  if (x.url === '/api/send') { sent.push(JSON.parse(body).msg); return; }
+  if (x.url === '/api/info') { return; }
+  warmUrls.push(x.url);
+  function done() { x.readyState = 4; x.status = 200; if (x.onreadystatechange) { x.onreadystatechange(); } }
+  if (holdWarm) { warmHold.push(done); } else { setTimeout(done, 5); }
+};
+global.XMLHttpRequest = FakeXHR;
+
+var es = null;
+global.EventSource = function () { es = this; };
+
+var calls = { idle: [], ready: [], play: [], results: [] };
+var badgeDraws = 0;
+var fakeCtx = {
+  save: function () {}, restore: function () {}, setTransform: function () {}, fillRect: function () {},
+  fillText: function (t) { if (/Sound is off/.test(t)) { badgeDraws++; } }
+};
+var canvas = { width: 1920, height: 1080, getContext: function () { return fakeCtx; } };
+var listeners = {};
+var frameFn = null;
+global.document = {
+  readyState: 'complete', fullscreenElement: null, documentElement: {}, body: { appendChild: function () {} },
+  getElementById: function (id) { return id === 'stage' ? canvas : null; },
+  createElement: function () { return { style: {} }; },
+  addEventListener: function (n, fn) { listeners[n] = fn; }
+};
+global.window = {
+  location: { search: '', protocol: 'http:', host: 'tv.test', reload: function () {} },
+  requestAnimationFrame: function (fn) { frameFn = fn; },
+  RunPlayRender: {
+    init: function () {},
+    drawIdle: function (o) { calls.idle.push(o); },
+    drawReady: function (o) { calls.ready.push(o); },
+    drawPlay: function (f) { calls.play.push(f); },
+    drawResults: function (o) { calls.results.push(o); }
+  },
+  RunPlayRecipe: require(path.join(__dirname, '..', '..', 'shared', 'recipe.js'))
+};
+
+var G = require('../game.js');
+var app = G._app;
+
+function flush() { return new Promise(function (r) { setImmediate(r); }); }
+async function advance(ms) {                 // run frames + timers for ms of fake time
+  var steps = Math.ceil(ms / 50);
+  for (var i = 0; i < steps; i++) {
+    now += 50;
+    runTimers();
+    var f = frameFn; if (f) { f(); }
+    await flush();
+  }
+}
+function key(code) { listeners.keydown({ keyCode: code, preventDefault: function () {} }); }
+function lastStatus() { return sent[sent.length - 1]; }
+function last(a) { return a[a.length - 1]; }
+
+function recipe() {
+  function mv(t, text) {
+    return { t: t, hitT: t + 2000, type: 'move', target: 'all', banner: { top: 'PIP SAYS', main: text, sub: '' },
+      say: [{ lang: 'en', text: text }], funnyOops: [], move: 'jump', trick: false };
+  }
+  return { v: 1, id: 'r-9', title: 'Test Run', env: 'school', durationMs: 26000,
+    players: [{ id: 'p1', name: 'Aisha', color: '#FF6B6B', kind: 'kid', mode: 'play', lang: 'en', level: 2, lessons: [] }],
+    events: [mv(4000, 'one'), mv(8000, 'two'), mv(12000, 'three'), mv(16000, 'four'), mv(20000, 'five')] };
+}
+
+(async function () {
+  // ---- boot: idle, locked, status carries the audio block
+  await advance(100);
+  assert.strictEqual(app.state, 'idle');
+  assert.strictEqual(last(calls.idle).needsTap, true);
+  assert.strictEqual(lastStatus().state, 'idle');
+  assert.strictEqual(lastStatus().audio.unlocked, false);
+  assert.strictEqual(lastStatus().audio.build, G.AUDIO_BUILD);
+  assert.strictEqual(lastStatus().fullscreen, false);
+  console.log('ok   - boot sends status with audio diagnostics');
+
+  // ---- key press while the browser refuses: stays locked, error reported, retried on every press
+  policy = 'deny';
+  key(13); await advance(100);
+  assert.strictEqual(lastStatus().audio.unlocked, false);
+  assert.ok(/^unlock: NotAllowedError/.test(lastStatus().audio.lastError), lastStatus().audio.lastError);
+  assert.ok(/text=OK$/.test(lastStatus().audio.lastSrc));
+  assert.strictEqual(last(calls.idle).needsTap, true);
+  key(13); await advance(100);
+  assert.strictEqual(app.state, 'ready', 'second Enter starts the demo even though sound is still locked');
+  assert.strictEqual(lastStatus().audio.unlockTries, 2);
+  console.log('ok   - refused unlock stays locked, reports the error, is retried');
+
+  // ---- badge while locked in a run; warm-up holds the countdown at 3
+  var b0 = badgeDraws;
+  await advance(200);
+  assert.ok(badgeDraws > b0, 'badge drawn while locked');
+  key(10009); await advance(100);
+  assert.strictEqual(app.state, 'idle');
+
+  holdWarm = true; warmUrls.length = 0;
+  es.onmessage({ data: JSON.stringify({ type: 'run', recipe: recipe() }) });
+  await advance(3000);
+  assert.strictEqual(app.state, 'ready');
+  assert.strictEqual(last(calls.ready).count, 3);
+  assert.strictEqual(warmUrls.length, 4, '4 at a time');
+  assert.strictEqual(lastStatus().state, 'ready');
+  holdWarm = false;
+  while (warmHold.length) { warmHold.shift()(); }
+  await advance(300);
+  assert.strictEqual(warmUrls.length, 5);
+  await advance(500);
+  assert.deepStrictEqual([app.warming, last(calls.ready).count], [false, 3]);
+  console.log('ok   - warm-up: 4 at a time, countdown held on 3 until clips are in');
+
+  // ---- unlock for real during the countdown: badge goes, status flips
+  policy = 'allow';
+  key(13); await advance(100);
+  assert.strictEqual(lastStatus().audio.unlocked, true);
+  var b1 = badgeDraws;
+  await advance(3600);
+  assert.strictEqual(badgeDraws, b1, 'badge gone once unlocked');
+  assert.strictEqual(app.state, 'playing');
+  var w = lastStatus().audio.warm;
+  assert.deepStrictEqual([w.total, w.ok, w.failed], [5, 5, 0]);
+  assert.ok(w.ms >= 3000);
+  console.log('ok   - real unlock removes the badge; warm stats reported');
+
+  // ---- clips: started / ended counted
+  await advance(5100);                         // first call-out at t=4000
+  assert.strictEqual(lastStatus().audio.started, 1);
+  assert.ok(/text=one$/.test(lastStatus().audio.lastSrc));
+  var shared = players[0];
+  shared.onended(); await advance(1000);
+  assert.strictEqual(lastStatus().audio.ended, 1);
+  console.log('ok   - started / ended counters');
+
+  // ---- NotAllowedError in a run flips back to locked and the badge returns
+  policy = 'deny';
+  await advance(3000);                         // second call-out at t=8000
+  assert.strictEqual(lastStatus().audio.unlocked, false);
+  assert.strictEqual(lastStatus().audio.failed, 1);
+  assert.ok(/^NotAllowedError/.test(lastStatus().audio.lastError));
+  var b2 = badgeDraws;
+  await advance(200);
+  assert.ok(badgeDraws > b2, 'badge back');
+  console.log('ok   - NotAllowedError mid-run relocks and shows the badge again');
+
+  // ---- stop -> results; frame loop survived everything
+  es.onmessage({ data: JSON.stringify({ type: 'control', action: 'stop' }) });
+  await advance(100);
+  assert.strictEqual(app.state, 'results');
+  assert.strictEqual(app.errorCount, 0);
+
+  // ---- fresh-element fallback: unlocked, but the shared element fails every say clip
+  key(13); await advance(100);                 // results -> idle
+  policy = 'allow';
+  key(13); await advance(100);                 // unlock clip plays; idle -> ready
+  assert.strictEqual(lastStatus().audio.unlocked, true);
+  policy = 'broken';
+  var count0 = players.length;
+  await advance(500 + 4000 + 4300);            // warm, countdown, call-out 1
+  await advance(4000); await advance(4000);    // call-outs 2 and 3
+  await advance(700);
+  assert.strictEqual(lastStatus().audio.mode, 'shared');
+  assert.strictEqual(lastStatus().audio.unlocked, true, 'NotSupportedError does not relock');
+  assert.strictEqual(players.length, count0, 'still the one shared element');
+  policy = 'allow';
+  await advance(4000);                         // call-out 4: fresh element
+  assert.strictEqual(lastStatus().audio.mode, 'fresh');
+  assert.ok(/^switched to fresh after: NotSupportedError/.test(lastStatus().audio.lastError), lastStatus().audio.lastError);
+  assert.strictEqual(players.length, count0 + 1, 'a new Audio for the clip');
+  assert.ok(/text=four$/.test(players[players.length - 1].src));
+  console.log('ok   - falls back to a fresh Audio per clip after 3 failed call-outs');
+  assert.strictEqual(app.errorCount, 0);
+  console.log('ok   - broken clips never throw into the frame loop');
+
+  console.log('\nwiring test passed');
+  process.exit(0);
+})().catch(function (e) { console.log('FAIL - ' + (e && e.stack || e)); process.exit(1); });
