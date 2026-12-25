@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>DEV frame — iPhone-sized viewport</title>
+<style>html,body{margin:0;background:#2A2B31}iframe{display:block;border:0;width:390px;background:#fff}</style></head>
+<body><!-- DEV ONLY: headless Chrome clamps the window to >=500px wide, so show the harness in a 390px iframe. ?h=844&<harness flags> -->
+<script>
+var m = /[?&]h=(\d+)/.exec(location.search);
+var f = document.createElement('iframe');
+f.style.height = (m ? m[1] : 844) + 'px';
+f.src = 'index.html' + location.search;
+document.body.appendChild(f);
+</script></body></html>

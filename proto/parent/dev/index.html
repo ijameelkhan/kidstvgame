@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RunPlay parent — DEV harness</title>
+<link rel="stylesheet" href="../app.css">
+</head>
+<body>
+<!-- DEV ONLY. Stubs for shared scripts, fake fetch + EventSource, and query flags to jump to a screen:
+     ?tab=run|family|now  &edit=p1|new  &badname=1  &tv=0|1  &state=ready|playing|paused|results|idle
+     &send=1 (tap Send)  &delivered=0  &fetchfail=1  &judge=p1  &lost=1  &six=1  &name=Bo  &act=save|remove|send|test|pause|stop  &act2=…  &nostubs=1  &fresh=0 (keep localStorage) -->
+<div id="app"><p class="boot">Loading RunPlay…</p></div>
+<script src="stub-shared.js"></script>
+<script>
+(function () {
+  var q = {};
+  location.search.slice(1).split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) { q[p[0]] = decodeURIComponent(p[1] || ''); } });
+  window.__q = q;
+  if (q.fresh !== '0') { try { localStorage.clear(); } catch (e) {} }
+  if (q.six === '1' && window.RunPlayRecipe) {
+    var fam = RunPlayRecipe.defaultSettings().players;
+    fam.push({ id: 'p4', name: 'Mum', color: '#FFC93C', kind: 'grownup', mode: 'play', lang: 'en', level: 2, lessons: [] });
+    fam.push({ id: 'p5', name: 'Maximilianoo', color: '#6C4DF6', kind: 'kid', mode: 'play', lang: 'es', level: 3, lessons: ['numbers','letters','animals','shapes','colors','fruits'] });
+    fam.push({ id: 'p6', name: 'Bo', color: '#FF8FC7', kind: 'kid', mode: 'play', lang: 'en', level: 1, lessons: ['shapes'] });
+    localStorage.setItem('runplay.family', JSON.stringify(fam));
+  }
+  window.__calls = [];
+  window.fetch = function (url, opts) {
+    var body = opts && opts.body ? JSON.parse(opts.body) : null;
+    window.__calls.push({ url: url, body: body });
+    if (q.fetchfail === '1') { return Promise.reject(new Error('offline')); }
+    var delivered = q.delivered === '0' ? 0 : 1;
+    return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ ok: true, delivered: delivered }); } });
+  };
+  window.EventSource = function (url) {
+    window.__es = this; this.url = url;
+    var self = this;
+    setTimeout(function () { if (self.onopen) { self.onopen({}); } }, 0);
+  };
+  window.__inject = function (msg) { window.__es.onmessage({ data: JSON.stringify(msg) }); };
+}());
+</script>
+<script src="../app.js"></script>
+<script>
+(function () {
+  var q = window.__q;
+  function click(sel) { var el = document.querySelector(sel); if (el) { el.click(); } else { window.__calls.push('MISSING ' + sel); } return el; }
+  function status(state, tMs, banner) {
+    return { type: 'status', state: state, title: 'School Run', tMs: tMs, durationMs: 120000, eventIndex: 3, banner: banner,
+      scores: [{ id: 'p1', name: 'Aisha', stars: 7, oops: 1 }, { id: 'p2', name: 'Zayn', stars: 5, oops: 0 }, { id: 'p3', name: 'Grandpa', stars: 2, oops: 4 }] };
+  }
+  setTimeout(function () {
+    if (!window.__es) { return; }
+    if (q.lost === '1') { window.__es.onerror({}); }
+    else { window.__inject({ type: 'presence', tv: q.tv === '0' ? 0 : 1, parent: 1 }); }
+    if (q.tab) { click('[data-tab=' + q.tab + ']'); }
+    if (q.edit) { click('[data-edit=' + q.edit + ']'); }
+    if (q.badname === '1') { var f = document.getElementById('nameField'); f.value = ''; f.dispatchEvent(new Event('input')); click('[data-act=save]'); }
+    if (q.send === '1') { click('[data-act=send]'); }
+    if (q.state) {
+      var b = { ready: '', playing: 'AISHA, JUMP!', paused: 'ZAYN: 3 APPLES!', results: '', idle: '' }[q.state];
+      window.__inject(status(q.state, q.state === 'ready' ? 0 : 47000, b));
+      // a second tick must update in place, not rebuild
+      var before = document.querySelector('[data-judge]');
+      window.__inject(status(q.state, q.state === 'ready' ? 0 : 48000, b));
+      if (before && before !== document.querySelector('[data-judge]')) { window.__calls.push('FAIL now-playing rebuilt on tick'); }
+    }
+    if (q.judge) { click('[data-judge=' + q.judge + ']'); }
+    if (q.name) { var nf = document.getElementById('nameField'); nf.value = q.name; nf.dispatchEvent(new Event('input')); }
+    if (q.act) { click('[data-act=' + q.act + ']'); }
+    if (q.act2) { click('[data-act=' + q.act2 + ']'); }
+    setTimeout(function () {
+      var d = document.createElement('pre'); d.id = 'devlog'; d.style.display = 'none';
+      d.textContent = JSON.stringify({ calls: window.__calls, es: window.__es && window.__es.url, ls: { family: localStorage.getItem('runplay.family'), last: localStorage.getItem('runplay.lastSettings') } });
+      document.body.appendChild(d);
+    }, 200);
+  }, 50);
+}());
+</script>
+</body>
+</html>

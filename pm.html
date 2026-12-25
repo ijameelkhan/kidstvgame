@@ -1,0 +1,955 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>RunPlay — Project roadmap</title>
+<style>
+:root{--ink:#191e33;--muted:#656d81;--sub:#71798d;--line:#e4e6ee;--soft:#f7f8fc;--blue:#6C4DF6;--tint:#efebff;--green:#147758;--gold:#98620b;--sidebar:242px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}
+svg.i{height:18px;width:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+button,input,select,textarea{font:inherit;color:inherit}
+button,a{touch-action:manipulation}
+button,a.link,.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:none;padding:0;border:0;text-decoration:none;color:inherit}
+button{font-weight:500}
+button:hover,a:hover{color:var(--blue)}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #9395ff;outline-offset:2px}
+a{color:var(--blue);text-underline-offset:3px}
+[hidden]{display:none!important}
+.small{font-size:12px;color:var(--muted)}
+.muted{color:var(--muted)}
+.fill{flex:1;min-width:0}
+.stack{display:grid;gap:12px}
+.row,.spread{display:flex;align-items:center;gap:10px}
+.spread{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.btn,.iconbtn{min-height:36px;border:1px solid #dce0ea;background:white;border-radius:8px;padding:0 13px;font-size:13px;font-weight:550;box-shadow:0 1px 2px #171e3b08;white-space:nowrap}
+.btn:hover,.iconbtn:hover,.btn.on{background:var(--soft);border-color:#c9cddf}
+.btn.primary{background:var(--blue);border-color:#4649c4;color:white;box-shadow:0 2px 3px #22278018}
+.btn.primary:hover{background:#393cb2}
+.btn .i,.small .i{height:16px;width:16px}
+.iconbtn{border-color:transparent;box-shadow:none;padding:0;width:34px;background:transparent;color:var(--muted)}
+.eyebrow{font-size:11px;text-transform:uppercase;font-weight:650;letter-spacing:1.2px;color:var(--sub)}
+#side{background:#f8f9fc;border-right:1px solid var(--line);padding:0 16px 18px;display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;width:var(--sidebar);overflow:auto;z-index:12}
+.brand{display:flex;gap:9px;align-items:center;padding:25px 10px 7px;font-size:23px;font-weight:760;letter-spacing:-1px}
+.brand>svg{width:32px;height:32px}
+.brand b{color:var(--blue)}
+#side .eyebrow{margin:29px 13px 10px}
+.nav{display:grid;gap:4px}
+.nav button,.nav a.link{width:100%;padding:10px 12px;justify-content:flex-start;gap:12px;color:#50596e;line-height:20px;min-height:41px;font-size:14px;font-weight:500;border-radius:8px;text-align:left}
+.nav .i{color:#71798e}
+.nav button:hover,.nav a.link:hover{color:#222a44;background:#eff1f7}
+.nav button.on{background:#e8eaff;color:#4246c4;font-weight:640}
+.nav button.on .i{color:var(--blue)}
+.nav small{margin-left:auto;font-size:12px;color:#677088}
+.nav a.link .i:last-child{margin-left:auto;width:14px}
+#files{margin-top:auto;padding-top:32px}
+#files .nav{padding:10px 0 0;border-top:1px solid var(--line)}
+#files .nav a,#files .nav button{font-size:13px}
+#app{margin-left:var(--sidebar)}
+body.collapsed #side{display:none}
+body.collapsed #app{margin-left:0}
+#scrim,#closeSide{display:none}
+header{height:72px;padding:0 clamp(22px,3.2vw,52px);border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:7}
+#crumb{font-weight:600;font-size:13px}
+.divider{height:18px;width:1px;background:var(--line);margin:0 7px 0 2px}
+.breadcrumb{gap:11px;white-space:nowrap}
+.breadcrumb .i:last-of-type{width:15px;color:#8b92a3}
+#saved{font-weight:450;gap:6px;margin-right:10px}
+#saved .i{color:var(--green);width:16px}
+#saved.warn,#saved.warn .i{color:#a24713}
+main{max-width:1390px;padding:30px clamp(22px,3.2vw,52px) 48px;margin:auto}
+.hero{display:flex;align-items:center;min-height:190px;position:relative;isolation:isolate;background:linear-gradient(104deg,#f1f3ff,#eef1ff 49%,#e3e8ff);border:1px solid #e2e6fa;border-radius:16px;overflow:hidden}
+#scene{position:absolute;right:0;bottom:0;height:auto;width:53%;max-height:100%;z-index:-1;pointer-events:none}
+.heroText{width:47%;min-width:375px;padding:24px 0 24px 30px}
+h1{font-size:clamp(28px,2.5vw,36px);letter-spacing:-1.18px;line-height:1.2;font-weight:710}
+.heroText .meterline{font-size:13px;color:#515a76;margin:20px 0 8px}
+.meterline b{color:#333959;font-weight:630}
+.meterline strong{color:#464ac5;font-size:15px}
+.meter{height:8px;background:#dadff4;border-radius:50px;overflow:hidden;display:block}
+.meter>i{height:100%;background:#595cda;border-radius:inherit;display:block}
+.legend{gap:22px;color:#4c5470;font-size:12px;margin-top:16px}
+.legend span,.state{display:inline-flex;align-items:center;gap:7px}
+.dot{width:8px;height:8px;display:inline-block;background:#959db4;border-radius:100%;flex:none}
+.dot.done{background:#1ba77b}
+.dot.partial{background:#e4a23a}
+.dot.doing{background:#5f68d8}
+.toolbar{margin:23px 0 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--line)}
+.tabs{display:flex;align-items:stretch;gap:clamp(16px,1.8vw,30px);overflow:auto;scrollbar-width:none}
+.tabs button{border-bottom:2px solid transparent;font-size:13px;color:#626b81;height:53px;gap:7px;white-space:nowrap}
+.tabs button.active{border-color:var(--blue);color:var(--blue);font-weight:620}
+.tabs small{font-size:11px;line-height:19px;background:#f1f3f7;padding:0 6px;color:#5f6a82;border-radius:6px}
+.tabs .active small{background:var(--tint);color:var(--blue)}
+.search{display:flex;align-items:center;gap:8px;border:1px solid #dde1eb;border-radius:8px;height:36px;width:clamp(165px,16vw,230px);padding:0 10px;color:var(--sub)}
+.search input{border:none;background:none;outline:none;padding:0;min-width:0;flex:1;font-size:13px;color:var(--ink)}
+.search:focus-within{border-color:#787de2;box-shadow:0 0 0 3px #eeeeff}
+.search input::placeholder{color:#757e93}
+.search .i{width:16px}
+kbd{font:12px system-ui;border:1px solid var(--line);padding:0 5px;border-radius:4px;color:var(--sub)}
+.tools{padding-bottom:8px}
+#filterbox{padding:14px;margin:-5px 0 17px;border:1px solid var(--line);border-radius:10px;gap:14px;background:var(--soft)}
+select,input.field,textarea{background:white;border:1px solid #d9ddea;border-radius:8px;padding:9px 10px;min-width:0;font-size:13px;max-width:100%}
+select{cursor:pointer}
+#filterbox select{max-width:260px}
+.phase,.group,.panel{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:white;box-shadow:0 1px 3px #20274605}
+.phase+.phase,.group+.group{margin-top:14px}
+.phaseHead{display:flex;align-items:center;width:100%;gap:13px;min-height:63px;padding:12px 20px;text-align:left;justify-content:flex-start}
+.phaseHead:hover,.task:hover,summary:hover{background:#fafbff}
+.phID{font-size:13px;font-weight:650;letter-spacing:.1px;width:32px;height:32px;color:#4c51c5;background:#edefff;display:grid;place-items:center;border-radius:9px;flex:none}
+.phID.complete{color:#148065;background:#e4f6ee}
+.phName{font-size:16px;font-weight:640;letter-spacing:-.3px}
+.phaseHead>.i{width:17px;color:#6b748a}
+.phaseHead .meter{width:84px;height:6px;background:#ecedf4}
+.phaseHead .meter.complete i{background:#27ac85}
+.counter{font-size:12px;color:var(--muted);font-weight:500;white-space:nowrap}
+.chip,.state{font-size:11.5px;line-height:22px;padding:0 9px;border-radius:6px;font-weight:550;color:#5b6479;background:#eff1f6;white-space:nowrap}
+.chip.feature,.state.doing{color:#494ec2;background:#eeefff}
+.state.done{background:#e5f7ef;color:#127657}
+.state.partial{background:#fff4db;color:#946109}
+.state .i{width:13px;height:13px}
+.task{display:grid;align-items:center;gap:12px;grid-template-columns:19px minmax(0,1fr) 125px 98px 81px 16px;min-height:55px;padding:10px 20px 10px 25px;border-top:1px solid #eceef4;cursor:pointer}
+.task .title{font-size:14px;text-align:left;line-height:1.45;display:block;overflow-wrap:anywhere}
+.task .title:hover{color:var(--blue)}
+.task.finished .title{color:#687085}
+.task input{accent-color:#6C4DF6;cursor:pointer;margin:0;width:17px;height:17px;appearance:none;border:1.5px solid #b6bccd;border-radius:5px;background:white}
+.task input:checked{background:#199574;border-color:#199574}
+.task input:checked:after{content:"";display:block;width:4px;height:8px;border:solid white;border-width:0 2px 2px 0;transform:translate(5px,2px) rotate(45deg)}
+.task input:hover{border-color:var(--blue);box-shadow:0 0 0 3px #eef0ff}
+.task .i{width:15px;height:15px}
+.task .state{justify-self:start}
+.task .more{color:#929aaf}
+.work{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#636c81;white-space:nowrap}
+.work .i{color:var(--work);width:16px;height:16px}
+.priority{font-size:12px;display:flex;align-items:center;gap:7px;color:var(--muted)}
+.priority i{width:14px;display:flex;height:13px;align-items:flex-end;gap:2px}
+.priority i b{background:#bac0d0;width:3px;border-radius:1px}
+.priority i b:nth-child(1){height:5px}
+.priority i b:nth-child(2){height:8px}
+.priority i b:nth-child(3){height:12px}
+.p0 i b{background:#df6750}
+.p1 i b:not(:last-child){background:#e7a446}
+.p2 i b:first-child{background:#8e97ad}
+.wait{font-size:11.5px;color:#71798b;display:flex;align-items:center;gap:5px;margin-top:3px}
+.wait .i{width:12px}
+.note{color:#5d62c1}
+.blocktitle{font-size:16px;font-weight:640;padding:16px 20px;letter-spacing:-.25px;display:flex;align-items:center;gap:9px}
+.blocktitle small{font-weight:450}
+.pagelead{font-size:14px;color:var(--muted);max-width:760px;margin-top:8px}
+summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:center;padding:15px 18px;font-weight:580}
+summary::-webkit-details-marker{display:none}
+details[open]>summary>.i:last-child{transform:rotate(180deg)}
+details+details,details details{border-top:1px solid var(--line)}
+details details{margin:0 15px}
+details details summary{font-weight:500;padding:12px 4px}
+.detailbody{padding:0 18px 19px;color:#525d72;line-height:1.65;overflow-wrap:anywhere}
+.detailbody>*+*{margin-top:10px}
+.detailbody .task{margin:0 -12px}
+.tokens{display:flex;flex-wrap:wrap;gap:6px}
+code,pre{font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+code{background:#eff2fb;color:#3d4974;border-radius:5px;padding:3px 6px;white-space:pre-wrap}
+pre{background:#f4f6fd;color:#303b5f;white-space:pre-wrap;padding:12px;border-radius:8px;margin:0}
+.panel{padding:18px 21px;margin-top:15px}
+.panel p{font-size:13.5px;color:#515a73}
+.callout{background:#f4f5ff;border-color:#e5e7fc}
+.linkrow{font-size:13px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.empty{text-align:center;padding:60px 20px;background:var(--soft);border-radius:14px}
+.empty p{color:var(--muted);margin:8px 0 20px}
+h2{font-size:20px;letter-spacing:-.5px}
+h3{font-size:15px;font-weight:630}
+footer{margin-top:26px;font-size:12px;color:#747d90}
+footer a{color:inherit}
+.popup{position:absolute;background:#fff;box-shadow:0 10px 34px #141b381a;z-index:10;padding:6px;right:0;top:calc(100% + 8px);width:220px;border-radius:12px;border:1px solid var(--line)}
+.popup button{width:100%;font-size:13px;justify-content:flex-start;padding:10px;border-radius:6px}
+.popup button:hover{background:var(--soft)}
+dialog{color:inherit;border:0;padding:0;border-radius:17px;width:min(570px,94vw);max-height:91dvh;box-shadow:0 30px 90px #0e163c33}
+dialog::backdrop{background:#121a3c55;backdrop-filter:blur(2px)}
+.modalhead,.modalfoot{background:white;display:flex;align-items:center;position:sticky;gap:10px;z-index:2;padding:15px 23px}
+.modalhead{top:0;border-bottom:1px solid var(--line)}
+.modalfoot{bottom:0;border-top:1px solid var(--line);justify-content:flex-end}
+.modalbody{display:grid;gap:17px;padding:22px 24px;overflow-wrap:anywhere}
+.modalbody h2{font-size:22px;line-height:1.25}
+.modalbody p{color:#505a72;line-height:1.65}
+.modalbody label{display:grid;gap:5px;flex:1;font-size:13px;font-weight:550}
+.modalbody select,.modalbody textarea{font-weight:400;width:100%}
+.modalbody h3{margin-bottom:5px;font-size:13px}
+.modalbody textarea{min-height:85px;resize:vertical}
+.modalbody .stack{gap:7px}
+.modalbody a{font-size:13px}
+.modalbody .row{align-items:flex-start}
+.dep{justify-content:flex-start;text-align:left;font-size:13px;color:var(--blue)}
+.danger{color:#b84234}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:30;border-radius:10px;background:#212740;color:white;padding:12px 18px;max-width:94%;box-shadow:0 4px 22px #11193625}
+#toast button{color:#ced1ff;font-weight:650;margin-left:20px}
+@media(max-width:1150px){
+:root{--sidebar:215px}
+.nav button,.nav a.link{font-size:13px}
+.task{grid-template-columns:18px minmax(0,1fr) 105px 92px 76px 14px;gap:9px;padding-left:20px;padding-right:16px}
+.heroText{padding-left:24px}
+.tabs{gap:15px}
+#scene{width:51%}
+#saved span{display:none}
+}
+@media(max-width:980px){
+#side{display:none;width:244px}
+#closeSide{display:flex}
+#app{margin-left:0}
+body.openNav #side{display:flex}
+body.openNav #scrim{display:block;position:fixed;inset:0;width:100%;background:#151e3e55;z-index:11}
+body.openNav{overflow:hidden}
+}
+@media(max-width:770px){
+header{height:60px;padding:0 15px}
+main{padding:18px 16px 35px}
+.heroText{min-width:335px}
+#scene{width:49%}
+.legend{gap:13px}
+.task{grid-template-columns:18px 1fr auto;gap:4px 10px;padding:13px 15px;align-items:center}
+.task .title{grid-column:2/-1}
+.task .work{grid-column:2;grid-row:2;min-height:23px}
+.task .state{grid-column:3;grid-row:2}
+.task .priority{grid-column:2;grid-row:2;margin-left:112px}
+.task .more{display:none}
+.task input{align-self:start;margin-top:2px}
+.toolbar{flex-direction:column-reverse;align-items:stretch;gap:0;margin:16px 0}
+.search{flex:1}
+.tools{padding:0}
+.tabs{gap:20px}
+.phaseHead{padding:12px 14px;gap:10px;min-height:58px}
+.phName{font-size:15px}
+.phaseHead .meter,.phaseHead .chip,.breadcrumb>span:not(#crumb),.breadcrumb>.i,#saved{display:none}
+.breadcrumb{gap:5px}
+.phase+.phase{margin-top:11px}
+header>.row{gap:7px}
+footer{flex-wrap:wrap}
+}
+@media(max-width:580px){
+.hero{min-height:162px}
+.heroText{padding:18px 17px;width:100%;min-width:0}
+.heroText .meterline{margin:18px 0 6px}
+#scene{width:43%;opacity:.32;bottom:auto;top:-3px;mask-image:linear-gradient(to bottom,#000 10%,transparent 90%)}
+#exportToggle span,#exportToggle .i:last-child{display:none}
+#exportToggle{width:36px;padding:0}
+.tabs{gap:18px}
+.tabs button{font-size:13px;gap:4px;height:48px}
+.tabs small{padding:0 4px}
+.panel{padding:14px}
+.phaseHead .state{display:none}
+.phaseHead .phID{height:28px;width:28px;font-size:12px}
+.modalbody{padding:18px}
+.modalhead,.modalfoot{padding:12px 17px}
+.task .state{padding:0 6px;font-size:11px}
+.task .priority{margin-left:103px;font-size:11px}
+#filterbox select{width:100%;max-width:none}
+#filterbox label{width:100%}
+h1{font-size:26px}
+#crumb{font-size:13px;max-width:118px;text-overflow:ellipsis;overflow:hidden}
+}
+@media(max-width:385px){
+.task .priority{margin-left:94px}
+.task .priority i{display:none}
+.legend{gap:10px;font-size:11px}
+#exportToggle+.popup{right:-55px}
+#crumb{max-width:94px}
+}
+.modalbody .chip{white-space:normal;overflow-wrap:anywhere}
+.modalbody .stack,.modalbody>*,.detailbody .stack,.modalbody .row label{min-width:0}
+.modalbody,.modalbody .stack{grid-template-columns:minmax(0,1fr)}
+@media(max-width:530px){
+.tabs:has(button:nth-child(5)){gap:12px;justify-content:space-between}
+.tabs:has(button:nth-child(5)) button{font-size:12px}
+.tabs:has(button:nth-child(5)) small{display:none}
+.modalbody .row{flex-wrap:wrap}
+.modalbody .row label{min-width:104px}
+}
+@media(max-width:374px){
+.tabs{gap:10px;justify-content:space-between}
+.tabs small{display:none}
+.tabs:has(button:nth-child(5)){gap:6px}
+.tabs:has(button:nth-child(5)) button{font-size:11px}
+}
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><symbol id="icon-Layers3" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path></symbol>
+<symbol id="icon-PanelLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></symbol>
+<symbol id="icon-Map" viewBox="0 0 24 24"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"></path><path d="M15 5.764v15"></path><path d="M9 3.236v15"></path></symbol>
+<symbol id="icon-ListTodo" viewBox="0 0 24 24"><path d="M13 5h8"></path><path d="M13 12h8"></path><path d="M13 19h8"></path><path d="m3 17 2 2 4-4"></path><rect x="3" y="4" width="6" height="6" rx="1"></rect></symbol>
+<symbol id="icon-ChevronsUpDown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path></symbol>
+<symbol id="icon-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+<symbol id="icon-ChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></symbol>
+<symbol id="icon-ArrowUpRight" viewBox="0 0 24 24"><path d="M7 7h10v10"></path><path d="M7 17 17 7"></path></symbol>
+<symbol id="icon-ArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></symbol>
+<symbol id="icon-CircleCheck" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m16 9-5.5 5.5L8 12"></path></symbol>
+<symbol id="icon-Check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></symbol>
+<symbol id="icon-ListFilter" viewBox="0 0 24 24"><path d="M2 5h20"></path><path d="M6 12h12"></path><path d="M9 19h6"></path></symbol>
+<symbol id="icon-Search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></symbol>
+<symbol id="icon-Monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"></rect><line x1="8" x2="16" y1="21" y2="21"></line><line x1="12" x2="12" y1="17" y2="21"></line></symbol>
+<symbol id="icon-Smartphone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></symbol>
+<symbol id="icon-Blocks" viewBox="0 0 24 24"><path d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"></path><rect x="14" y="2" width="8" height="8" rx="1"></rect></symbol>
+<symbol id="icon-Sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"></path><path d="M20 2v4"></path><path d="M22 4h-4"></path><circle cx="4" cy="20" r="2"></circle></symbol>
+<symbol id="icon-BookOpen" viewBox="0 0 24 24"><path d="M12 5v16"></path><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"></path></symbol>
+<symbol id="icon-FileText" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></symbol>
+<symbol id="icon-BookOpenText" viewBox="0 0 24 24"><path d="M12 5v16"></path><path d="M16 13h2"></path><path d="M16 9h2"></path><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"></path><path d="M6 13h2"></path><path d="M6 9h2"></path></symbol>
+<symbol id="icon-FileUp" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></symbol>
+<symbol id="icon-Plus" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol>
+<symbol id="icon-X" viewBox="0 0 24 24"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></symbol>
+<symbol id="icon-Download" viewBox="0 0 24 24"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></symbol>
+<symbol id="icon-Upload" viewBox="0 0 24 24"><path d="M12 3v12"></path><path d="m17 8-5-5-5 5"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path></symbol>
+<symbol id="icon-Sheet" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect><line x1="3" x2="21" y1="9" y2="9"></line><line x1="3" x2="21" y1="15" y2="15"></line><line x1="9" x2="9" y1="9" y2="21"></line><line x1="15" x2="15" y1="9" y2="21"></line></symbol>
+<symbol id="icon-Menu" viewBox="0 0 24 24"><path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path></symbol>
+<symbol id="icon-CircleHelp" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><path d="M12 17h.01"></path></symbol>
+<symbol id="icon-List" viewBox="0 0 24 24"><path d="M3 5h.01"></path><path d="M3 12h.01"></path><path d="M3 19h.01"></path><path d="M8 5h13"></path><path d="M8 12h13"></path><path d="M8 19h13"></path></symbol>
+<symbol id="icon-LockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"></circle><rect x="3" y="10" width="18" height="12" rx="2"></rect><path d="M7 10V7a5 5 0 0 1 10 0v3"></path></symbol>
+<symbol id="icon-ListOrdered" viewBox="0 0 24 24"><path d="M11 5h10"></path><path d="M11 12h10"></path><path d="M11 19h10"></path><path d="M4 4h1v5"></path><path d="M4 9h2"></path><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"></path></symbol>
+<symbol id="icon-TriangleAlert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></symbol>
+<symbol id="icon-Circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle></symbol>
+<symbol id="icon-Trash2" viewBox="0 0 24 24"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></symbol>
+<symbol id="icon-Star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></symbol>
+<symbol id="icon-BriefcaseBusiness" viewBox="0 0 24 24"><path d="M12 12h.01"></path><path d="M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"></path><path d="M22 13a18.15 18.15 0 0 1-20 0"></path><rect width="20" height="14" x="2" y="6" rx="2"></rect></symbol>
+<symbol id="icon-NotebookPen" viewBox="0 0 24 24"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"></path><path d="M2 6h4"></path><path d="M2 10h4"></path><path d="M2 14h4"></path><path d="M2 18h4"></path><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"></path></symbol>
+<symbol id="icon-Filter" viewBox="0 0 24 24"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"></path></symbol>
+<symbol id="icon-ChevronsDownUp" viewBox="0 0 24 24"><path d="m7 20 5-5 5 5"></path><path d="m7 4 5 5 5-5"></path></symbol>
+<symbol id="icon-FileJson" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 12a1 1 0 0 0-1 1v1a1 1 0 0 1-1 1 1 1 0 0 1 1 1v1a1 1 0 0 0 1 1"></path><path d="M14 18a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1 1 1 0 0 1-1-1v-1a1 1 0 0 0-1-1"></path></symbol><!--
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--><symbol id="icon-FlaskConical" viewBox="0 0 24 24"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"></path><path d="M6.453 15h11.094"></path><path d="M8.5 2h7"></path></symbol>
+<symbol id="icon-Wifi" viewBox="0 0 24 24"><path d="M12 20h.01"></path><path d="M2 8.82a15 15 0 0 1 20 0"></path><path d="M5 12.859a10 10 0 0 1 14 0"></path><path d="M8.5 16.429a5 5 0 0 1 7 0"></path></symbol>
+<symbol id="icon-Volume2" viewBox="0 0 24 24"><path d="M4 9h3l5-4v14l-5-4H4z"></path><path d="M16 9a5 5 0 0 1 0 6"></path><path d="M19.4 5.6a9 9 0 0 1 0 12.8"></path></symbol>
+</svg>
+<button id="scrim" aria-label="Close sidebar" data-action="side"></button>
+<aside id="side">
+<div class="brand"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="10" fill="#6C4DF6"/><path d="M18.0 8.1L20.6 15.0L28.0 15.4L22.2 20.0L24.2 27.1L18.0 23.0L11.8 27.1L13.8 20.0L8.0 15.4L15.4 15.0Z" fill="white" stroke="white" stroke-width="1.6" stroke-linejoin="round"/></svg><span>Run<b>Play</b></span><span class="fill"></span><button id="closeSide" class="iconbtn" data-action="side" aria-label="Close sidebar"></button></div>
+<div class="eyebrow">Workspace</div>
+<nav class="nav" id="navigation" aria-label="Workspace"></nav>
+<div class="eyebrow">Workstreams</div>
+<nav class="nav" id="streams" aria-label="Workstreams"></nav>
+<div id="files"><div class="nav" id="resources"></div></div>
+</aside>
+<div id="app">
+<header class="spread">
+<div class="row breadcrumb"><button class="iconbtn" id="toggle" data-action="side" aria-label="Toggle sidebar"></button><span class="divider"></span><span class="muted">RunPlay</span><svg class="i"><use href="#icon-ChevronRight"/></svg><span id="crumb">Roadmap</span></div>
+<div class="row">
+<button id="saved" class="small" data-action="about" aria-label="About local storage"></button>
+<div style="position:relative"><button id="exportToggle" data-action="export" class="btn" aria-label="Backup and export" aria-expanded="false"></button><div class="popup" id="exportMenu" hidden></div></div>
+<button id="add" class="btn primary" data-action="add"></button>
+</div>
+</header>
+<main>
+<div class="hero" id="hero">
+<div class="heroText" id="progress"></div>
+<svg id="scene" viewBox="0 0 580 210" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMaxYMax meet" aria-hidden="true">
+<defs>
+<linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".17" stop-color="white"/></linearGradient>
+<mask id="sceneFade"><rect width="580" height="210" fill="url(#fade)"/></mask>
+</defs>
+<g mask="url(#sceneFade)">
+<circle cx="470" cy="52" r="34" fill="#fff1c9"/>
+<path d="M70 60h62q-6-9-16-7-7-12-18-6-9-8-18 2-8 1-10 11zM216 36h70q-5-9-17-7-7-11-20-6-11-3-15 7-10-2-18 6" fill="#f8f7ff"/>
+<path d="M0 132q70-34 150-14 60-30 130-8 70-26 150-4 70-18 150 4v100H0z" fill="#d9d2fb"/>
+<path d="M0 150q110-30 220-12 120-24 240-4 60-8 120 2v74H0z" fill="#c9bff8"/>
+<path d="M292 112h76L560 210H100z" fill="#efeaff" stroke="#8f7cf0" stroke-width="1.2"/>
+<path d="M317 112 253 210M343 112l64 98" stroke="#a999f5" stroke-width="2" stroke-dasharray="9 8" fill="none"/>
+<path d="M286 112h88" stroke="#6C4DF6" stroke-width="2"/>
+<g transform="translate(292 62)"><rect x="-17" y="0" width="34" height="50" rx="5" fill="#ff8f8f" stroke="#5a43c9" stroke-width="1.5"/><rect x="-12" y="5" width="24" height="26" rx="3" fill="white" opacity=".92"/><path d="M0.0 10.0L2.0 15.3L7.6 15.5L3.2 19.0L4.7 24.5L0.0 21.4L-4.7 24.5L-3.2 19.0L-7.6 15.5L-2.0 15.3Z" fill="#FFC93C"/></g><g transform="translate(330 62)"><rect x="-17" y="0" width="34" height="50" rx="5" fill="#6C4DF6" stroke="#5a43c9" stroke-width="1.5"/><rect x="-12" y="5" width="24" height="26" rx="3" fill="white" opacity=".92"/><circle cx="0" cy="18" r="7.5" fill="#2ED3A6"/></g><g transform="translate(368 62)"><rect x="-17" y="0" width="34" height="50" rx="5" fill="#4FB7FF" stroke="#5a43c9" stroke-width="1.5"/><rect x="-12" y="5" width="24" height="26" rx="3" fill="white" opacity=".92"/><path d="M-7 25l7-14 7 14z" fill="#FF6B6B"/></g>
+<path d="M150.0 87.0L152.2 92.9L158.6 93.2L153.6 97.2L155.3 103.3L150.0 99.8L144.7 103.3L146.4 97.2L141.4 93.2L147.8 92.9Z" fill="#FFC93C"/><path d="M196.0 64.0L197.5 68.0L201.7 68.1L198.4 70.8L199.5 74.9L196.0 72.5L192.5 74.9L193.6 70.8L190.3 68.1L194.5 68.0Z" fill="#FFC93C"/><path d="M520.0 110.0L522.0 115.3L527.6 115.5L523.2 119.0L524.7 124.5L520.0 121.4L515.3 124.5L516.8 119.0L512.4 115.5L518.0 115.3Z" fill="#FFC93C"/><path d="M432.0 91.0L433.2 94.3L436.8 94.5L434.0 96.6L434.9 100.0L432.0 98.1L429.1 100.0L430.0 96.6L427.2 94.5L430.8 94.3Z" fill="#FFC93C"/>
+<g transform="translate(262 160) scale(0.95)"><ellipse cx="0" cy="44" rx="17" ry="4" fill="#5a43c9" opacity=".25"/><path d="M-7 22v18M7 22v14" stroke="#3b2f8f" stroke-width="6" stroke-linecap="round"/><path d="M-14 4l-7 12M14 4l8 9" stroke="#FF6B6B" stroke-width="6" stroke-linecap="round"/><rect x="-13" y="-6" width="26" height="32" rx="11" fill="#FF6B6B"/><circle cx="0" cy="-19" r="11" fill="#ffe1c4"/><path d="M-11-21a11 11 0 0 1 22 0q-11-7-22 0" fill="#3b2f8f"/></g><g transform="translate(330 156) scale(1.00)"><ellipse cx="0" cy="44" rx="17" ry="4" fill="#5a43c9" opacity=".25"/><path d="M-7 22v18M7 22v14" stroke="#3b2f8f" stroke-width="6" stroke-linecap="round"/><path d="M-14 4l-7 12M14 4l8 9" stroke="#2ED3A6" stroke-width="6" stroke-linecap="round"/><rect x="-13" y="-6" width="26" height="32" rx="11" fill="#2ED3A6"/><circle cx="0" cy="-19" r="11" fill="#ffe1c4"/><path d="M-11-21a11 11 0 0 1 22 0q-11-7-22 0" fill="#3b2f8f"/></g><g transform="translate(400 160) scale(0.95)"><ellipse cx="0" cy="44" rx="17" ry="4" fill="#5a43c9" opacity=".25"/><path d="M-7 22v18M7 22v14" stroke="#3b2f8f" stroke-width="6" stroke-linecap="round"/><path d="M-14 4l-7 12M14 4l8 9" stroke="#4FB7FF" stroke-width="6" stroke-linecap="round"/><rect x="-13" y="-6" width="26" height="32" rx="11" fill="#4FB7FF"/><circle cx="0" cy="-19" r="11" fill="#ffe1c4"/><path d="M-11-21a11 11 0 0 1 22 0q-11-7-22 0" fill="#3b2f8f"/></g>
+</g>
+</svg>
+
+</div>
+<div id="intro"></div>
+<div class="toolbar">
+<div class="tabs" id="tabs"></div>
+<div class="row tools">
+<label class="search"><svg class="i"><use href="#icon-Search"/></svg><input type="search" id="query" placeholder="Search tasks" aria-label="Search tasks" autocomplete="off"><kbd>/</kbd></label>
+<button id="filters" data-action="filters" class="btn" aria-expanded="false"></button>
+<button id="expand" data-action="expand" class="iconbtn" aria-label="Expand all"></button>
+</div>
+</div>
+<div id="filterbox" class="row wrap" hidden></div>
+<div id="content"></div>
+<footer class="spread"><span>Plan baseline · 25 Dec 2026 · <a href="https://github.com/ijameelkhan/kidstvgame" target="_blank" rel="noopener">kidstvgame repo</a></span><button data-action="about">How this board works</button></footer>
+</main>
+</div>
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+<dialog id="dialog" aria-label="Board details"></dialog>
+<div id="toast" hidden role="status"></div>
+<noscript>This local board needs JavaScript enabled to display and update tasks.</noscript>
+
+
+<!-- Board baseline. Edit these pipe-delimited rows in place. Keep IDs stable so browser overrides survive.
+One row per line, no line breaks or pipe characters inside a field. Lists inside a field are space-separated.
+Task fields: id | phase (0–5) | workstream key | status (todo, doing, partial, done) | priority (0 high, 1 medium, 2 low) | title | why it matters | how to verify | brief refs | relevant files | prerequisite task ids
+Workstream keys: Design, Proto, TV, Parent, Content, Voice, Link, Biz. Task ids must not start with U (reserved for tasks added in the browser).
+Service fields: category | stage (Used, Needed, Proposed) | name | context | settings | relevant files | URL | task ids
+Brief fields: ref | section | title | wording. Every brief ref used by a task must exist in the brief block.
+To mark a task done for everyone, change its status field to done here and commit. Ticking it in the browser only saves on that device. -->
+<script type="text/plain" id="tasks">
+D01|0|Design|done|1|Watch and analyse the reference "interactive warm up" video|RunPlay is inspired by YouTube "interactive warm up" videos: a runner seen from behind, a host calling moves, kids copying them in the living room. Understanding what makes those videos work was the starting point for every screen in the mockups.|Done when the owner confirms the takeaways are reflected in the mockups. Open question: no separate written analysis was in the repo at this baseline. Add one if a teammate needs it.|1.1 1.5|mockups/RunPlay-mockups.pdf|
+D02|0|Design|done|1|Design the TV screens (10 mockups)|Shows what a run looks like on the TV: the behind-the-runner view, Pip's call-outs, door questions, scores. This is the picture the prototype and the MVP are built against.|Open mockups/tv.html in a browser, or the combined PDF, and check all 10 TV screens are there.|1.1 1.2 1.3 2.4|mockups/tv.html mockups/RunPlay-mockups.pdf|D01
+D03|0|Design|done|1|Design the parent iPhone app (9 mockups)|Shows how a parent sets up the family, picks lessons, builds a run, sends it to the TV and judges it while it plays.|Open mockups/parent.html in a browser, or the combined PDF, and check all 9 phone screens are there.|1.4 3.1 3.5|mockups/parent.html mockups/RunPlay-mockups.pdf|D01
+D04|0|Design|done|1|Design the phone-to-TV pairing flow|Pairing is the first thing a family does and the least proven part of the plan. The mockup shows the intended steps and what travels between phone and TV.|Open mockups/pairing.html and follow the steps from opening the app on the TV to sending a run.|1.4 2.5|mockups/pairing.html mockups/RunPlay-mockups.pdf|D01
+D05|0|Design|done|1|Agree the founding decisions|On 25 December 2026 the owner settled the shape of the product: runs drawn live from a recipe, Samsung TV first, parents on iPhone, web technology, a per-kid lesson library, scoring without sensors, and a subscription. They are written out on the Brief and decisions page of this board.|Open the Brief and decisions page and read sections 1 to 4 with the owner. Anything that has changed gets edited there first.|2.1 2.2 2.3 2.4 3.1 3.5 4.1||
+B01|0|Biz|done|2|Link the GitHub repository|The team needs one shared place for code, mockups and this board. The remote is git@github.com:ijameelkhan/kidstvgame.git.|Run git remote -v in the project folder and confirm it shows the kidstvgame repository. Confirm a teammate can clone it.|1.5||
+X01|1|Proto|done|0|Write the prototype contract|The prototype is built in parallel pieces (server, lesson and recipe generator, TV renderer, TV game loop, phone page). The contract fixes the file layout, the messages and the recipe shape so the pieces fit together.|Open proto/CONTRACT.md and check it covers the server, messages, recipe, renderer, game and phone page.|2.1|proto/CONTRACT.md|D02 D03 D04
+X02|1|Proto|done|0|Build the prototype server on the developer's Mac|A zero-dependency Node server that serves the TV and phone pages, relays messages between them over Server-Sent Events, and makes speech clips from macOS voices. It is throwaway: it exists only to get a run onto a real TV quickly.|In proto/ run node server.js. It should print a TV address and a phone address. Open both on the Mac and check a message sent from the phone page reaches the TV page, and that a speech clip plays.|2.5|proto/server.js proto/CONTRACT.md|X01
+X03|1|Proto|done|0|Build the shared lesson and recipe generator|Turns a parent's settings (environment, players, lessons, length, moves) into a run recipe: a timeline of call-outs by name, trick calls and door questions. This is the heart of the "no pre-rendered video" decision.|Build a recipe from the default family (Aisha, Zayn, Grandpa) and read the timeline: call-outs use each player's name, trick calls have no "Pip says", questions have two or three doors with one right answer. The same seed gives the same recipe. Run the recipe test described in the contract if it has been written.|2.1 1.2 1.3 3.2 3.3|proto/shared/recipe.js proto/shared/content.js proto/CONTRACT.md|X01
+X04|1|Proto|doing|0|Build the TV renderer (Canvas 2D)|Draws the run on one canvas: runners from behind, floor and props moving toward the camera, obstacles, doors, Pip's banner and the score pills. Flat 2D that fakes depth, light enough for a weak TV chip.|Open the TV page on the Mac and check the idle, ready, play and results screens draw. Every environment, pose, obstacle and door kind should appear without visual glitches.|2.4 1.1|proto/tv/render.js proto/CONTRACT.md|X01
+X05|1|Proto|done|0|Build the TV game loop|Plays a recipe on the TV: countdown, call-outs with sound, runners doing the move or picking a door, stars and oops, pause and stop, results at the end.|Send a run from the phone page to the TV page on the Mac. It should count down, play to the end with sound and show results. Pause, resume and stop from the phone should work.|1.1 1.2 1.3 3.5|proto/tv/game.js proto/CONTRACT.md|X01
+X06|1|Proto|done|0|Build the phone page (family, build a run, now playing)|What the parent uses in Safari: set up the family, choose who is playing, environment, length and moves, send to the TV, then judge with a "got it wrong" button per player.|Open the phone page on the Mac. Edit a family member, build a run, tap Send to TV, and check the judge buttons turn a star into an oops on the TV page.|1.4 3.1 3.2 3.3 3.4 3.5|proto/parent/app.js proto/CONTRACT.md|X01
+X07|1|Proto|done|0|Allow incoming connections on the Mac firewall|The Mac firewall is set to block all incoming connections, so the TV and the phone cannot reach the prototype server on the Mac. Nothing can be tested on real devices until the owner switches that off. Only the owner can do this.|From the iPhone on the same Wi-Fi, open the phone address the server prints. The page loads. Open question: whether the firewall is turned back on after the spike.|2.5|proto/server.js|
+X08|1|Proto|todo|0|Test the prototype on the real Samsung TV browser|This is the point of the spike. The TV's built-in browser may be old and slow. Check performance (does the run stay smooth), sound (do Pip's clips play after pressing OK), emoji rendering (animal doors) and remote keys.|On the Samsung TV, open the TV address in the built-in browser and play a full run sent from the phone. Write down what happened for each of: performance, sound, emoji, remote keys. Record the TV model and year in the task notes.|2.2 2.4|proto/tv/render.js proto/tv/game.js proto/server.js|X02 X03 X04 X05 X07
+X09|1|Proto|todo|0|Test the phone page on a real iPhone|Parents use iPhone. The phone page has to be comfortable in Safari with one hand while watching the kids: big buttons, a clear TV-connected state, judge buttons that respond straight away.|On an iPhone on the same Wi-Fi, set up a family, send a run and judge it while it plays on the TV. Note anything slow, cramped or confusing in the task notes.|2.3 1.4 3.5|proto/parent/app.js proto/server.js|X02 X03 X06 X07
+L01|1|Link|todo|1|Note what the prototype link does and does not prove|The prototype relays messages through the Mac. That shows a phone can drive the TV page over home Wi-Fi, but it does not prove a direct phone-to-TV link with no computer in between. Writing this down stops the spike being read as more than it is.|A short note in this task records how quickly a judge tap showed on the TV, whether the connection dropped during a run, and states plainly that direct phone-to-TV is still unproven.|2.5|proto/server.js proto/CONTRACT.md mockups/pairing.html|X08 X09
+D06|1|Design|todo|0|Decide whether the idea holds|The spike exists to answer one question: is a self-playing runner drawn live on a Samsung TV, driven from a parent's phone, good enough to build for real? Everything in later phases waits on this.|The owner has watched a full run on the real TV with the phone and recorded go, change or stop in this task's notes, with the reasons. Open question: whether children should try it as part of this decision.|1.1 2.1 2.2|mockups/RunPlay-mockups.pdf|X08 X09
+D07|2|Design|todo|0|Write the MVP design doc|A written design so a teammate can build without asking the owner each time: what is in the first release, each screen, the recipe, scoring, and what is left out.|A design doc is in the repo, the owner has read it, and each open question in section 6 of the brief is either answered in it or listed as still open. Open question: where the doc lives in the repo.|1.1 1.2 1.3 1.4 3.1 3.5|mockups/RunPlay-mockups.pdf proto/CONTRACT.md|D06
+D08|2|Design|todo|1|Decide: is difficulty per player, or per player per lesson?|Easy, Medium and Hard change door count, speed, trick-call frequency and content range. A child may be strong at numbers and new to letters. The prototype uses one level per player. The answer changes the family screen and the recipe.|The decision is written in the design doc and this task's notes, and the family mockup matches it.|3.3 6.1|mockups/parent.html proto/shared/recipe.js|D06
+D09|2|Design|todo|1|Decide: do grown-ups get their own lesson library?|Grandparents can be real players with their own call-outs, difficulty and score. It is not decided whether they also get learning questions and a library like the kids.|The decision is written in the design doc and this task's notes.|3.4 6.2|mockups/parent.html|D06
+D10|2|Design|todo|2|Choose the final names for the app and the host|"RunPlay" and "Pip" are placeholders. The names appear in voice lines, art and the store listing, so they need settling before those are produced.|The owner has confirmed both names in this task's notes. Open question: whether a name or trademark check is wanted first.|6.3||
+P01|2|Parent|todo|0|Decide how parents get the app on iPhone|Open question. The mockups show an iPhone app and the prototype is a page in Safari. It is not decided whether the first release is a web page opened from a code on the TV or an app installed from the App Store. This affects pairing, payment and the build.|The decision and its reasons are written in the design doc. It names what the parent does the very first time.|2.3 1.4|mockups/parent.html mockups/pairing.html|D06
+T01|2|TV|todo|0|Choose the real stack|The prototype is plain scripts with no build step. The direction for the real app is TypeScript with a 2D canvas library. Pick the library and confirm it runs well on the Samsung TV.|The chosen library and tools are named in the design doc, and a small test scene using them has been seen running smoothly on the real Samsung TV.|2.4 2.2|proto/tv/render.js|D06
+T02|2|TV|todo|1|Fix the run recipe format for the MVP|The recipe (environment, players, lessons, timeline of call-outs and questions) is the contract between the phone and the TV. The prototype has a first version. Settle what the MVP version carries before both apps are built on it.|The recipe format is described in the design doc with one full example, and reflects the difficulty and grown-up decisions.|2.1|proto/CONTRACT.md proto/shared/recipe.js|D06 D08 D09
+L02|2|Link|todo|0|Investigate a direct phone-to-TV link on home Wi-Fi|The plan is direct home Wi-Fi first and a server only if forced. This is unproven on a real Samsung TV. Find out what a Tizen web app and an iPhone can actually do to find and talk to each other on the same network.|A written finding says what was tried on the real TV and iPhone and whether it worked, with enough detail to repeat it.|2.5|mockups/pairing.html|D06
+L03|2|Link|todo|0|Decide the pairing approach|Choose between direct Wi-Fi and a hosted message service as the fallback. No provider has been chosen for the fallback.|The decision is in the design doc. If the fallback is chosen, the service is named and added to the Services page of this board.|2.5|mockups/pairing.html|L02 P01
+V01|2|Voice|todo|0|Decide how Pip speaks: recorded or generated, and which provider|Pip calls each player by name in English and Spanish. The prototype uses macOS voices, which cannot ship. Choose between recorded and generated voice lines and, if generated, the text-to-speech provider. No key may sit on a device.|The decision is in the design doc with sample clips in both languages the owner has listened to. It says how a child's own name gets spoken.|6.5 3.2 2.6|proto/server.js|D06
+C01|2|Content|todo|1|Define the lesson catalogue and what each difficulty covers|Six subjects: numbers, letters, animals, shapes, colours, fruits. For each one, say what Easy, Medium and Hard include. The prototype has a first guess, for example numbers 1 to 5, 1 to 10 and 1 to 20.|A table in the design doc lists each subject and its content range at each level. Open question: which lessons are free.|3.1 3.3|proto/shared/content.js proto/CONTRACT.md|D08
+B02|2|Biz|todo|0|Research kids' privacy and store rules|A product for children has rules about children's data and about what may be shown to them, including the calorie display. These can change the design, so find out before building.|A short written summary lists the rules that apply to the Samsung TV store and to a children's app, and what each means for RunPlay. Open question: which countries the first release targets.|4.3 3.6||
+B03|2|Biz|todo|1|Decide the price and what is free|The direction is a few lessons free, then one subscription for everything. The owner floated 20 US dollars a month and wants the price tested.|The owner has recorded the starting price, which lessons are free and how the price will be tested.|4.1 6.4||C01
+T03|3|TV|todo|0|Set up the TV app project on the chosen stack|The real code base for the TV app, replacing the throwaway prototype.|A teammate can clone the repo, follow the written steps and see an empty scene running in a browser.|2.4 2.2||T01 D07
+T04|3|TV|todo|0|Build the TV scene: runners, environments, obstacles, doors|The behind-the-runner view in flat 2D that fakes depth, using the original art, smooth on the Samsung TV.|Every environment, pose, obstacle and door kind can be seen on the real TV without stutter.|2.4 1.1 2.7|proto/tv/render.js mockups/tv.html|T03 D11 D12
+T05|3|TV|todo|0|Play a recipe on the TV: call-outs, trick calls, door questions|The run itself: Pip calls moves by name, sometimes without "Pip says", and asks questions as two or three doors. It plays by itself from the recipe.|Send several different recipes. Each plays to the end with the right names, languages and difficulty, and the same recipe plays the same way twice.|1.1 1.2 1.3 2.1 3.2 3.3|proto/tv/game.js mockups/tv.html|T03 T02
+T06|3|TV|todo|1|Show scores on the TV: stars, oops and hearts|Each player earns a star per call-out aimed at them. A "got it wrong" from the phone turns it into an oops and costs the team a heart. Kids see stars and jump counts on the TV, never calories.|Play a run, mark one player wrong from the phone and check the star, oops and heart change. The results screen matches. No calorie figure appears on the TV.|3.5 3.6|proto/tv/game.js mockups/tv.html|T05
+T07|3|TV|todo|1|Grown-ups on the TV: funny character and real player|A grandparent can be a funny scripted character who gets things wrong, or a real player with their own call-outs, difficulty and score.|Play one run with Grandpa as the funny character and one with him as a real player. The funny one makes scripted mistakes. The real one is scored like a kid.|3.4|proto/tv/game.js proto/shared/recipe.js mockups/tv.html|T05 D09
+T08|3|TV|todo|0|Package the TV app as a Tizen web app|To run as an app on a Samsung TV rather than a page in its browser, it needs packaging and signing with Samsung certificates, and developer mode switched on for testing.|The packaged app is installed on the real Samsung TV in developer mode and starts from the TV's app list.|2.2||T03 B04
+T09|3|TV|todo|1|TV remote and screens around a run|What the TV shows before and after a run and how the remote behaves: waiting for a phone, ready, paused, results.|Go through the 10 TV mockups on the real TV with the remote and check each screen exists and matches, or the difference is noted.|1.1 2.2|mockups/tv.html|T03
+P02|3|Parent|todo|0|Parent app: family setup|Add, edit and remove family members: name, kid or grown-up, language (English, Spanish or both) and difficulty.|On an iPhone, add a kid and a grown-up, change language and difficulty, close and reopen the app. Everything is still there.|1.4 3.2 3.3 3.4|proto/parent/app.js mockups/parent.html|D07 P01 D08
+P03|3|Parent|todo|0|Parent app: per-kid lesson library with add and remove|The headline feature. Each kid has their own set of lessons the parent can add to and remove from.|Give two kids different lessons, send a run and check each kid only gets questions from their own lessons. Locked lessons are clearly marked.|3.1|proto/parent/app.js mockups/parent.html|P02 C02
+P04|3|Parent|todo|0|Parent app: build a run and send it to the TV|Choose who is playing, the environment and length, then send the recipe to the TV.|Build a run on the iPhone and tap send. It starts on the TV. If the TV is not connected the phone says so clearly.|1.4 2.1|proto/parent/app.js proto/shared/recipe.js mockups/parent.html|P02 T02 L04
+P05|3|Parent|todo|0|Parent app: now playing with "got it wrong" buttons|While the run plays the parent sees what Pip is asking and has one "got it wrong" button per player, plus pause and stop.|During a run, tap "got it wrong" for one player and check the TV shows the oops and loses a heart. Pause and stop work.|3.5|proto/parent/app.js mockups/parent.html|P04 T06
+P06|3|Parent|todo|2|Parent app: estimated calories and active minutes|Parents see estimated calories and active minutes. Kids never see calories. Open question: how the estimate is worked out without sensors.|After a run the parent app shows active minutes and an estimate clearly labelled as an estimate. Nothing about calories appears on the TV.|3.6|mockups/parent.html|P05 B02
+L04|3|Link|todo|0|Build real pairing between phone and TV|Replace the prototype's Mac relay with the approach chosen in the design: the phone finds the TV, pairs, and is remembered next time.|With no computer involved, pair an iPhone with the Samsung TV on home Wi-Fi, send a run, close both and check they reconnect.|2.5 1.4|mockups/pairing.html|L03 T03
+C02|3|Content|todo|0|Write the built-in lessons|Numbers, letters, animals, shapes, colours and fruits at three difficulty levels, in the form the recipe generator reads.|Each subject produces sensible questions at each level, with wrong doors that differ from the answer and from each other.|3.1 3.3|proto/shared/content.js|C01
+C03|3|Content|todo|1|Translate the built-in lessons to Spanish at build time|Built-in lessons are translated when the app is built, so nothing is translated on the device and no key ships. Open question: which tool does the build-time translation.|The build produces English and Spanish for every built-in item. Running the app makes no translation request.|3.2 2.6|proto/shared/content.js|C02
+C04|3|Content|todo|1|Have the lessons reviewed by someone who teaches young children|The content and difficulty steps should be checked by a person with real experience teaching young children. Open question: who.|The reviewer's comments are recorded and each is either fixed or answered.|3.1 3.3||C02
+V02|3|Voice|todo|1|Have the Spanish reviewed by a native speaker|Spanish call-outs and lesson words must be correct, with accents and inverted punctuation, and sound natural to a child. Open question: who, and which variety of Spanish.|A native speaker has listened to and read the Spanish lines and words. Corrections are applied.|3.2||C03
+V03|3|Voice|todo|0|Produce the voice lines for each language and each player name|Pip says each player's name with each call-out, in English and Spanish. The lines have to exist for every name a family uses.|A run with the sample family (Aisha, Zayn, Grandpa) plays with every line spoken correctly in the right language. A newly added name is spoken too.|1.2 3.2|proto/server.js|V01 C02
+D11|3|Design|todo|0|Create original character art: Pip, the runners, the grown-ups|Characters must be original. No look-alikes of Roblox, Minecraft or any other brand. Grown-ups should look clearly older.|The owner has approved the character sheet and confirmed nothing resembles an existing brand. Open question: who draws it.|2.7|mockups/tv.html|D07
+D12|3|Design|todo|1|Create original environment art|The places the runners run through. The prototype has school, playground and house as stand-ins. Open question: which environments ship first.|The owner has approved the art for each environment in the first release.|2.7 2.4|mockups/tv.html|D07
+B04|3|Biz|todo|0|Set up the Samsung developer account|Needed and not set up. Packaging for the TV and publishing to the Samsung store both require it.|The owner can sign in to the Samsung developer site, and a signing certificate exists for the TV app. Open question: whether the account is in the owner's name or a company's.|2.2 4.2||
+B05|3|Biz|todo|1|Build the subscription and free or locked lessons|A few lessons are free and the rest unlock with one subscription. Open question: where the parent pays (TV, phone or web) and which payment service.|A new family sees the free lessons unlocked and the rest locked. After subscribing in a test, everything unlocks. After cancelling, it locks again.|4.1 3.1|mockups/parent.html|B03 P03 P01
+T10|4|TV|todo|0|Run the full release check on a real Samsung TV|Before submitting, the packaged app has to survive a whole family session on the real TV.|Pair, send three runs with different families, languages and difficulties, pause, stop and reconnect. No crashes, no missing sound, no stutter.|2.2 4.2||T04 T05 T06 T07 T08 T09 P05 L04 V03
+B06|4|Biz|todo|0|Check kids' privacy and store rules before submitting|Apply what the research found to the finished app: what data is kept, what children see, what the listing must say.|Each rule in the research summary is ticked off against the finished app, with a note of how it is met.|4.3 3.6||B02 T10
+B07|4|Biz|todo|0|Submit to the Samsung store|The first release goes out on Samsung TVs. This needs the final name, the listing and the reviewed build.|The app is submitted and Samsung has accepted it, or its feedback is recorded and answered.|4.2 2.2||B04 B06 D10 T10
+T11|5|TV|todo|2|Bring the app to Android TV, Fire TV and LG|These can run the same web code as the Samsung app.|The app runs a full paired session on each platform.|5.3||B07
+T12|5|TV|todo|2|Decide on Roku and Apple TV|Roku and Apple TV cannot run the web code and would need separate apps. Decide whether the cost is worth it.|A written decision with the reasons.|5.3||B07
+L05|5|Link|todo|2|Stand up a small server that holds the Claude and voice keys|Custom lists and Ask Pip need Claude and a text-to-speech provider. The keys must stay on a server, never on the TV or phone.|A request from the parent app gets an answer through the server, and no key can be found in the app.|5.2 2.6||B07
+C05|5|Content|todo|2|Let parents add custom word lists|A parent types their own words and they become a lesson, with translation and voice.|A parent adds a list and it appears as doors in the next run, spoken correctly.|5.2|mockups/parent.html|L05
+P07|5|Parent|todo|2|Ask Pip: describe a run in words|The parent describes the run they want and Claude writes the recipe.|A parent types a description and gets a run that plays on the TV. Unsuitable requests are refused.|5.2|mockups/parent.html|L05
+P08|5|Parent|todo|2|Detect jumps with the parent's phone camera|The MVP has no kid input or sensing. A later idea is for the parent's phone camera to detect jumps, with the processing staying on the phone.|A written test shows whether it works well enough in a real living room. The privacy research has been checked first.|5.1||B07 B02
+B08|5|Biz|todo|2|Add accounts and sync|So a family's players, lessons and progress follow them across phones and TVs.|A family signs in on a second phone and sees the same players and lessons.|5.4||B07 B02
+</script>
+<script type="text/plain" id="services">
+Code|Used|GitHub repository|In use. Holds the code, the mockups and this board. Remote: git@github.com:ijameelkhan/kidstvgame.git.||mockups/RunPlay-mockups.pdf|https://github.com/ijameelkhan/kidstvgame|B01
+Prototype only|Used|Prototype server on the developer's Mac|In use for the spike only. A zero-dependency Node server that serves the TV and phone pages and relays messages between them over Server-Sent Events. It never leaves the home network and will not ship. Blocked until the Mac firewall allows incoming connections.|PORT|proto/server.js proto/CONTRACT.md||X02 X07 L01
+Prototype only|Used|macOS say and ffmpeg|In use for the spike only. The prototype server turns Pip's lines into speech clips with macOS voices and converts them with ffmpeg. This only works on the developer's Mac and cannot ship. The real voice is undecided.||proto/server.js||X02 V01
+TV|Needed|Samsung developer account|Needed, not set up. Required to package the TV app as a Tizen web app (certificates, developer mode on the TV) and to publish to the Samsung store.|||https://developer.samsung.com/smarttv|B04 T08 B07
+Connectivity|Proposed|Hosted message service|Fallback, undecided. Only wanted if a direct phone-to-TV link over home Wi-Fi cannot be made to work on a real Samsung TV. No provider has been chosen.||mockups/pairing.html||L02 L03 L04
+AI and voice|Proposed|Claude API|Later, not in v1. No Claude key on devices and Claude is not called while a run plays. Planned for custom word lists and Ask Pip through a key held on a server. Open question: whether the build-time translation of built-in lessons uses it.|||https://platform.claude.com/docs|L05 C05 P07 C03
+AI and voice|Proposed|Text-to-speech provider|Undecided. Needed for Pip's voice per language and per player name unless the lines are recorded. Any key stays on a server.||||V01 V03 L05
+</script>
+<script type="text/plain" id="brief">
+1.1|1. The idea|A runner game that plays by itself on the TV|RunPlay is a kids' exercise-and-learning game for the TV. It looks like an endless runner seen from behind one to three runner characters, but it plays by itself like a video. Kids copy the moves in the living room.
+1.2|1. The idea|Pip calls moves by each player's name|A host, Pip, calls Simon-Says-style moves by each player's name ("Aisha, jump!"), including trick calls with no "Pip says".
+1.3|1. The idea|Learning questions as doors|Pip asks learning questions as two or three doors to run through.
+1.4|1. The idea|A parent sets up each run on their phone|A parent sets up each run on their phone and sends it to the TV.
+1.5|1. The idea|Own the platform and the content|Inspired by YouTube "interactive warm up" videos, but the owner wants to own the platform and content rather than publish videos.
+2.1|2. How it is built|The TV draws each run live from a run recipe|Decided 2026-12-25. The TV draws each run live from a small "run recipe": environment, players, lessons, and a timeline of call-outs and questions. No pre-rendered video.
+2.2|2. How it is built|Samsung TV first|Decided 2026-12-25. The first TV target is Samsung (Tizen).
+2.3|2. How it is built|Parents use iPhone|Decided 2026-12-25. Parents use iPhone.
+2.4|2. How it is built|Web technology, flat 2D, seen from behind the runners|Decided 2026-12-25. Web technology, no Unity. Simple flat 2D that fakes depth, with a behind-the-runner view.
+2.5|2. How it is built|Phone to TV over home Wi-Fi first|Decided 2026-12-25. Direct home Wi-Fi first. Add a server only if forced. Unproven on a real Samsung TV.
+2.6|2. How it is built|No Claude key on devices|Decided 2026-12-25. No Claude API key on devices. Built-in lessons are translated at build time. Claude is not called at run time in v1.
+2.7|2. How it is built|Original characters|Characters must be original, with no Roblox or Minecraft look-alikes. Placeholder names: app "RunPlay", host "Pip", sample family Aisha, Zayn and Grandpa.
+3.1|3. Lessons, players and scoring|Per-kid lesson library with add and remove|Decided 2026-12-25. The headline feature: a per-kid lesson library with add and remove. Numbers, letters, animals, shapes, colours, fruits.
+3.2|3. Lessons, players and scoring|Language per player|Decided 2026-12-25. Each player has a language: English, Spanish, or both.
+3.3|3. Lessons, players and scoring|Three difficulty levels|Decided 2026-12-25. Easy, Medium and Hard change door count, speed, trick-call frequency and content range.
+3.4|3. Lessons, players and scoring|Grandparents can join two ways|Decided 2026-12-25. As a funny scripted character who gets things wrong, or as a real player with their own call-outs, difficulty and score.
+3.5|3. Lessons, players and scoring|Scoring without sensors|Decided 2026-12-25. Each player earns a star per call-out aimed at them. The parent's phone has a "got it wrong" button per player, which turns the star into an "oops" and costs the team a heart. Funny characters have scripted mistakes.
+3.6|3. Lessons, players and scoring|Calories only for parents|Decided 2026-12-25. Kids see stars and jump counts on the TV. Estimated calories and active minutes appear only in the parent app.
+4.1|4. Business and store|A few lessons free, then one subscription|Decided 2026-12-25 as a direction. A few lessons free, then one subscription for everything. The price is to be tested. The owner floated $20 a month.
+4.2|4. Business and store|Release on the Samsung store|The first release is a Tizen web app submitted to the Samsung store. This needs a Samsung developer account, certificates and developer mode on the TV.
+4.3|4. Business and store|Kids' privacy and store rules|Children's data and the calorie display for kids need checking against privacy and store rules.
+5.1|5. Later|Phone-camera sensing|A later idea: the parent's phone camera detects jumps on-device.
+5.2|5. Later|Custom word lists and Ask Pip|Later: custom word lists, and "Ask Pip", where the parent describes a run in words and Claude writes the recipe. Both go through a server-held key, plus a text-to-speech provider.
+5.3|5. Later|Other TV platforms|Android TV, Fire TV and LG can run the same web code. Roku and Apple TV need separate apps.
+5.4|5. Later|Accounts and sync|Accounts and sync are a later feature.
+6.1|6. Open questions|Is difficulty per player or per player per lesson?|Not decided.
+6.2|6. Open questions|Do grown-ups get their own lesson library?|Not decided.
+6.3|6. Open questions|Final names for the app and the host|Not decided. "RunPlay" and "Pip" are placeholders.
+6.4|6. Open questions|Price|Not decided. To be tested. The owner floated $20 a month.
+6.5|6. Open questions|Which text-to-speech provider?|Not decided.
+7.1|7. Ruled out|Pre-rendered video|Ruled out 2026-12-25.
+7.2|7. Ruled out|Unity or a 3D engine|Ruled out 2026-12-25.
+7.3|7. Ruled out|Kid input or sensing in the MVP|Ruled out for the MVP 2026-12-25.
+7.4|7. Ruled out|Claude called while a run plays (v1)|Ruled out for v1 2026-12-25.
+7.5|7. Ruled out|Look-alike characters|Ruled out.
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = value => String(value??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icon = n => '<svg class="i" aria-hidden="true"><use href="#icon-'+n+'"/></svg>';
+const words = x=>x?x.trim().split(/\s+/):[];
+const rows = id=>$(id).textContent.trim().split('\n').map(r=>r.split('|'));
+const phases = ['Discovery','Prototype spike','MVP design','MVP build','Samsung store','Later'];
+const streams = {
+ Design:['Product & design','Layers3','#6C4DF6'], Proto:['Prototype','FlaskConical','#c2571f'],
+ TV:['TV app','Monitor','#3273c6'], Parent:['Parent app','Smartphone','#506078'],
+ Content:['Content & lessons','BookOpenText','#1f8a70'], Voice:['Voice & languages','Volume2','#b0457f'],
+ Link:['Connectivity','Wifi','#268b9c'], Biz:['Business & store','BriefcaseBusiness','#a06a12']
+};
+const pages = {road:['Roadmap','ListTodo'],next:['Up next','ListOrdered'],services:['Services','Blocks'],brief:['Brief & decisions','BookOpen']};
+const states={todo:'To do',partial:'Partial',doing:'In progress',done:'Done'};
+const priorities=['High','Medium','Low'];
+const excluded={
+ '7.1':'Excluded. The TV draws each run live from a run recipe.',
+ '7.2':'Excluded. Web technology with simple flat 2D that fakes depth.',
+ '7.3':'Deferred. No kid input or sensing in the MVP. A later idea is on-device jump detection with the parent\'s phone camera.',
+ '7.4':'Deferred. Built-in lessons are translated at build time. Custom lists and Ask Pip come later through a server-held key.',
+ '7.5':'Excluded. Characters must be original, with no Roblox or Minecraft look-alikes.'
+};
+const baseline=rows('tasks').map(([id,phase,stream,status,priority,title,detail,test,refs,paths,needs])=>({
+ id,phase:+phase,stream,status,priority:+priority,title,detail,test,refs:words(refs),paths:words(paths),needs:words(needs)
+}));
+const services=rows('services').map(([group,stage,name,detail,vars,paths,url,ids])=>({group,stage,name,detail,vars:words(vars),paths:words(paths),url,ids:words(ids)}));
+const brief=rows('brief').map(([ref,section,title,detail])=>({ref,section,title,detail}));
+// Within each priority, rank these tasks before the remaining phase order.
+const first=['X07','X02','X03','X04','X05','X06','X08','X09','L01','D06','D07','T01','L02','V01','P01','B02','B04'];
+const key='runplay.pm.v1';
+let local={version:1,overrides:{},added:[]}, saved=true;
+let page='road',stream='',tab='all',query='',phase='',priority='',availability='',expanded=null,shown=[],notifyTimer,undo=null;
+const choices=(obj,val)=>Object.entries(obj).sort(([a],[b])=>Number(b==='')-Number(a==='')).map(([k,v])=>'<option value="'+esc(k)+'" '+(String(k)===String(val)?'selected':'')+'>'+esc(v)+'</option>').join('');
+const field=(label,name,obj,val)=>'<label>'+label+'<select name="'+name+'" id="f-'+name+'">'+choices(obj,val)+'</select></label>';
+const phaseOptions=Object.fromEntries(phases.map((v,i)=>[i,'Phase '+i+' · '+v]));
+const streamOptions=Object.fromEntries(Object.entries(streams).map(([k,v])=>[k,v[0]]));
+function validate(input){
+ if(input?.version!==1 || !Array.isArray(input.added)||!input.overrides||Array.isArray(input.overrides)||typeof input.overrides!=='object')throw Error();
+ const ids=new Set(baseline.map(t=>t.id));
+ const added=input.added.map(t=>{
+   if(typeof t.id!=='string'||!/^U[a-zA-Z0-9-]{5,60}$/.test(t.id)||ids.has(t.id)||typeof t.title!=='string'||!t.title.trim()||t.title.length>200||!Object.hasOwn(streams,t.stream)||!Number.isInteger(t.phase)||!phases[t.phase])throw Error();
+   ids.add(t.id);
+   return {id:t.id,title:t.title.trim(),phase:t.phase,stream:t.stream,priority:1,status:'todo',detail:'Created on this device or imported from a local backup.',test:'',refs:[],paths:[],needs:[]};
+ });
+ const overrides={};
+ for(const [id,v] of Object.entries(input.overrides)){
+   if(!ids.has(id)||typeof v!=='object'||!v)throw Error();
+   const x={};
+   for(const k of ['status','prev'])if(k in v){
+     if(typeof v[k]!=='string'||!Object.hasOwn(states,v[k]))throw Error();
+     x[k]=v[k];
+   }
+   if('notes' in v){
+     if(typeof v.notes!=='string'||v.notes.length>10000)throw Error();
+     x.notes=v.notes;
+   }
+   if('priority' in v){
+     if(!Number.isInteger(v.priority)||!priorities[v.priority])throw Error();
+     x.priority=v.priority;
+   }
+   overrides[id]=x;
+ }
+ return {version:1,added,overrides};
+}
+try{const raw=localStorage.getItem(key);if(raw)local=validate(JSON.parse(raw));localStorage.setItem(key,JSON.stringify(local))}catch{saved=false}
+const all=()=>[...baseline,...local.added].map(t=>({...t,...local.overrides[t.id]}));
+const task=id=>({...(baseline.find(t=>t.id===id)??local.added.find(t=>t.id===id)),...local.overrides[id]});
+const left=t=>t.needs.filter(n=>task(n)?.status!=='done');
+const countDone=a=>a.filter(t=>t.status==='done').length;
+const pct=a=>a.length?Math.round(countDone(a)*100/a.length):0;
+const rank=t=>first.includes(t.id)?first.indexOf(t.id):100+t.phase;
+const byPriority=(a,b)=>a.priority-b.priority||rank(a)-rank(b);
+const byStatus=(a,b)=>Number(a.status==='done')-Number(b.status==='done')||byPriority(a,b);
+const match=(...values)=>values.join(' ').toLowerCase().includes(query.trim().toLowerCase());
+const link=(path,title=path)=>'<a href="'+esc(path)+'" target="_blank" rel="noopener noreferrer">'+esc(title)+'</a>';
+const links=paths=>paths.map(p=>link(p)).join(' · ');
+const tag=(text,cl='')=>'<span class="chip '+cl+'">'+esc(text)+'</span>';
+const state=s=>'<span class="state '+s+'"><i class="dot '+s+'"></i>'+states[s]+'</span>';
+const work=k=>'<span class="work" style="--work:'+streams[k][2]+'">'+icon(streams[k][1])+streams[k][0]+'</span>';
+const meter=a=>'<span class="meter '+(pct(a)===100?'complete':'')+'"><i style="width:'+pct(a)+'%"></i></span>';
+const action=(act,content,cls='',extra='')=>'<button type="button" data-action="'+act+'" class="'+cls+'" '+extra+'>'+content+'</button>';
+const jump=id=>action('task',icon(task(id).status==='done'?'CircleCheck':'ArrowRight')+esc(task(id).title),'dep','data-id="'+id+'"');
+function notify(message,fn){
+ clearTimeout(notifyTimer); undo=fn;
+ $('toast').innerHTML=esc(message)+(fn?action('undo','Undo'):'');
+ $('toast').hidden=false;
+ notifyTimer=setTimeout(()=>{$('toast').hidden=true;undo=null},5500);
+}
+function storageIcon(){
+ $('saved').classList.toggle('warn',!saved);
+ $('saved').innerHTML=icon(saved?'CircleCheck':'TriangleAlert')+'<span>'+(saved?'Saved locally':'Session only')+'</span>';
+ $('saved').title=saved?'Progress is saved in this browser. Export a JSON backup to move it.':'Local saving is unavailable. Export a JSON backup before closing.';
+}
+function persist(message,previous){
+ try{localStorage.setItem(key,JSON.stringify(local));saved=true}catch{saved=false}
+ refresh();
+ notify(saved?message:message+' · Session only. Export a backup.',previous?()=>{local=JSON.parse(previous);persist('Change undone')}:null);
+}
+function update(id,values,previous=JSON.stringify(local)){
+ const t=task(id);
+ if(values.status==='done'&&t.status!=='done')values.prev=t.status;
+ local.overrides[id]={...local.overrides[id],...values};
+ persist(values.status==='done'&&t.status!=='done'?'Task completed':'Task updated',previous);
+}
+function menu(){
+ const items=(options,isStream=false)=>Object.entries(options).map(([k,[label,symbol]])=>{
+ const active=isStream?stream===k:page===k&&!stream;
+ const count=isStream?all().filter(t=>t.stream===k&&t.status!=='done').length:0;
+ return action('navigate',icon(symbol)+label+(isStream?'<small title="Open tasks">'+count+'</small>':''),active?'on':'','data-view="'+k+'" '+(active?'aria-current="page"':''));
+ }).join('');
+ $('navigation').innerHTML=items(pages);
+ $('streams').innerHTML=items(streams,true);
+ $('crumb').textContent=stream?streams[stream][0]:pages[page][0];
+}
+function summary(items){
+ $('hero').hidden=page!=='road';
+ $('intro').innerHTML='';
+ if(page==='road'){
+ $('progress').innerHTML='<h1>'+(stream?streams[stream][0]+' roadmap':'Project roadmap')+'</h1>'+
+ '<div class="spread meterline"><span><b>'+countDone(items)+' of '+items.length+'</b> tasks complete</span><strong>'+pct(items)+'%</strong></div>'+meter(items)+
+ '<div class="row legend wrap">'+['done','partial','doing','todo'].map(s=>{const n=items.filter(t=>t.status===s).length;return n?'<span><i class="dot '+s+'"></i>'+n+' '+states[s].toLowerCase()+'</span>':''}).join('')+'</div>';
+ }else{
+ const subtitle={next:'Start with the first available task. The first five tasks are the recommended starting order. The rest follow priority and phase order. Tasks waiting on earlier work are grouped below.',services:'Only what the project uses or is considering. In use means it is running today. Needed means required and not set up. Proposed means later or undecided.',brief:'The owner\'s brief and the decisions of 25 December 2026, mapped to tasks. Open a line for its wording and linked work. Open questions and things ruled out have their own sections.'};
+ $('intro').innerHTML='<h1>'+pages[page][0]+'</h1><p class="pagelead">'+subtitle[page]+'</p>';
+ }
+}
+function toolbar(items){
+ const options=page==='brief'?{all:'All',mapped:'Mapped',excluded:'Ruled out'}:page==='services'?{all:'All',Used:'In use',Needed:'Needed',Proposed:'Proposed'}:
+ page==='next'?{all:'Open',ready:'Ready',waiting:'Waiting'}:{all:'All tasks',todo:'To do',partial:'Partial',...(items.some(t=>t.status==='doing')?{doing:'In progress'}:{}),done:'Done'};
+ if(!(tab in options))tab='all';
+ const list=page==='brief'?brief:page==='services'?services:items;
+ $('tabs').innerHTML=Object.entries(options).map(([k,v])=>action('tab',v+'<small>'+list.filter(t=>accept(t,k)).length+'</small>',tab===k?'active':'','data-tab="'+k+'" aria-pressed="'+(k===tab)+'"')).join('');
+ const label=page==='brief'?'Search brief':page==='services'?'Search services':'Search tasks';
+ $('query').placeholder=label;$('query').setAttribute('aria-label',label);
+ const filtering=Boolean(phase||priority||availability);
+ $('filters').innerHTML=icon('ListFilter')+(filtering?'Filtered':'Filter');
+ $('filters').classList.toggle('on',filtering||!$('filterbox').hidden);
+ $('filters').hidden=page==='brief'||page==='services';
+ $('filters').setAttribute('aria-expanded',!$('filterbox').hidden);
+ $('expand').hidden=page==='next';
+}
+function accept(t,k){
+ if(k==='all')return true;
+ if(page==='services')return t.stage===k;
+ if(page==='brief')return Boolean(excluded[t.ref])===(k==='excluded');
+ if(page==='next')return (left(t).length===0)===(k==='ready');
+ return t.status===k;
+}
+function taskRow(t,context=false){
+ const waiting=t.status==='done'?[]:left(t);
+ return '<div class="task '+(t.status==='done'?'finished':'')+'" data-id="'+t.id+'">'+
+ '<input type="checkbox" aria-label="Complete '+esc(t.title)+'" '+(t.status==='done'?'checked':'')+'>'+
+ '<div>'+action('task',esc(t.title)+(t.notes?' '+icon('NotebookPen'):''),'title','data-id="'+t.id+'"')+
+ (waiting.length?'<div class="wait">'+icon('LockKeyhole')+'Needs '+waiting.join(', ')+'</div>':context?'<div class="wait">Phase '+t.phase+' · '+phases[t.phase]+'</div>':'')+'</div>'+
+ work(t.stream)+state(t.status)+'<span class="priority p'+t.priority+'"><i><b></b><b></b><b></b></i>'+priorities[t.priority]+'</span><span class="more">'+icon('ChevronRight')+'</span></div>';
+}
+function taskList(items){return items.map(t=>taskRow(t,true)).join('')}
+function group(title,tasks){
+ return tasks.length?'<section class="group"><div class="blocktitle">'+title+' <small class="muted">'+tasks.length+'</small></div>'+taskList(tasks)+'</section>':'';
+}
+function roadmap(items){
+ const visible=items.filter(t=>accept(t,tab)&&(!phase||t.phase===+phase)&&(!priority||t.priority===+priority-1)&&
+ (!availability||(t.status!=='done'&&(left(t).length===0)===(availability==='ready')))&&
+ match(t.id,t.title,t.detail,t.test,t.notes,t.refs.join(' '),t.paths.join(' '),phases[t.phase],streams[t.stream][0],priorities[t.priority]));
+ shown=visible;
+ if(page==='next'){
+ // Claimed tasks are listed apart so two people never start the same one.
+ const taken=visible.filter(t=>t.status==='doing').sort(byPriority);
+ const open=visible.filter(t=>t.status!=='doing');
+ const ready=open.filter(t=>!left(t).length).sort(byPriority);
+ const waiting=open.filter(t=>left(t).length).sort(byPriority);
+ return group('Start here',ready.slice(0,5))+group('Next in order',ready.slice(5))+group('In progress, already picked up',taken)+group('Waiting on earlier work',waiting);
+ }
+ if(expanded===null)expanded=new Set(visible.filter(t=>t.status!=='done'||tab==='done'||query||phase||stream).map(t=>t.phase));
+ return phases.map((name,i)=>{
+   const list=visible.filter(t=>t.phase===i).sort(byStatus);
+   if(!list.length)return '';
+   const open=expanded.has(i),full=items.filter(t=>t.phase===i);
+   const n=countDone(full);
+   return '<section class="phase"><button class="phaseHead" data-action="phase" data-phase="'+i+'" aria-expanded="'+open+'">'+
+     '<span class="phID '+(n===full.length?'complete':'')+'">'+String(i).padStart(2,'0')+'</span>'+
+     '<span class="phName">'+name+'</span>'+(n===full.length?'<span class="state done">'+icon('Check')+'Complete</span>':'')+
+     '<span class="fill"></span>'+meter(full)+'<span class="counter" title="Done in this phase">'+n+' / '+full.length+'</span>'+icon(open?'ChevronDown':'ChevronRight')+'</button>'+
+     (open?list.map(t=>taskRow(t)).join(''):'')+'</section>';
+ }).join('');
+}
+
+
+const protoSetup='# In the project folder\ncd proto\nnode server.js';
+function serviceView(){
+ shown=services.filter(s=>accept(s,tab)&&match(s.group,s.name,s.detail,s.vars.join(' '),s.paths.join(' '),s.ids.join(' ')));
+ if(!shown.length)return '';
+ const helper='<details class="panel callout" style="margin:0 0 16px;padding:0"><summary>'+icon('FlaskConical')+'<span class="fill">Running the prototype</span>'+icon('ChevronDown')+'</summary><div class="detailbody"><p>The prototype needs no accounts or keys. It runs from the developer\'s Mac and stays on the home network. The details are in the '+link('proto/CONTRACT.md','prototype contract')+'.</p><pre>'+esc(protoSetup)+'</pre><p>The server prints one address for the TV and one for the phone. The TV and the phone can only reach the Mac once its firewall allows incoming connections, which is waiting on the owner.</p><div class="stack">'+['X07','X02','X08','X09'].map(jump).join('')+'</div></div></details>';
+ return (!query&&(tab==='all'||tab==='Used')?helper:'')+[...new Set(shown.map(s=>s.group))].map(g=>'<section class="group"><div class="blocktitle">'+g+'</div>'+shown.filter(s=>s.group===g).map(s=>
+ '<details '+(query?'open':'')+'><summary><span class="fill">'+esc(s.name)+'</span><span class="state '+({Used:'done',Needed:'partial',Proposed:''}[s.stage])+'">'+(s.stage==='Used'?'In use':s.stage)+'</span>'+icon('ChevronDown')+'</summary><div class="detailbody"><p>'+esc(s.detail)+'</p>'+
+ (s.vars.length?'<h3>'+'Settings'+'</h3><div class="tokens">'+s.vars.map(x=>'<code>'+esc(x)+'</code>').join('')+'</div>':'<p class="small">'+(s.stage==='Used'?'No keys or settings.':'Nothing set up yet.')+'</p>')+
+ '<div class="linkrow">'+links(s.paths)+(s.url?' · '+link(s.url,'Provider ↗'):'')+'</div><div class="stack">'+s.ids.map(jump).join('')+'</div></div></details>').join('')+'</section>').join('');
+}
+function briefView(){
+ shown=brief.filter(b=>accept(b,tab)&&match(b.ref,b.section,b.title,b.detail,excluded[b.ref]));
+ if(!shown.length)return '';
+ const info='<section class="panel callout stack" style="margin:0 0 16px"><h3>RunPlay in short</h3><p>A kids\' exercise-and-learning game for the TV. It looks like an endless runner and plays by itself like a video. Pip calls moves by each player\'s name and asks questions as doors. A parent builds each run on their phone and sends it to the TV. Names are placeholders.</p><div class="linkrow">'+link('mockups/RunPlay-mockups.pdf','Design mockups ↗')+' · '+link('proto/CONTRACT.md','Prototype contract ↗')+'</div></section>';
+ return info+[...new Set(shown.map(b=>b.section))].map((sec,i)=>{
+ const list=shown.filter(r=>r.section===sec);
+ return '<details class="group" '+(!i||query?'open':'')+'><summary><span class="fill">'+esc(sec)+'</span>'+tag(list.length)+icon('ChevronDown')+'</summary>'+list.map(r=>{
+ const related=all().filter(t=>t.refs.includes(r.ref));
+ return '<details '+(query?'open':'')+'><summary><span class="small">'+r.ref+'</span><span class="fill">'+esc(r.title)+'</span>'+tag(excluded[r.ref]?excluded[r.ref].split('.')[0]:countDone(related)+' / '+related.length+' tasks')+icon('ChevronDown')+'</summary><div class="detailbody"><p>'+esc(r.detail)+'</p>'+
+ (excluded[r.ref]?'<p><b>'+esc(excluded[r.ref])+'</b></p>':'<div class="stack">'+related.map(t=>action('task',state(t.status)+esc(t.title),'dep','data-id="'+t.id+'"')).join('')+'</div>')+'</div></details>';
+ }).join('')+'</details>';
+ }).join('');
+}
+function expandButton(){
+ const open=page==='road'?shown.every(t=>expanded?.has(t.phase)):[...$('content').querySelectorAll('details')].every(d=>d.open);
+ $('expand').dataset.open=open;
+ $('expand').title=open?'Collapse all':'Expand all';
+ $('expand').setAttribute('aria-label',$('expand').title);
+ $('expand').innerHTML=icon(open?'ChevronsDownUp':'ChevronsUpDown');
+}
+function refresh(){
+ const items=all().filter(t=>(!stream||stream===t.stream)&&(page!=='next'||t.status!=='done'));
+ menu();storageIcon();summary(items);toolbar(items);
+ const result=page==='brief'?briefView():page==='services'?serviceView():roadmap(items);
+ $('content').innerHTML=result||'<div class="empty"><h2>'+(page==='next'&&!items.length?'All tasks complete':'No matching results')+'</h2><p>Try another view or clear your filters.</p>'+action('clear','Clear filters','btn')+'</div>';
+ expandButton();
+}
+function clearFilters(){
+ phase=priority=availability=query='';tab='all';expanded=null;
+ $('query').value='';$('filterbox').hidden=true;
+}
+function navigate(view){
+ clearFilters();page=pages[view]?view:'road';stream=streams[view]?view:'';
+ document.body.classList.remove('openNav');
+ refresh();window.scrollTo(0,0);
+}
+function filters(){
+ $('filterbox').innerHTML=field('','phase',{'':'All phases',...phaseOptions},phase)+
+ field('','priority',{'':'All priorities','1':'High priority','2':'Medium priority','3':'Low priority'},priority)+
+ (page==='road'?field('','availability',{'':'Any dependency',ready:'Ready to start',waiting:'Waiting on tasks'},availability):'')+action('clear','Reset filters','btn');
+ for(const el of $('filterbox').querySelectorAll('select')){
+ el.setAttribute('aria-label','Filter by '+el.name);
+ }
+ $('filterbox').hidden=!$('filterbox').hidden;
+ toolbar(all().filter(t=>(!stream||stream===t.stream)&&(page!=='next'||t.status!=='done')));
+}
+function modal(label,body,buttons=''){
+ const d=$('dialog');
+ d.innerHTML='<div class="modalhead"><strong class="fill">'+esc(label)+'</strong>'+action('close',icon('X'),'iconbtn','aria-label="Close"')+'</div><div class="modalbody">'+body+'</div>'+(buttons?'<div class="modalfoot">'+buttons+'</div>':'');
+ if(!d.open)d.showModal();
+ d.scrollTop=0;
+}
+function taskDetails(id){
+ const t=task(id),custom=id.startsWith('U');
+ const base=baseline.find(x=>x.id===id);
+ const deps=t.needs.map(n=>jump(n)).join('');
+ const follows=all().filter(x=>x.needs.includes(id));
+ const evidence=services.filter(s=>s.ids.includes(id));
+ modal('Phase '+t.phase+' · '+phases[t.phase],
+ '<div class="spread">'+work(t.stream)+'<span class="small">'+(custom?'Local task':t.id+' · Baseline: '+states[base.status])+'</span></div>'+
+ (custom?'<label>Title<input class="field" id="editTitle" maxlength="200" value="'+esc(t.title)+'"></label>':'<h2>'+esc(t.title)+'</h2>')+
+ '<div class="row">'+field('Status','status',states,t.status)+field('Priority','editPriority',priorities,t.priority)+'</div>'+
+ (custom?'':'<p>'+esc(t.detail)+'</p><div><h3>How to verify</h3><p>'+esc(t.test)+'</p></div>')+
+ (deps?'<div class="stack"><h3>Prerequisites · '+left(t).length+' open</h3>'+deps+'</div>':'')+
+ (follows.length?'<div class="stack"><h3>Needed for</h3>'+follows.map(x=>jump(x.id)).join('')+'</div>':'')+
+ (evidence.length?'<div><h3>Related services</h3><p>'+evidence.map(s=>esc(s.name)).join(' · ')+'</p></div>':'')+
+ (t.refs.length?'<div><h3>Brief</h3><div class="linkrow">'+t.refs.map(ref=>tag(ref+' '+brief.find(r=>r.ref===ref).title)).join('')+'</div></div>':'')+
+ (t.paths.length?'<div><h3>Relevant files</h3><div class="stack">'+t.paths.map(p=>link(p)).join('')+'</div></div>':'')+
+ '<label>Local notes<textarea id="notes" maxlength="10000" placeholder="Decisions, test results or next steps. Keep real children\'s details and credentials out.">'+esc(t.notes)+'</textarea></label>',
+ (custom?action('delete',icon('Trash2')+' Delete','danger','data-id="'+id+'"'):action('restore','Use baseline status','small','data-id="'+id+'"'))+
+ '<span class="fill"></span>'+action('close','Cancel','btn')+action('save','Save changes','btn primary','data-id="'+id+'"'));
+}
+function newTask(){
+ modal('Add task','<label>Task title<input id="newTitle" maxlength="200" class="field" placeholder="What needs doing?" autofocus></label>'+
+ field('Phase','newPhase',phaseOptions,phase||1)+
+ '<div class="row">'+field('Workstream','newStream',streamOptions,stream||'Design')+field('Priority','newPriority',priorities,priority?+priority-1:1)+'</div>'+
+ '<label>Local notes<textarea id="notes" maxlength="10000" placeholder="What would count as done?"></textarea></label>',
+ action('close','Cancel','btn')+action('create','Add task','btn primary'));
+ $('newTitle').focus();
+}
+function requireTitle(input){
+ input.setCustomValidity(input.value.trim()?'':'Enter a task title.');
+ if(!input.reportValidity())return false;
+ return true;
+}
+function create(){
+ const el=$('newTitle');
+ if(!requireTitle(el))return;
+ const before=JSON.stringify(local);
+ const id='U'+Date.now().toString(36);
+ local.added.push({id,phase:+$('f-newPhase').value,stream:$('f-newStream').value,title:el.value.trim()});
+ local.overrides[id]={priority:+$('f-newPriority').value,notes:$('notes').value};
+ local=validate(local);
+ const p=+$('f-newPhase').value;
+ $('dialog').close();navigate('road');
+ expanded.add(p);persist('Task added',before);
+ document.querySelector('.task[data-id="'+id+'"]')?.scrollIntoView({block:'center'});
+}
+function about(){
+ modal('About this board','<h2>RunPlay project plan</h2><p>The baseline is the state of the project on 25 December 2026. A check means the task is finished. In progress means someone has picked it up. Only completed tasks count towards progress. RunPlay and Pip are working names.</p><p>Open a row for why it matters, how to verify it, prerequisites, files and notes. The sidebar counts open work. Phase bars include the full phase in the current workstream. Up next orders open work by priority, recommended sequence and prerequisites. Prerequisites are advisory.</p><p>Changes made here are stored in this browser for this file. They do not edit the HTML or synchronise with GitHub. To change a status for the whole team, edit the task row inside pm.html and commit it. Export a JSON backup before moving, renaming or clearing the file or browser. Import replaces local changes after confirmation. CSV exports include the full task list, even when filters are active.</p><p>Keep real children\'s details and credentials out of notes. The board makes no network requests and stores nothing outside this browser. The Services page records what is in use, needed or proposed. It does not confirm anything is connected.</p><div class="linkrow">'+link('mockups/RunPlay-mockups.pdf','Design mockups')+link('proto/CONTRACT.md','Prototype contract')+'</div>',action('backup','Export backup','btn primary'));
+}
+function download(name,body,type){
+ const url=URL.createObjectURL(new Blob([body],{type})),el=document.createElement('a');
+ el.href=url;el.download=name;document.body.append(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function csv(){
+ const quote=v=>{const text=String(v??'');return '"'+(/^[\s]*[=+@-]/.test(text)?"'":"")+text.replaceAll('"','""')+'"'};
+ const output=[['ID','Phase','Workstream','Task','Status','Priority','Prerequisites','Context','How to verify','Brief','Files','Notes'],...all().sort((a,b)=>a.phase-b.phase||byStatus(a,b)).map(t=>[t.id,t.phase+' '+phases[t.phase],streams[t.stream][0],t.title,states[t.status],priorities[t.priority],t.needs.join(' '),t.detail,t.test,t.refs.join(' '),t.paths.join(' '),t.notes])];
+ download('runplay-tasks.csv','\ufeff'+output.map(r=>r.map(quote).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+}
+
+
+function toggleMenu(show){
+ $('exportMenu').hidden=!show;$('exportToggle').setAttribute('aria-expanded',show);
+}
+$('query').oninput=e=>{query=e.target.value;expanded=null;refresh()};
+$('content').addEventListener('toggle',expandButton,true);
+$('dialog').addEventListener('click',e=>{
+ if(e.target===$('dialog')){
+  const r=$('dialog').getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('dialog').close();
+ }
+});
+document.addEventListener('keydown',e=>{
+ if($('dialog').open){
+ if(e.key==='Enter'&&e.target.id==='newTitle')create();
+ return;
+ }
+ if(e.key==='Escape'){toggleMenu(false);document.body.classList.remove('openNav')}
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!['TEXTAREA','INPUT','SELECT'].includes(e.target.tagName)){
+   e.preventDefault();$('query').focus();
+ }
+});
+$('importFile').onchange=async ev=>{
+ const file=ev.target.files[0];ev.target.value='';if(!file)return;
+ try{
+  if(file.size>5000000)throw Error();
+  const data=validate(JSON.parse(await file.text()));
+  if(confirm('Replace your local changes with this backup of '+Object.keys(data.overrides).length+' task updates and '+data.added.length+' added tasks?')){
+   const old=JSON.stringify(local);local=data;clearFilters();persist('Backup restored',old);
+  }
+ }catch{notify('Invalid or incompatible backup. Your board was left unchanged.')}
+};
+$('filterbox').onchange=()=>{
+ phase=$('f-phase').value;priority=$('f-priority').value;availability=$('f-availability')?.value||'';expanded=null;refresh();
+};
+$('content').onchange=e=>{
+ if(e.target.type!=='checkbox')return;
+ const id=e.target.closest('.task').dataset.id,t=task(id);
+ update(id,{status:e.target.checked?'done':t.prev||'todo'});
+ document.querySelector('.task[data-id="'+id+'"] input')?.focus({preventScroll:true});
+};
+document.addEventListener('click',e=>{
+ const btn=e.target.closest('[data-action]'),a=btn?.dataset.action,id=btn?.dataset.id;
+ if(a!=='export')toggleMenu(false);
+ if(e.target.closest('.task')&&!btn&&e.target.type!=='checkbox')return taskDetails(e.target.closest('.task').dataset.id);
+ switch(a){
+ case 'navigate':navigate(btn.dataset.view);break;
+ case 'side':document.body.classList.toggle(matchMedia('(max-width:980px)').matches?'openNav':'collapsed');break;
+ case 'tab':tab=btn.dataset.tab;expanded=null;refresh();break;
+ case 'filters':filters();break;
+ case 'clear':clearFilters();refresh();break;
+ case 'phase':{
+ const n=+btn.dataset.phase;
+ if(expanded.has(n))expanded.delete(n);else expanded.add(n);
+ refresh();document.querySelector('[data-phase="'+n+'"]')?.focus({preventScroll:true});break;}
+ case 'expand':{
+ const open=btn.dataset.open!=='true';
+ if(page==='road'){expanded=new Set(open?shown.map(t=>t.phase):[]);refresh()}
+ else{$('content').querySelectorAll('details').forEach(d=>d.open=open);expandButton()}break;}
+ case 'task':taskDetails(id);break;
+ case 'add':newTask();break;
+ case 'create':create();break;
+ case 'restore':$('f-status').value=baseline.find(t=>t.id===id).status;break;
+ case 'save':{
+ const input=$('editTitle');
+ if(input&&!requireTitle(input))break;
+ const prev=JSON.stringify(local);
+ if(input)local.added.find(t=>t.id===id).title=input.value.trim();
+ const data={status:$('f-status').value,priority:+$('f-editPriority').value,notes:$('notes').value.trim()};
+ $('dialog').close();update(id,data,prev);break;}
+ case 'delete':{
+ const prev=JSON.stringify(local);local.added=local.added.filter(t=>t.id!==id);delete local.overrides[id];$('dialog').close();persist('Local task removed',prev);break;}
+ case 'about':document.body.classList.remove('openNav');about();break;
+ case 'close':$('dialog').close();break;
+ case 'undo':{const fn=undo;undo=null;fn?.();break;}
+ case 'export':toggleMenu($('exportMenu').hidden);break;
+ case 'backup':download('runplay-pm-backup.json',JSON.stringify(local,null,2),'application/json');break;
+ case 'csv':csv();break;
+ case 'import':$('importFile').click();break;
+ }
+});
+window.addEventListener('storage',e=>{
+ if(e.key!==key||e.newValue===null)return;
+ try{local=validate(JSON.parse(e.newValue));refresh();notify('Updated from another tab')}catch{notify('Unable to read a change from another tab')}
+});
+$('toggle').innerHTML=icon('PanelLeft');$('closeSide').innerHTML=icon('X');
+$('exportToggle').innerHTML=icon('Download')+'<span>Export</span>'+icon('ChevronDown');
+$('exportMenu').innerHTML=action('backup',icon('FileJson')+'Export backup · JSON')+action('csv',icon('Sheet')+'Export all tasks · CSV')+action('import',icon('FileUp')+'Import backup');
+$('add').innerHTML=icon('Plus')+'Add task';
+$('resources').innerHTML='<a class="link" target="_blank" rel="noopener" href="mockups/RunPlay-mockups.pdf">'+icon('FileText')+'Design mockups'+icon('ArrowUpRight')+'</a><a class="link" target="_blank" rel="noopener" href="proto/CONTRACT.md">'+icon('BookOpenText')+'Prototype contract'+icon('ArrowUpRight')+'</a>'+action('about',icon('CircleHelp')+'Board help');
+refresh();
+function route(){
+ const h=decodeURIComponent(location.hash.slice(1));
+ if(!h)return;
+ if(Object.hasOwn(pages,h)||Object.hasOwn(streams,h)){if($('dialog').open)$('dialog').close();navigate(h)}
+ else if(all().some(t=>t.id===h))taskDetails(h);
+}
+window.addEventListener('hashchange',route);route();
+if(!saved)notify('Local saving unavailable. Export a backup before closing.');
+</script>
+</body>
+</html>

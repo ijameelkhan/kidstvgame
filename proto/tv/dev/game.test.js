@@ -1,0 +1,403 @@
+// Plain Node test for the pure parts of tv/game.js:  node proto/tv/dev/game.test.js
+'use strict';
+var assert = require('assert');
+var G = require('../game.js');
+
+var passed = 0;
+var failed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('ok   - ' + name); }
+  catch (e) { failed++; console.log('FAIL - ' + name + '\n       ' + (e && e.message)); }
+}
+function near(a, b, eps, msg) {
+  assert.ok(Math.abs(a - b) <= (eps || 1e-6), (msg || '') + ' expected ' + b + ' got ' + a);
+}
+
+// ---- fixture: hand-written to the contract's Recipe / Event / Door shapes
+function fixture() {
+  return {
+    v: 1, id: 'r-1', title: 'School Run', env: 'school', durationMs: 60000,
+    players: [
+      { id: 'p1', name: 'Aisha', color: '#FF6B6B', kind: 'kid', mode: 'play', lang: 'both', level: 2, lessons: ['letters', 'animals'] },
+      { id: 'p2', name: 'Zayn', color: '#4FB7FF', kind: 'kid', mode: 'play', lang: 'en', level: 1, lessons: ['numbers'] },
+      { id: 'p3', name: 'Grandpa', color: '#2ED3A6', kind: 'grownup', mode: 'funny', lang: 'es', level: 3, lessons: ['animals'] }
+    ],
+    events: [
+      { // 0: move for all
+        t: 4000, hitT: 8500, type: 'move', target: 'all',
+        banner: { top: 'PIP SAYS · PIP DICE', main: 'EVERYBODY JUMP!', sub: '¡SALTA!' },
+        say: [{ lang: 'en', text: 'Pip says, everybody jump!' }, { lang: 'es', text: '¡Salta!' }],
+        funnyOops: [], move: 'jump', trick: false
+      },
+      { // 1: named move
+        t: 10000, hitT: 15500, type: 'move', target: 'p2',
+        banner: { top: 'PIP SAYS', main: 'ZAYN, DUCK!', sub: '' },
+        say: [{ lang: 'en', text: 'Pip says, Zayn, duck!' }],
+        funnyOops: [], move: 'duck', trick: false
+      },
+      { // 2: trick call for all, funny player moves anyway
+        t: 17000, hitT: 21500, type: 'move', target: 'all',
+        banner: { top: '', main: 'EVERYBODY LEFT!', sub: '¡A LA IZQUIERDA!' },
+        say: [{ lang: 'en', text: 'Everybody, go left!' }, { lang: 'es', text: '¡A la izquierda!' }],
+        funnyOops: ['p3'], move: 'left', trick: true
+      },
+      { // 3: question, 2 doors (level 1)
+        t: 23000, hitT: 28500, type: 'question', target: 'p2',
+        banner: { top: 'PIP SAYS', main: 'ZAYN: 3 APPLES!', sub: '' },
+        say: [{ lang: 'en', text: 'Zayn, run to the door with 3 apples!' }],
+        funnyOops: [], lesson: 'numbers',
+        doors: [{ kind: 'count', n: 2, item: 'apple' }, { kind: 'count', n: 3, item: 'apple' }], answer: 1
+      },
+      { // 4: question, 3 doors
+        t: 30000, hitT: 34500, type: 'question', target: 'p1',
+        banner: { top: 'PIP SAYS · PIP DICE', main: 'AISHA: LETTER B!', sub: '¡LA LETRA B!' },
+        say: [{ lang: 'en', text: 'Aisha, run to the door with the letter B!' }, { lang: 'es', text: 'Aisha, ¡corre a la puerta con la letra B!' }],
+        funnyOops: [], lesson: 'letters',
+        doors: [{ kind: 'text', text: 'D' }, { kind: 'text', text: 'A' }, { kind: 'text', text: 'B' }], answer: 2
+      },
+      { // 5: funny player gets a non-trick move wrong
+        t: 36000, hitT: 39800, type: 'move', target: 'p3',
+        banner: { top: 'PIP DICE', main: '¡ABUELO, SALTA!', sub: '' },
+        say: [{ lang: 'es', text: 'Pip dice, ¡Abuelo, salta!' }],
+        funnyOops: ['p3'], move: 'jump', trick: false
+      },
+      { // 6: funny player goes to a wrong door
+        t: 41500, hitT: 45300, type: 'question', target: 'p3',
+        banner: { top: 'PIP DICE', main: 'ABUELO: ¡EL GATO!', sub: '' },
+        say: [{ lang: 'es', text: 'Abuelo, ¡corre a la puerta con el gato!' }],
+        funnyOops: ['p3'], lesson: 'animals',
+        doors: [{ kind: 'emoji', emoji: '🐱', label: 'gato' }, { kind: 'emoji', emoji: '🐶', label: 'perro' }, { kind: 'emoji', emoji: '🐮', label: 'vaca' }],
+        answer: 0
+      },
+      { // 7: named move for the judge tests
+        t: 47000, hitT: 51500, type: 'move', target: 'p1',
+        banner: { top: 'PIP SAYS · PIP DICE', main: 'AISHA, RIGHT!', sub: '¡A LA DERECHA!' },
+        say: [{ lang: 'en', text: 'Pip says, Aisha, go right!' }, { lang: 'es', text: '¡A la derecha!' }],
+        funnyOops: [], move: 'right', trick: false
+      }
+    ]
+  };
+}
+
+function frameAt(t, st) { var r = fixture(); return G.computeFrame(r, t, st || G.createState(r)); }
+function P(f, id) { for (var i = 0; i < f.players.length; i++) { if (f.players[i].id === id) { return f.players[i]; } } return null; }
+
+// ---------------------------------------------------------------- frames
+test('before the first t: nothing on screen, lanes -0.7/0/0.7, everyone running', function () {
+  var f = frameAt(3999);
+  assert.strictEqual(f.banner, null);
+  assert.strictEqual(f.obstacle, null);
+  assert.strictEqual(f.doors, null);
+  assert.deepStrictEqual(f.players.map(function (p) { return p.x; }), [-0.7, 0, 0.7]);
+  f.players.forEach(function (p) {
+    assert.strictEqual(p.pose, 'run'); assert.strictEqual(p.mark, null); assert.strictEqual(p.highlight, false);
+  });
+  assert.strictEqual(f.env, 'school');
+  assert.deepStrictEqual(f.hud, { progress: 3999 / 60000, label: 'LEVEL 2', hearts: 3, heartsLost: 0 });
+});
+
+test('lane positions for one and two players', function () {
+  assert.deepStrictEqual(G.laneXs(1), [0]);
+  assert.deepStrictEqual(G.laneXs(2), [-0.5, 0.5]);
+  assert.deepStrictEqual(G.doorXs(2), [-0.5, 0.5]);
+  assert.deepStrictEqual(G.doorXs(3), [-1, 0, 1]);
+  var r = fixture(); r.players = r.players.slice(0, 2);
+  assert.deepStrictEqual(G.computeFrame(r, 0, G.createState(r)).players.map(function (p) { return p.x; }), [-0.5, 0.5]);
+});
+
+test('scroll grows with time at a speed set by the average level', function () {
+  var r = fixture();
+  near(G.scrollSpeed(r), 8);
+  near(frameAt(10000).scroll, 80);
+  assert.ok(frameAt(10016).scroll > frameAt(10000).scroll);
+});
+
+test('move for all: banner at t, hurdle z 1 -> 0 between t and hitT, spans the corridor', function () {
+  var f = frameAt(4000);
+  assert.deepStrictEqual(f.banner, { top: 'PIP SAYS · PIP DICE', main: 'EVERYBODY JUMP!', sub: '¡SALTA!', muted: false, color: '#6C4DF6' });
+  assert.strictEqual(f.obstacle.kind, 'hurdle');
+  assert.strictEqual(f.obstacle.x, null);
+  assert.strictEqual(f.obstacle.muted, false);
+  near(f.obstacle.z, 1);
+  near(frameAt(6250).obstacle.z, 0.5);
+  var last = 2;
+  for (var t = 4000; t < 8500; t += 250) {
+    var z = frameAt(t).obstacle.z;
+    assert.ok(z < last && z >= 0 && z <= 1, 'z must fall, t=' + t);
+    last = z;
+  }
+  assert.ok(frameAt(8499).obstacle.z < 0.001);
+  assert.strictEqual(frameAt(8500).obstacle, null);          // reached the runners
+  assert.ok(frameAt(9699).banner !== null);                  // banner until hitT + 1200
+  assert.strictEqual(frameAt(9700).banner, null);
+  assert.strictEqual(frameAt(4000).players[0].highlight, false);
+});
+
+test('pose window: starts 350 ms before hitT, lasts 700 ms, poseT 0..1', function () {
+  assert.strictEqual(P(frameAt(8149), 'p1').pose, 'run');
+  var a = P(frameAt(8150), 'p1');
+  assert.strictEqual(a.pose, 'jump'); near(a.poseT, 0);
+  var b = P(frameAt(8500), 'p2');
+  assert.strictEqual(b.pose, 'jump'); near(b.poseT, 0.5);
+  assert.strictEqual(P(frameAt(8500), 'p3').pose, 'jump');   // funny player, not in funnyOops: gets it right
+  assert.strictEqual(P(frameAt(8849), 'p1').pose, 'jump');
+  var c = P(frameAt(8850), 'p1');
+  assert.strictEqual(c.pose, 'run');
+  assert.strictEqual(c.mark, 'ok');
+  assert.strictEqual(P(frameAt(8499), 'p1').mark, null);
+  assert.strictEqual(P(frameAt(9700), 'p1').mark, null);
+});
+
+test('named move: bar only in the target lane, target highlighted, others keep running', function () {
+  var f = frameAt(15500);
+  var f0 = frameAt(12000);
+  assert.strictEqual(f0.obstacle.kind, 'bar');
+  assert.strictEqual(f0.obstacle.x, 0);
+  assert.strictEqual(f0.banner.color, '#4FB7FF');
+  assert.strictEqual(P(f0, 'p2').highlight, true);
+  assert.strictEqual(P(f0, 'p1').highlight, false);
+  assert.strictEqual(P(f, 'p2').pose, 'duck');
+  assert.strictEqual(P(f, 'p1').pose, 'run');
+  assert.strictEqual(P(f, 'p1').mark, null);
+  assert.strictEqual(P(f, 'p3').pose, 'run');
+});
+
+test('obstacle kinds: left -> block-right, right -> block-left', function () {
+  assert.strictEqual(frameAt(18000).obstacle.kind, 'block-right');
+  assert.strictEqual(frameAt(48000).obstacle.kind, 'block-left');
+  assert.strictEqual(frameAt(48000).obstacle.x, -0.7);
+  assert.strictEqual(P(frameAt(51500), 'p1').pose, 'right');
+});
+
+test('trick call: muted, play players keep running with mark ok, funny player moves anyway then oops', function () {
+  var f0 = frameAt(19000);
+  assert.strictEqual(f0.banner.muted, true);
+  assert.strictEqual(f0.banner.top, '');
+  assert.strictEqual(f0.obstacle.muted, true);
+  for (var t = 17000; t < 22700; t += 50) {
+    var f = frameAt(t);
+    assert.strictEqual(P(f, 'p1').pose, 'run', 'p1 at ' + t);
+    assert.strictEqual(P(f, 'p2').pose, 'run', 'p2 at ' + t);
+  }
+  var hit = frameAt(21500);
+  assert.strictEqual(P(hit, 'p1').mark, 'ok');
+  assert.strictEqual(P(hit, 'p2').mark, 'ok');
+  assert.strictEqual(P(frameAt(21499), 'p1').mark, null);
+  assert.strictEqual(P(hit, 'p3').pose, 'left');
+  assert.strictEqual(P(hit, 'p3').mark, 'oops');
+  assert.ok(P(hit, 'p3').x < 0.7);                           // leans off its lane
+  var after = frameAt(22000);
+  assert.strictEqual(P(after, 'p3').pose, 'oops');
+  assert.strictEqual(P(after, 'p3').mark, 'oops');
+});
+
+test('question with 2 doors: reveal 1200 ms before hitT, target slides to the right door and back', function () {
+  var early = frameAt(25000);
+  assert.strictEqual(early.obstacle, null);
+  assert.strictEqual(early.doors.items.length, 2);
+  assert.strictEqual(early.doors.reveal, null);
+  assert.ok(early.doors.z > 0 && early.doors.z < 1);
+  near(frameAt(23000).doors.z, 1);
+  assert.strictEqual(P(early, 'p2').x, 0);
+  assert.strictEqual(frameAt(27299).doors.reveal, null);
+  assert.strictEqual(frameAt(27300).doors.reveal, 1);
+  var mid = P(frameAt(27650), 'p2').x;
+  assert.ok(mid > 0 && mid < 0.5, 'mid slide ' + mid);
+  near(P(frameAt(28000), 'p2').x, 0.5);                      // at the door before it arrives
+  var hit = frameAt(28500);
+  assert.strictEqual(hit.doors, null);
+  near(P(hit, 'p2').x, 0.5);
+  assert.strictEqual(P(hit, 'p2').pose, 'cheer');
+  assert.strictEqual(P(hit, 'p2').mark, 'ok');
+  assert.strictEqual(P(hit, 'p1').x, -0.7);                  // others stay in lane
+  near(P(frameAt(29600), 'p2').x, 0);                        // back in lane
+});
+
+test('question with 3 doors: target slides to door x = 1', function () {
+  var f = frameAt(34000);
+  assert.strictEqual(f.doors.items.length, 3);
+  assert.strictEqual(f.doors.reveal, 2);
+  near(P(f, 'p1').x, 1);
+  assert.strictEqual(P(f, 'p1').highlight, true);
+  var last = -0.7;
+  for (var t = 33300; t <= 34000; t += 100) {
+    var x = P(frameAt(t), 'p1').x;
+    assert.ok(x >= last, 'x must not go backwards at ' + t);
+    last = x;
+  }
+});
+
+test('funny player on a non-trick move does a different move, then oops', function () {
+  var hit = frameAt(39800);
+  assert.strictEqual(P(hit, 'p3').pose, 'duck');             // asked to jump
+  assert.strictEqual(P(hit, 'p3').mark, 'oops');
+  var after = frameAt(40300);
+  assert.strictEqual(P(after, 'p3').pose, 'oops');
+  assert.strictEqual(P(after, 'p3').mark, 'oops');
+  assert.strictEqual(frameAt(38000).obstacle.kind, 'hurdle');
+  assert.strictEqual(frameAt(38000).obstacle.x, 0.7);
+});
+
+test('funny player on a question goes to a wrong door while the right one glows', function () {
+  var f = frameAt(45000);
+  assert.strictEqual(f.doors.reveal, 0);
+  near(P(f, 'p3').x, 0);                                     // door 1 (x 0), answer is door 0 (x -1)
+  var hit = frameAt(45300);
+  assert.strictEqual(P(hit, 'p3').pose, 'oops');
+  assert.strictEqual(P(hit, 'p3').mark, 'oops');
+});
+
+test('paused flag and wall clock pass through from state', function () {
+  var r = fixture(); var st = G.createState(r);
+  st.paused = true; st.wallMs = 777;
+  var f = G.computeFrame(r, 5000, st);
+  assert.strictEqual(f.paused, true);
+  assert.strictEqual(f.timeMs, 777);
+});
+
+test('no banned frame values across the whole run', function () {
+  var r = fixture(); var st = G.createState(r);
+  for (var t = 0; t <= 60000; t += 37) {
+    G.scoreStep(r, st, t);
+    var f = G.computeFrame(r, t, st);
+    assert.ok(!(f.obstacle && f.doors), 'never both at ' + t);
+    if (f.obstacle) { assert.ok(f.obstacle.z >= 0 && f.obstacle.z <= 1); }
+    f.players.forEach(function (p) {
+      assert.ok(p.x >= -1 && p.x <= 1 && p.poseT >= 0 && p.poseT <= 1, 'range at ' + t);
+      assert.ok(['run', 'jump', 'duck', 'left', 'right', 'oops', 'cheer'].indexOf(p.pose) !== -1);
+    });
+  }
+});
+
+// ---------------------------------------------------------------- scoring
+test('scoring at hitT: stars for targeted players, oops for funnyOops players', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 8499);
+  assert.deepStrictEqual(st.stars, { p1: 0, p2: 0, p3: 0 });
+  G.scoreStep(r, st, 8500);
+  assert.deepStrictEqual(st.stars, { p1: 1, p2: 1, p3: 1 });
+  G.scoreStep(r, st, 8500);                                  // idempotent
+  G.scoreStep(r, st, 9000);
+  assert.deepStrictEqual(st.stars, { p1: 1, p2: 1, p3: 1 });
+  G.scoreStep(r, st, 16000);                                 // named move: only p2
+  assert.deepStrictEqual(st.stars, { p1: 1, p2: 2, p3: 1 });
+  G.scoreStep(r, st, 22000);                                 // trick: p1, p2 star for standing still; p3 oops
+  assert.deepStrictEqual(st.stars, { p1: 2, p2: 3, p3: 1 });
+  assert.deepStrictEqual(st.oops, { p1: 0, p2: 0, p3: 1 });
+  assert.strictEqual(st.hearts, 2);
+  assert.strictEqual(st.heartsLost, 1);
+  G.scoreStep(r, st, 60000);
+  assert.deepStrictEqual(st.stars, { p1: 4, p2: 4, p3: 1 });
+  assert.deepStrictEqual(st.oops, { p1: 0, p2: 0, p3: 3 });
+  assert.strictEqual(st.hearts, 0);
+  assert.strictEqual(st.heartsLost, 3);
+  assert.strictEqual(G.computeFrame(r, 59000, st).hud.heartsLost, 3);
+  assert.strictEqual(G.computeFrame(r, 59000, st).players[0].stars, 4);
+});
+
+test('a big clock jump scores every skipped event once', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 60000);
+  assert.deepStrictEqual(st.stars, { p1: 4, p2: 4, p3: 1 });
+});
+
+test('judge after hitT inside the 3 s window turns the star into an oops, once', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 9000);
+  assert.strictEqual(G.applyJudge(r, st, 'p1', 9000), true);
+  assert.deepStrictEqual(st.stars, { p1: 0, p2: 1, p3: 1 });
+  assert.deepStrictEqual(st.oops, { p1: 1, p2: 0, p3: 0 });
+  assert.strictEqual(st.hearts, 2);
+  assert.strictEqual(G.applyJudge(r, st, 'p1', 9100), false); // once per event
+  assert.deepStrictEqual(st.oops, { p1: 1, p2: 0, p3: 0 });
+  assert.strictEqual(G.computeFrame(r, 9050, st).players[0].mark, 'oops');
+  assert.strictEqual(G.computeFrame(r, 9050, st).players[1].mark, 'ok');
+  assert.strictEqual(G.applyJudge(r, st, 'p2', 11500), true); // exactly hitT + 3000, banner already gone
+  assert.deepStrictEqual(st.stars, { p1: 0, p2: 0, p3: 1 });
+  assert.strictEqual(G.computeFrame(r, 11600, st).players[1].mark, 'oops');
+});
+
+test('judge outside the window does nothing', function () {
+  var r = fixture(); var st = G.createState(r);
+  assert.strictEqual(G.applyJudge(r, st, 'p1', 3000), false);     // before any call-out
+  assert.strictEqual(G.applyJudge(r, st, 'p1', 11501), false);    // 3001 ms after hitT, next event not for p1
+  assert.strictEqual(G.applyJudge(r, st, 'p1', 16000), false);    // event 1 targets p2 only
+  assert.strictEqual(G.applyJudge(r, st, 'nobody', 9000), false); // unknown player
+  assert.deepStrictEqual(st.stars, { p1: 1, p2: 2, p3: 1 });
+  assert.deepStrictEqual(st.oops, { p1: 0, p2: 0, p3: 0 });
+  assert.strictEqual(st.hearts, 3);
+});
+
+test('judge while the call-out is still approaching: no star at hitT, one oops', function () {
+  var r = fixture(); var st = G.createState(r);
+  assert.strictEqual(G.applyJudge(r, st, 'p2', 12000), true);
+  assert.strictEqual(G.applyJudge(r, st, 'p2', 12500), false);
+  assert.strictEqual(st.oops.p2, 0);                              // nothing until it hits
+  G.scoreStep(r, st, 15500);
+  assert.deepStrictEqual(st.stars, { p1: 1, p2: 1, p3: 1 });
+  assert.strictEqual(st.oops.p2, 1);
+  assert.strictEqual(G.applyJudge(r, st, 'p2', 16000), false);    // still once per event
+  assert.strictEqual(st.oops.p2, 1);
+  assert.strictEqual(G.computeFrame(r, 15600, st).players[1].mark, 'oops');
+});
+
+test('judging a funny player who already got an oops changes nothing', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 40000);
+  var before = JSON.stringify([st.stars, st.oops, st.hearts]);
+  assert.strictEqual(G.applyJudge(r, st, 'p3', 40000), false);
+  assert.strictEqual(JSON.stringify([st.stars, st.oops, st.hearts]), before);
+});
+
+test('hearts never go below 0', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 9000);
+  G.applyJudge(r, st, 'p1', 9000); G.applyJudge(r, st, 'p2', 9000); G.applyJudge(r, st, 'p3', 9000);
+  assert.strictEqual(st.hearts, 0);
+  G.scoreStep(r, st, 60000);
+  G.applyJudge(r, st, 'p1', 52000);
+  assert.strictEqual(st.hearts, 0);
+  assert.strictEqual(st.heartsLost, 3);
+  assert.ok(st.oops.p1 + st.oops.p2 + st.oops.p3 > 3);
+  Object.keys(st.stars).forEach(function (k) { assert.ok(st.stars[k] >= 0); });
+  assert.strictEqual(G.computeFrame(r, 59000, st).hud.heartsLost, 3);
+  assert.strictEqual(G.computeFrame(r, 59000, st).hud.hearts, 3);
+});
+
+// ---------------------------------------------------------------- status + misc
+test('status message has exactly the contract fields', function () {
+  var r = fixture(); var st = G.createState(r);
+  G.scoreStep(r, st, 8600);
+  var s = G.buildStatus('playing', r, 8600.4, st);
+  assert.deepStrictEqual(s, {
+    type: 'status', state: 'playing', title: 'School Run', tMs: 8600, durationMs: 60000,
+    eventIndex: 0, banner: 'EVERYBODY JUMP!',
+    scores: [
+      { id: 'p1', name: 'Aisha', stars: 1, oops: 0 },
+      { id: 'p2', name: 'Zayn', stars: 1, oops: 0 },
+      { id: 'p3', name: 'Grandpa', stars: 1, oops: 0 }
+    ]
+  });
+  assert.strictEqual(G.buildStatus('playing', r, 9800, st).eventIndex, -1);
+  assert.strictEqual(G.buildStatus('playing', r, 9800, st).banner, '');
+  assert.deepStrictEqual(G.buildStatus('idle', null, 0, null),
+    { type: 'status', state: 'idle', title: '', tMs: 0, durationMs: 0, eventIndex: -1, banner: '', scores: [] });
+  assert.strictEqual(G.buildStatus('ready', r, 0, st).eventIndex, -1);
+  assert.strictEqual(G.buildStatus('results', r, 60000, st).scores.length, 3);
+});
+
+test('say url is encoded and capped at 200 characters', function () {
+  assert.strictEqual(G.sayUrl({ lang: 'es', text: '¡Salta!' }), '/api/say?lang=es&text=%C2%A1Salta!');
+  var long = new Array(300).join('a');
+  assert.strictEqual(decodeURIComponent(G.sayUrl({ lang: 'en', text: long }).split('text=')[1]).length, 200);
+});
+
+test('recipe validation rejects junk', function () {
+  assert.strictEqual(G.isValidRecipe(fixture()), true);
+  assert.strictEqual(G.isValidRecipe(null), false);
+  assert.strictEqual(G.isValidRecipe({ events: [], players: [], durationMs: 1 }), false);
+  assert.strictEqual(G.isValidRecipe({ players: [{}], durationMs: 1 }), false);
+});
+
+console.log('\n' + passed + ' passed, ' + failed + ' failed');
+process.exit(failed ? 1 : 0);
