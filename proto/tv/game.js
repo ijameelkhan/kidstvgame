@@ -30,7 +30,7 @@
   var MAX_DT_MS = 100;
   var WARM_CAP_MS = 12000;     // longest the Ready screen waits for voice clips
   var WARM_PARALLEL = 4;
-  var AUDIO_BUILD = 'g3';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g4';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var PURPLE = '#6C4DF6';
 
@@ -367,10 +367,30 @@
   }
 
   // Every distinct clip URL of a recipe, in the order the clips are first spoken.
+  // Pip's "Three, Two, One, Go!" for the Ready screen. recipe.lang decides ('es' -> Spanish, 'en'/'both' -> English);
+  // without it, Spanish only when every player is 'es'.
+  function countdownSay(recipe) {
+    var ps = recipePlayers(recipe);
+    var es = ps.length > 0;
+    for (var i = 0; i < ps.length; i++) { if (ps[i].lang !== 'es') { es = false; } }
+    var rl = recipe ? recipe.lang : null;         // per-run language wins when the recipe carries it
+    if (rl === 'es') { es = true; }
+    else if (rl === 'en' || rl === 'both') { es = false; }
+    var words = es ? ['Tres', 'Dos', 'Uno', '\u00a1Vamos!'] : ['Three', 'Two', 'One', 'Go!'];
+    var out = [];
+    for (var j = 0; j < words.length; j++) { out.push({ lang: es ? 'es' : 'en', text: words[j] }); }
+    return out;
+  }
+
   function sayUrls(recipe) {
     var urls = [];
     var seen = {};
     var evs = recipeEvents(recipe);
+    var cd = recipe ? countdownSay(recipe) : [];   // countdown clips first: they are needed first
+    for (var c = 0; c < cd.length; c++) {
+      var cu = sayUrl(cd[c]);
+      if (!seen[cu]) { seen[cu] = true; urls.push(cu); }
+    }
     for (var i = 0; i < evs.length; i++) {
       var say = evs[i].say || [];
       for (var j = 0; j < say.length; j++) {
@@ -442,6 +462,7 @@
     POSE_TIMING: POSE_TIMING,
     sayUrl: sayUrl,
     sayUrls: sayUrls,
+    countdownSay: countdownSay,
     tail: tail,
     describeError: describeError,
     shouldUseFresh: shouldUseFresh,
@@ -461,6 +482,7 @@
     score: null,
     tMs: 0,                   // accumulated un-paused run time
     readyMs: 0,
+    countSaid: -1,
     warming: false,
     warmMs: 0,
     resultsMs: 0,
@@ -720,7 +742,7 @@
     armWatchdog(seq);
   }
 
-  function playSay(list) {
+  function playSay(list, notCallout) {
     stopAudio();
     var b = audio.runBase;                       // counted per run
     if (shouldUseFresh({
@@ -730,7 +752,7 @@
       audio.mode = 'fresh';
       audio.lastError = 'switched to fresh after: ' + audio.lastError;
     }
-    audio.callouts++;
+    if (!notCallout) { audio.callouts++; }
     audio.queue = (list || []).slice();
     audio.idx = 0;
     playNextClip();
@@ -893,6 +915,7 @@
     app.tMs = 0;
     app.readyMs = 0;
     app.saidIndex = -1;
+    app.countSaid = -1;
     audio.runBase = { callouts: audio.callouts, started: audio.started, failed: audio.failed };
     warmAudio(recipe);
     setState('ready');
@@ -995,6 +1018,11 @@
         app.tMs = 0;
         setState('playing');
       } else {
+        if (!app.warming && step > app.countSaid) {
+          // say the number on the frame it appears; a new number cuts off a late one
+          app.countSaid = step;
+          try { playSay([countdownSay(app.recipe)[step]], true); } catch (eSay) { noteError(eSay); }
+        }
         Render.drawReady({
           title: app.recipe.title || '', env: app.recipe.env,
           players: app.recipe.players, count: [3, 2, 1, 'GO'][step]

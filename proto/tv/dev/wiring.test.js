@@ -145,9 +145,11 @@ function recipe() {
   holdWarm = false;
   while (warmHold.length) { warmHold.shift()(); }
   await advance(300);
-  assert.strictEqual(warmUrls.length, 5);
-  await advance(500);
+  assert.strictEqual(warmUrls.length, 9);
+  assert.deepStrictEqual(warmUrls.slice(0, 4), ['Three', 'Two', 'One', 'Go!'].map(function (w) { return '/api/say?lang=en&text=' + encodeURIComponent(w); }));
   assert.deepStrictEqual([app.warming, last(calls.ready).count], [false, 3]);
+  assert.ok(/text=Three$/.test(players[0].src), 'says Three on the first countdown frame: ' + players[0].src);
+  var callouts0 = lastStatus().audio.callouts;
   console.log('ok   - warm-up: 4 at a time, countdown held on 3 until clips are in');
 
   // ---- unlock for real during the countdown: badge goes, status flips
@@ -155,17 +157,28 @@ function recipe() {
   key(13); await advance(100);
   assert.strictEqual(lastStatus().audio.unlocked, true);
   var b1 = badgeDraws;
-  await advance(3600);
+  var heard = {};
+  for (var q = 0; q < 39; q++) {
+    await advance(100);
+    var m = /text=([A-Za-z]+)/.exec(players[0].src);
+    if (m && !heard[m[1]]) { heard[m[1]] = String(last(calls.ready).count); }
+  }
   assert.strictEqual(badgeDraws, b1, 'badge gone once unlocked');
   assert.strictEqual(app.state, 'playing');
+  assert.strictEqual(heard.Two, '2'); assert.strictEqual(heard.One, '1'); assert.strictEqual(heard.Go, 'GO');
+  assert.strictEqual(lastStatus().audio.callouts, callouts0, 'countdown clips are not call-outs');
+  var started0 = lastStatus().audio.started;
+  assert.ok(started0 >= 3, 'countdown clips count as started');
   var w = lastStatus().audio.warm;
-  assert.deepStrictEqual([w.total, w.ok, w.failed], [5, 5, 0]);
+  assert.deepStrictEqual([w.total, w.ok, w.failed], [9, 9, 0]);
   assert.ok(w.ms >= 3000);
   console.log('ok   - real unlock removes the badge; warm stats reported');
 
   // ---- clips: started / ended counted
   await advance(5100);                         // first call-out at t=4000
-  assert.strictEqual(lastStatus().audio.started, 1);
+  assert.strictEqual(lastStatus().audio.started, started0 + 1);
+  assert.strictEqual(lastStatus().audio.callouts, callouts0 + 1);
+  var failed0 = lastStatus().audio.failed;
   assert.ok(/text=one$/.test(lastStatus().audio.lastSrc));
   var shared = players[0];
   shared.onended(); await advance(1000);
@@ -176,7 +189,7 @@ function recipe() {
   policy = 'deny';
   await advance(3000);                         // second call-out at t=8000
   assert.strictEqual(lastStatus().audio.unlocked, false);
-  assert.strictEqual(lastStatus().audio.failed, 1);
+  assert.strictEqual(lastStatus().audio.failed, failed0 + 1);
   assert.ok(/^NotAllowedError/.test(lastStatus().audio.lastError));
   var b2 = badgeDraws;
   await advance(200);
@@ -189,9 +202,23 @@ function recipe() {
   assert.strictEqual(app.state, 'results');
   assert.strictEqual(app.errorCount, 0);
 
-  // ---- fresh-element fallback: unlocked, but the shared element fails every say clip
-  key(13); await advance(100);                 // results -> idle
+  // ---- stop during the countdown silences Pip
   policy = 'allow';
+  key(13); await advance(100);                 // results -> idle
+  key(13); await advance(1300);                // idle -> ready, warm, "Three" playing
+  assert.strictEqual(app.state, 'ready');
+  assert.strictEqual(players[0].paused, false);
+  key(10009); await advance(100);
+  assert.strictEqual(app.state, 'idle');
+  assert.strictEqual(players[0].paused, true, 'countdown voice stopped');
+  var src0 = players[0].src;
+  await advance(2500);
+  assert.strictEqual(players[0].src, src0, 'no more countdown clips after stop');
+  console.log('ok   - stop during the countdown silences it');
+
+  // ---- fresh-element fallback: unlocked, but the shared element fails every say clip
+  policy = 'allow';
+  assert.strictEqual(app.state, 'idle');
   key(13); await advance(100);                 // unlock clip plays; idle -> ready
   assert.strictEqual(lastStatus().audio.unlocked, true);
   policy = 'broken';

@@ -410,20 +410,49 @@ test('say url is encoded and capped at 200 characters', function () {
   assert.strictEqual(decodeURIComponent(G.sayUrl({ lang: 'en', text: long }).split('text=')[1]).length, 200);
 });
 
-test('sayUrls: every distinct clip once, in play order', function () {
+test('countdownSay: English unless every player is es', function () {
+  var r = fixture();
+  assert.deepStrictEqual(G.countdownSay(r), [
+    { lang: 'en', text: 'Three' }, { lang: 'en', text: 'Two' }, { lang: 'en', text: 'One' }, { lang: 'en', text: 'Go!' }]);
+  r.players.forEach(function (p) { p.lang = 'es'; });
+  assert.deepStrictEqual(G.countdownSay(r), [
+    { lang: 'es', text: 'Tres' }, { lang: 'es', text: 'Dos' }, { lang: 'es', text: 'Uno' }, { lang: 'es', text: '¡Vamos!' }]);
+  r.players[0].lang = 'both';
+  assert.strictEqual(G.countdownSay(r)[0].text, 'Three');
+  assert.strictEqual(G.countdownSay({ players: [] })[0].lang, 'en');
+  // recipe.lang, when present, wins over the players
+  var en = fixture(); en.lang = 'es';
+  assert.strictEqual(G.countdownSay(en)[3].text, '¡Vamos!');
+  assert.strictEqual(G.countdownSay(en)[0].lang, 'es');
+  var allEs = fixture(); allEs.players.forEach(function (p) { p.lang = 'es'; });
+  allEs.lang = 'en';
+  assert.strictEqual(G.countdownSay(allEs)[0].text, 'Three');
+  allEs.lang = 'both';
+  assert.strictEqual(G.countdownSay(allEs)[0].text, 'Three');
+  allEs.lang = 'fr';                                       // unknown value: fall back to the players
+  assert.strictEqual(G.countdownSay(allEs)[0].text, 'Tres');
+  en.lang = 'es';
+  assert.strictEqual(G.sayUrls(en)[0], '/api/say?lang=es&text=Tres');
+});
+
+test('sayUrls: countdown clips first, then every distinct clip once in play order', function () {
   var r = fixture();
   var urls = G.sayUrls(r);
-  assert.strictEqual(urls[0], G.sayUrl(r.events[0].say[0]));
-  assert.strictEqual(urls[1], G.sayUrl(r.events[0].say[1]));
-  assert.strictEqual(urls[2], G.sayUrl(r.events[1].say[0]));
-  assert.strictEqual(urls.length, 12);
+  assert.deepStrictEqual(urls.slice(0, 4), G.countdownSay(r).map(G.sayUrl));
+  assert.strictEqual(urls[3], '/api/say?lang=en&text=Go!');
+  assert.strictEqual(urls[4], G.sayUrl(r.events[0].say[0]));
+  assert.strictEqual(urls[5], G.sayUrl(r.events[0].say[1]));
+  assert.strictEqual(urls[6], G.sayUrl(r.events[1].say[0]));
+  assert.strictEqual(urls.length, 16);
   r.events[7].say = r.events[0].say.slice();               // repeated phrases are requested once
   var again = G.sayUrls(r);
-  assert.strictEqual(again.length, 10);
+  assert.strictEqual(again.length, 14);
   var seen = {};
   again.forEach(function (u) { assert.ok(!seen[u], 'duplicate ' + u); seen[u] = true; });
+  r.players.forEach(function (p) { p.lang = 'es'; });
+  assert.strictEqual(G.sayUrls(r)[0], '/api/say?lang=es&text=Tres');
   assert.deepStrictEqual(G.sayUrls(null), []);
-  assert.deepStrictEqual(G.sayUrls({ events: [{ t: 1, hitT: 2 }] }), []);
+  assert.strictEqual(G.sayUrls({ events: [{ t: 1, hitT: 2 }] }).length, 4);
 });
 
 test('tail and describeError', function () {
