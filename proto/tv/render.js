@@ -41,11 +41,65 @@
   var widthCache = {}, widthCount = 0;
   var shadeCache = {};
 
+  /* ---- quality: backing-store resolution ---------------------------------
+     The canvas backing store may be smaller than the screen and is stretched by CSS.
+     All drawing stays in logical 1920x1080 units (one transform), so only sharpness changes.
+     Stored in localStorage 'runplay.quality' (and 'runplay.desync'); ?q=0.667 / ?desync=1 override. */
+  var QUALITY_STEPS = [1, 0.75, 2 / 3, 0.5];
+  var qScale = 1, wantDesync = false, gotDesync = false;
+
+  function snapQuality(v) {
+    v = parseFloat(v);
+    if (isNaN(v)) { return 1; }
+    var best = 1, d = 9;
+    for (var i = 0; i < QUALITY_STEPS.length; i++) {
+      if (Math.abs(QUALITY_STEPS[i] - v) < d) { d = Math.abs(QUALITY_STEPS[i] - v); best = QUALITY_STEPS[i]; }
+    }
+    return best;
+  }
+  function stored(key) {
+    try { return root.localStorage ? root.localStorage.getItem(key) : null; } catch (e) { return null; }
+  }
+  function query(name) {
+    var m = new RegExp('[?&]' + name + '=([^&]*)').exec(String((root.location && root.location.search) || ''));
+    return m ? m[1] : null;
+  }
+  function readQualitySettings(opts) {
+    var q = query('q'), d = query('desync');
+    if (q === null) { q = stored('runplay.quality'); }
+    if (q === null && opts && opts.quality !== undefined) { q = opts.quality; }
+    if (d === null) { d = stored('runplay.desync'); }
+    if (d === null && opts && opts.desync !== undefined) { d = opts.desync ? '1' : '0'; }
+    qScale = q === null ? 1 : snapQuality(q);
+    wantDesync = d === '1' || d === 'true';
+  }
+  /* setQuality({ scale: 0.667, desync: false, save: true }) - scale applies at once;
+     desync needs a new canvas context, so the return value is true when a page reload is needed. */
+  function setQuality(o) {
+    o = o || {};
+    var needReload = false;
+    if (o.scale !== undefined && o.scale !== null) {
+      qScale = snapQuality(o.scale);
+      if (o.save) { try { root.localStorage.setItem('runplay.quality', String(Math.round(qScale * 1000) / 1000)); } catch (e) {} }
+    }
+    if (o.desync !== undefined && o.desync !== null) {
+      var want = !!o.desync;
+      if (o.save) { try { root.localStorage.setItem('runplay.desync', want ? '1' : '0'); } catch (e2) {} }
+      if (want !== wantDesync) { wantDesync = want; needReload = true; }
+    }
+    resize();
+    return needReload;
+  }
+  function quality() {
+    return { scale: Math.round(qScale * 1000) / 1000, width: cw, height: ch, desync: gotDesync, opaque: true };
+  }
+
   function resize() {
     if (!canvas) { return; }
     var w = root.innerWidth || 1920, h = root.innerHeight || 1080;
     var ratio = root.devicePixelRatio || 1;
     if (w * ratio > 1920) { ratio = 1920 / w; }       // never render more than 1920 wide
+    ratio *= qScale;                                  // lower quality = fewer pixels, CSS stretches them
     cw = Math.max(16, Math.round(w * ratio));
     ch = Math.max(9, Math.round(h * ratio));
     canvas.width = cw;
@@ -62,9 +116,18 @@
     if (last) { last.fn(last.arg); }
   }
 
-  function init(c) {
+  function init(c, opts) {
     canvas = c;
-    ctx = c.getContext('2d', { alpha: false }) || c.getContext('2d');
+    readQualitySettings(opts);
+    ctx = null;
+    gotDesync = false;
+    // Opaque canvas (no blending with the page). desynchronized is opt-in and feature-tested:
+    // old Chromium ignores unknown attributes, and getContextAttributes says what we really got.
+    try { ctx = c.getContext('2d', wantDesync ? { alpha: false, desynchronized: true } : { alpha: false }); } catch (e) { ctx = null; }
+    if (!ctx) { ctx = c.getContext('2d'); }
+    try {
+      if (ctx.getContextAttributes) { gotDesync = !!ctx.getContextAttributes().desynchronized; }
+    } catch (e2) { gotDesync = false; }
     root.addEventListener('resize', resize);
     resize();
   }
@@ -75,7 +138,7 @@
       if (!bgCanvas) { bgCanvas = document.createElement('canvas'); }
       bgCanvas.width = contW;
       bgCanvas.height = contH;
-      var g = bgCanvas.getContext('2d');
+      var g = bgCanvas.getContext('2d', { alpha: false }) || bgCanvas.getContext('2d');
       g.setTransform(scale, 0, 0, scale, 0, 0);
       g.lineJoin = 'round';
       g.lineCap = 'round';
@@ -1612,6 +1675,8 @@
     drawPlay: drawPlay,
     drawResults: drawResults,
     AVATARS: AVATARS,
+    setQuality: setQuality,
+    quality: quality,
     registerEnv: registerEnv,
     envIds: function () { var out = []; for (var k in ENVS) { if (ENVS.hasOwnProperty(k)) { out.push(k); } } return out; },
     envError: '',

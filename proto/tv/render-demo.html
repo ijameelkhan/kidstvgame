@@ -175,7 +175,7 @@ var ENV_FILES = [
   freeze = qs('freeze') === '1';
 
   function show(i, u, t) {
-    labelEl.textContent = i + ' / ' + (SCENES.length - 1) + '  ' + SCENES[i][0];
+    labelEl.textContent = i + ' / ' + (SCENES.length - 1) + '  ' + SCENES[i][0] + '   q=' + RunPlayRender.quality().scale + ' (' + RunPlayRender.quality().width + 'x' + RunPlayRender.quality().height + ')';
     SCENES[i][1](u, t);
   }
 
