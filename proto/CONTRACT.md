@@ -162,7 +162,7 @@ Rules for `build`:
 - `funnyOops`: on every trick call, every funny-mode player is listed (they move anyway). On a non-trick event targeted at a funny player, list them about half the time.
 - Language: one per run. Every event's `say` and `banner` (targeted or `all`) follow `settings.lang`; it is also written to `recipe.lang` and to every `recipe.players[i].lang`.
   If `settings.lang` is missing or not one of the three values (old saved settings), `build` never throws: it uses the old `all` rule on any per-player `lang` values present
-  ('es' if every play player is 'es', 'both' if any is 'both', else 'en'), and 'both' when no player carries a language.
+  ('es' if every play player is 'es', 'both' if any is 'both', else 'en'), and 'en' (the default) when no player carries a language.
   'both' → English main + Spanish sub, two say entries; 'es' → Spanish main, no sub, top 'PIP DICE'.
   Spanish must be correct, with accents and inverted punctuation (¡Salta! ¡Agáchate! ¡A la izquierda! ¡A la derecha!).
 - Avatar: a player's `avatar` is copied to `recipe.players[i].avatar` when it is one of `RunPlayContent.AVATARS`; missing or unknown → left undefined (never throws). It does not change the events.

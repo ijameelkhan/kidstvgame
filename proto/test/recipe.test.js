@@ -455,7 +455,7 @@ AVATAR_IDS.forEach(function (id) {
 });
 (function () {
   var st = Recipe.defaultSettings(); delete st.lang; delete st.players;
-  try { ok(Recipe.build(st).lang === 'both', 'no players, no lang -> both'); }
+  try { ok(Recipe.build(st).lang === 'en', 'no players, no lang -> en'); }
   catch (e) { ok(false, 'build threw with no lang and no players: ' + e.message); }
 })();
 
