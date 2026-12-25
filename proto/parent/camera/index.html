@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1F2140">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RunPlay">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
 <meta name="format-detection" content="telephone=no">
 <title>RunPlay camera scoring (test)</title>
 <link rel="stylesheet" href="camera.css">
@@ -21,12 +27,6 @@
 
 <main class="layout">
   <section class="stage-wrap">
-    <div class="rbar" id="rbar" hidden>
-      <a href="../" id="r-back">‹ Remote</a>
-      <span class="rtitle"><b id="r-title">Camera scoring</b><small id="r-time"></small></span>
-      <button type="button" id="r-pause" hidden>❚❚ Pause</button>
-      <button type="button" id="r-stop" hidden>■ Stop</button>
-    </div>
     <div class="stage-box">
     <div class="stage" id="stage">
       <video id="video" playsinline muted autoplay></video>
@@ -37,35 +37,68 @@
     </div>
     </div>
     <p class="framing" id="framing" hidden></p>
-    <div class="rpanel" id="rpanel" hidden>
-      <p class="rmsg" id="r-msg" hidden></p>
-      <div id="r-setup" hidden>
-        <div class="rchips" id="r-players"></div>
-        <p class="rhelp" id="r-help"></p>
-        <button type="button" id="r-go" class="go" disabled>GO</button>
-        <button type="button" id="r-anyway" class="rlink">Start anyway (take untagged players left to right)</button>
+    <!-- Opened from the remote (?from=remote): the picture fills the screen and every control floats in a corner. -->
+    <div class="cam" id="cam" hidden>
+      <div class="cam-shade" aria-hidden="true"></div>
+      <button type="button" class="fab cam-tl" id="r-back" aria-label="Back to the remote">‹</button>
+      <div class="cam-tr">
+        <span class="recmark" id="r-rec" hidden>REC</span>
+        <button type="button" class="fab" id="r-flip" aria-label="Flip the camera">
+          <svg viewBox="0 0 28 28" width="25" height="25" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a9 9 0 0 1 16-4M23 16a9 9 0 0 1-16 4"/><path d="M21.500 3.500V8.500H16.500M6.500 24.500V19.500H11.500"/></svg>
+        </button>
+        <button type="button" class="fab" id="r-more" aria-label="Options">⋯</button>
       </div>
-      <div id="r-run" hidden>
-        <div class="rchips" id="r-run-players"></div>
+      <button type="button" class="hintpill" id="r-pill" hidden></button>
+      <div class="pchips" id="r-players"></div>
+      <button type="button" class="gobtn" id="r-go" aria-disabled="true">GO</button>
+      <div class="cam-ctl" id="r-ctl" hidden>
+        <button type="button" class="fab big" id="r-pause" aria-label="Pause">⏸</button>
+        <button type="button" class="fab big stop" id="r-stop" aria-label="Stop the run">⏹</button>
       </div>
-      <div id="r-results" hidden>
-        <h2 id="r-results-title">Results</h2>
-        <div id="r-scores"></div>
-        <div class="buttons">
-          <button type="button" id="r-again" class="primary">Play again</button>
-          <button type="button" id="r-back2">Back to remote</button>
+      <div class="cam-dark" id="r-results" hidden>
+        <div class="rcard">
+          <h3 id="r-results-title">Done!</h3>
+          <div id="r-scores"></div>
+          <div class="rcard-buttons">
+            <button type="button" id="r-back2" class="ghost">Back to remote</button>
+            <button type="button" id="r-again" class="solid">Play again</button>
+          </div>
+          <button type="button" id="r-save-video" class="textlink" hidden>Save the video of this run</button>
         </div>
       </div>
-      <div id="r-none" hidden>
-        <p class="rhelp">No run is waiting. Build one on the remote and choose “Score with camera”.</p>
-        <div class="buttons"><button type="button" id="r-back3" class="primary">Back to remote</button></div>
+      <div class="cam-dark sheet-back" id="r-sheet" hidden>
+        <div class="sheet" role="dialog" aria-label="Options">
+          <h3>Options</h3>
+          <div class="srow">Camera is
+            <div class="sseg" role="group" aria-label="Camera position">
+              <button type="button" id="s-front">In front</button><button type="button" id="s-back">Behind</button><button type="button" id="s-side">Side</button>
+            </div>
+          </div>
+          <label class="srow">Costumes <input type="checkbox" id="s-costumes"><span class="sw" aria-hidden="true"></span></label>
+          <label class="srow">Record video <input type="checkbox" id="s-record"><span class="sw" aria-hidden="true"></span></label>
+          <label class="srow">Practice only (no score) <input type="checkbox" id="s-practice"><span class="sw" aria-hidden="true"></span></label>
+          <button type="button" class="srow" id="s-anyway">Start without tagging <span>›</span></button>
+          <button type="button" class="srow" id="s-guide">Show the guide again <span>›</span></button>
+          <button type="button" class="srow" id="s-save-video" hidden>Save the last video <span>›</span></button>
+          <button type="button" class="srow" id="s-save-json" hidden>Save its details file <span>›</span></button>
+          <button type="button" class="srow muted" id="s-advanced" aria-expanded="false">Advanced <span>›</span></button>
+          <div id="s-adv-body" hidden>
+            <label class="srow">Debug overlay <input type="checkbox" id="s-debug"><span class="sw" aria-hidden="true"></span></label>
+            <label class="srow">Analyse a video file <span>›</span><input type="file" id="s-file" accept="video/*" class="visually-hidden"></label>
+            <p class="sinfo" id="s-info"></p>
+          </div>
+        </div>
       </div>
-      <label class="toggle rscore">
-        <input type="checkbox" id="r-score">
-        <span class="switch" aria-hidden="true"></span>
-        <span id="r-score-note" class="rnote"></span>
-      </label>
-      <p class="rmore">Camera position and more options: scroll down ↓</p>
+      <div class="cam-dark rotate" id="r-rotate" hidden><div class="turn" aria-hidden="true">↻</div>Turn your phone sideways</div>
+      <div class="cam-dark guide" id="r-guide" hidden>
+        <div class="gcard" id="r-gcard">
+          <div class="pic" id="g-pic"></div>
+          <h3 id="g-title"></h3>
+          <p id="g-text"></p>
+          <div class="dots" id="g-dots"><i></i><i></i><i></i></div>
+          <button type="button" class="solid" id="g-next">Next</button>
+        </div>
+      </div>
     </div>
     <p class="privacy">The picture never leaves this device. Only “did it / missed” results go to the TV, and only when Dry run is off.</p>
     <div class="position" role="group" aria-label="Camera position">
@@ -155,6 +188,7 @@
 <script src="/shared/content.js"></script>
 <script src="/shared/recipe.js"></script>
 <script src="detect.js"></script>
+<script src="ui-logic.js"></script>
 <script src="camera.js"></script>
 </body>
 </html>

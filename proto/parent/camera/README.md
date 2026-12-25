@@ -121,215 +121,66 @@ The ordinary phone page (`/parent/`) has a **Score with camera** switch next to 
 - With it on, "Send to TV" becomes **"Next: set up the camera"**. The run is **not** started. The page
   keeps `{ recipe, record, createdAt }` in `sessionStorage['runplay.pendingRun']`, tells the TV who is
   about to play (`prepare`, below) and opens `camera/?from=remote`.
-- The camera page then shows the picture with a top bar (**‹ Remote**, run title), the players to tag
-  (funny characters are listed as "Not on camera"), the framing line and a big **GO**. GO lights up
-  when every camera player has been tapped and named. **Start anyway** takes the untagged players
-  automatically, left to right. GO sends `{ type: 'run', recipe, record }` — the same message
-  "Send to TV" sends — and only then does the TV start.
-- During the run the top bar shows the time left with **Pause / Resume** and **Stop**
-  (`{ type: 'control', action: 'pause' | 'resume' | 'stop' }`, as on the Now playing screen).
-- Afterwards: the TV's stars and oops beside the camera's did / missed per player, **Play again**
-  (same recipe, back to set-up, tags kept for people still in the picture) and **Back to remote**.
-- **‹ Remote** drops the waiting run. If a run this page started is still going, it stops it first.
+- The camera page then fills the whole screen with the picture (built to `mockups/camera.html`, meant
+  to be held sideways). Nothing sits in a bar; everything floats in a corner:
+  - top-left **‹** back to the remote; top-right flip camera and **⋯** (options);
+  - bottom-left one chip per camera player: dim, then highlighted when they are the next to tag,
+    then white with a tick; during the run the chip shows the TV's stars;
+  - bottom-right a round **GO**, grey until every camera player is tagged;
+  - top-centre ONE short hint, and only when there is something to say.
+- **Tagging is led by the hint.** It says "Tap Aisha"; tap Aisha in the picture. Then "Tap Zayn".
+  Tapping a chip first chooses who the next tap tags (to go in another order); tapping a white chip
+  untags that player. People nobody tagged get a dashed outline while tagging and are ignored after.
+- GO sends `{ type: 'run', recipe, record }` — the same message "Send to TV" sends — and only then
+  does the TV start. Pressing a grey GO sends nothing (the hint wobbles).
+- During the run: "time left · MOVE" at the top, **pause** and **stop** where GO was
+  (`{ type: 'control', action: 'pause' | 'resume' | 'stop' }`), and a small REC mark only while recording.
+- Afterwards a card: the TV's stars beside what the camera really saw ("9 real jumps · 2 ducks"),
+  **Back to remote** and **Play again** (same recipe, back to set-up, tags kept for people still in
+  the picture).
+- **‹** drops the waiting run. If a run this page started is still going, it stops it first.
 - A waiting run older than 10 minutes is dropped with a message.
-- Opened from the remote, **misses change the TV score by default** (the yellow line says so; the
-  switch beside it turns that off, and the choice is remembered separately from the test page).
+- **Scoring is real by default** here: a miss turns that star into an oops on the TV. "Practice only
+  (no score)" in the options turns that off (remembered, separately from the test page's dry run).
 
-### The `prepare` message (the TV does not handle it yet)
+### The hint (one at a time, in this order)
 
-```
-POST /api/send
-{ "to": "tv", "msg": { "type": "prepare", "title": "School Run", "env": "school",
-  "players": [ { "id": "p1", "name": "Aisha", "color": "#FF6B6B", "avatar": "hero", "kind": "kid" } ] } }
-```
+an error ("TV is not connected…") → "No run is waiting. Go back to the remote." → "Starting…" →
+"Tap here to allow the camera" → "Getting ready…" → "Can't see anyone" → yellow "Aisha, step back a
+little" / "Step back a little" / "Aisha, move into view" → yellow "Tap Aisha to confirm" → "Tap Aisha".
+Nothing shows when everybody is tagged and framed. The wording and order live in `ui-logic.js`
+(`setupHint`, `runHint`) and are tested in `test/ui.test.js`.
 
-Sent when the parent moves to the camera page and again on "Play again". All recipe players are
-listed, funny characters included. Suggested TV behaviour: a waiting screen in that `env` with the
-runners in their colours and avatars and "Get in front of the camera — starting when your grown-up
-presses GO"; replaced by the run when `run` arrives; dropped after a few minutes if nothing comes.
+### Options (the ⋯ button; a sheet on the right, all remembered on this phone)
 
-### The camera needs the secure page
+Camera is In front / Behind / Side · Costumes · Record video · Practice only (no score) ·
+Start without tagging (untagged players are taken automatically, left to right, and the run starts) ·
+Show the guide again · Advanced (debug overlay = skeleton lines, analyse a video file, detector info).
+When a recording exists, "Save the last video / details" rows appear too.
 
-Phones give a page the camera only over https. On the plain `http://<mac>:8080/parent/` page the
-switch is replaced by an explanation and **Open the secure page**, and a small bar at the top of the
-Run screen offers the same. That button goes to `https://<mac>/parent/#import=…`.
+### The guide, and holding the phone upright
 
-- The two addresses do not share saved data, so the family and last settings ride along in the
-  **fragment** (after `#`), which browsers never send to any server. The page removes it from the
-  address at once.
-- What arrives is treated as untrusted: length limit, strict types and characters (names, `#rrggbb`
-  colours, ids), then the same cleaning as stored data. A bad link changes nothing and says so.
-- If the secure page already has a family of its own that differs, it asks "Bring your family over
-  from the other page?"; otherwise it just takes it.
-- `shortcut.js` now sends phones that open `http://<mac>/` to `https://<mac>/parent/` (TVs unchanged;
-  restart it to pick that up).
+- First time only, three cards: "Prop your phone up", "Tap each player", "Press GO". The camera
+  permission is asked for after "Got it". The flag is `localStorage['runplay.camera.guideSeen']`.
+- A web page cannot turn an iPhone's screen. The page tries `screen.orientation.lock('landscape')`
+  (ignored by iPhone Safari) and, on a touch device held upright, covers the picture with "Turn your
+  phone sideways" and ignores taps on people. A desktop browser never shows that card.
+- Turning the phone changes the shape of the camera picture; the page notices, forgets the remembered
+  positions and asks for the players again (a recording in progress keeps the shape it started with).
 
-## Badges and costumes
+### The picture is cropped to fill the screen
 
-Each tagged player wears a large badge above the head (avatar icon, name, player colour), sized from
-their shoulder width (text 15–34 px). With **Costumes** on (default), the hero gets a cape in the
-player colour, the fairy wings and a tiara, the robot an antenna and a visor; kid and grandparent get
-none. They follow smoothed points (70 ms) and disappear when shoulders or head are not reliably
-seen. Drawing them costs about 0.1 ms a frame here. They are never in the recording.
+Opened from the remote the page asks the camera for a 16:9 picture (1280x720) and scales it to cover
+the screen, so a strip at the edges can be off screen (a 4:3 camera on a wide phone loses about a
+third of its height). The detector still sees the whole picture. Name tags are kept inside the part
+you can see, and a tagged player whose head or hips are outside it gets the yellow "step back a
+little" / "move into view" hint.
 
-## Scoring a run
+### Home Screen files
 
-The page needs the run's recipe to know who should do what and when. Two ways:
-
-- **"Start a 1-minute test run from this device"** builds a recipe with `RunPlayRecipe.build` (same
-  players as the ordinary phone page if it was used in this browser at this address, otherwise the
-  default family), with no lessons so every call-out is a move, sends it to the TV and scores it.
-- **`runinfo` from the TV**, for runs started from the ordinary phone page or the TV remote. See below.
-
-Then, for every move call-out, for every targeted player (everybody for "Everybody…"):
-
-- watched from **300 ms after the call-out starts** (`t` + `REACTION_FLOOR_MS`: nobody reacts faster,
-  so earlier movement is coincidence) until **900 ms after the hit time** (`hitT` + `WINDOW_AFTER_MS`).
-  The right move anywhere in that window = **did it**. Moving as soon as you hear the call is fine;
-  there is no "too early" any more. Otherwise **missed** ("no jump seen", "did duck instead", …);
-- **trick calls** (no "Pip says"): watched from 0.5 s after the call-out starts until 900 ms after
-  `hitT`; **any** move = missed, staying still = did it;
-- **not seen**: the player was out of the picture for most of the window. Nothing is sent: the camera
-  never gives an oops it cannot back up;
-- **not scored**: a left/right call-out with the camera at the side, or a player marked "unsure".
-  Counted separately; nothing is sent;
-- a jump with a deep knee-bend first can show as a duck and then a jump: the jump takes the duck back,
-  so it counts as a jump only;
-- question call-outs (doors) and scripted "funny" characters are not scored, and funny characters
-  are not expected in front of the camera;
-- the verdict is final 900 ms after `hitT`. With **Dry run off**, each *missed* sends
-  `POST /api/send {"to":"tv","msg":{"type":"judge","playerId":"p1"}}`, exactly what the
-  "got it wrong" button sends. The TV accepts that up to 3 s after `hitT` and turns the star into an oops.
-
-The run clock comes from the TV's `status` messages (`tMs`, about once a second), carried forward
-between messages with the page's own clock. Paused, countdown and results are not scored.
-
-### The `runinfo` message (the TV does not send it yet)
-
-Shape, sent TV → phone through the normal relay:
-
-```
-POST /api/send
-{ "to": "parent", "msg": { "type": "runinfo", "recipe": <Recipe> } }
-```
-
-`recipe` is the whole Recipe object from CONTRACT.md, unchanged. The page uses `id`, `title`,
-`durationMs`, `players[].id/name/color/kind/mode/avatar` and `events[].t/hitT/type/target/move/trick`.
-`avatar` is optional (`kid`, `robot`, `hero`, `fairy`, `grandparent`).
-
-Also useful, optional: a `recId` string in every `status` message for the run. The recording is then
-named `runplay-<recId>.mp4`, so the phone's video and the TV's own recording can be matched up.
-
-When to send it:
-
-1. **Every time a run starts**, including replays from the remote and the built-in demo run, at the
-   moment the TV switches to `ready`. Order relative to that `status` does not matter, but it must be
-   within 8 s of it. A new `ready` with no recipe arriving makes this page stop scoring rather than
-   judge the new run against the old call-outs.
-2. Ideally also when a `presence` message shows the number of phones went up while a run is
-   `ready`, `playing` or `paused`, so a camera page opened part-way through can join. Call-outs that
-   have already passed get no verdict.
-
-In `tv/game.js` that is one line in the function that starts a run, next to its first `sendStatus()`:
-
-```
-xhrJson('POST', '/api/send', { to: 'parent', msg: { type: 'runinfo', recipe: recipe } }, null);
-```
-
-and, for (2), the same call in the `presence` branch of `onMessage` when `msg.parent` grew,
-`app.recipe` is set and `app.state` is `ready`, `playing` or `paused`.
-
-## Recording (kept on this device)
-
-- **Record video** switch: records the raw camera picture (no skeleton, no tags, no sound) for each
-  run — starts when the TV says `ready`, stops at `results`, `idle` or stop. **Record now / Stop**
-  works by hand at any time. A red REC badge with the elapsed time shows on the picture.
-- Uses the browser's MediaRecorder with the first supported type of mp4 (H.264), then WebM; about
-  2.5 Mbit/s (roughly 19 MB a minute), at the camera's size (720p at most), written in 1 s pieces so a
-  crash loses little. Stops by itself after 6 minutes.
-- On stop the page offers the file: on a phone through the share sheet ("Save to Files", AirDrop),
-  otherwise as download links. **Nothing is uploaded**; the server never sees the video.
-- Two files: `runplay-<recId or date-time>.mp4|webm` and `runplay-<same>-camera.json` with: `recId`,
-  the wall-clock time the recording started, every `status` (`tMs` plus the time it arrived), every
-  detection, every verdict with its timing relative to `hitT`, the `assignments` log (who was picked,
-  lost, back, unsure, tapped), camera position, all thresholds and the browser's user agent.
-- If the browser has no MediaRecorder the switch is disabled and says so.
-
-## Analyse a video file
-
-For tuning. **Analyse a video file** (or drop a file on the page) runs the same detector over a video
-on this device, frame by frame at 30 per second of video time, with the skeleton drawn, and offers a
-JSON file: calibration states, every tracker event and detection with its video time, and for every
-frame the people found and the visibility the model reported for head, shoulders, hips, knees and
-ankles. The file is read by the browser and goes nowhere. Set the Camera position first.
-
-## Left and right, and the mirrored preview
-
-- Detection always works on the **raw camera frame**. Only the preview is mirrored (selfie camera in
-  the "in front" position, CSS only), and the drawing is mirrored to match. `detect.js` knows nothing
-  about mirroring.
-- "Left" and "right" are the **player's own** left and right while facing the TV.
-  - Camera **in front**: a person's own left is towards the **larger x** of the raw frame, and player
-    1 (left runner on the TV) is the person with the largest raw x. In the mirrored preview that reads
-    naturally: a player leaning to their left is seen moving to the left of the screen.
-  - Camera **behind**: the camera looks the same way as the players, so left is towards the **smaller
-    x**, player 1 is the person with the smallest x, and the preview is not mirrored.
-  - Camera at the **side**: left and right are along the camera's line of sight and are not judged.
-- The measures do not depend on which shoulder the model calls "left": seen from behind it often
-  swaps them.
-
-## Known limits
-
-- **Not tested on a real iPhone, with children, or with more than one real person.** See "What was checked".
-- Behind and side positions are less reliable than in front (see Camera position).
-- With only the upper body visible, a jump is judged from head and shoulders rising together and a
-  duck from both dropping; a big nod plus a shrug can fool it, and a small hop may be missed.
-- A player who crouches so low that their head and shoulders leave the picture is "not seen", not "ducked".
-- Sitting down for a few seconds and then standing up can read as a jump.
-- A player who steps aside and stays there: the first step counts, and after about 2.5 s that becomes
-  their new standing place, so walking back then reads as a move the other way.
-- A person standing very close to the camera at the start is refused ("too close"); if the camera is
-  low and near, players may never get the green line. Raise the camera or step back.
-- Timing is only as good as the TV's `status` clock (once a second, over Wi-Fi): expect about ±100 ms.
-- At most 3 players and 5 people in the picture. Two people standing one behind the other are one
-  person to the camera.
-- If the skeleton never appears on the iPhone, try `…/parent/camera/?delegate=cpu` (skips the GPU path).
-
-## Thresholds to tune
-
-All in the `T` block at the top of `detect.js`. Distances are in **units**: that person's torso length
-(shoulder line to hip line while standing) when the hips are seen, otherwise an estimate from the
-upper body (the larger of 1.5 × shoulder width and 3.5 × head-to-shoulder height). So they do not
-depend on height or distance.
-
-| Constant | Now | Meaning |
-|---|---|---|
-| `JUMP_RISE` / `JUMP_HEAD_RISE` | 0.16 / 0.12 | shoulders, and head, this far above standing height |
-| `JUMP_MIN_SPEED` | 0.9 per second | and rising at least this fast (tiptoes and walking closer are slower) |
-| `JUMP_CANCELS_DUCK_MS` | 700 | a jump this soon after a duck takes the duck back (it was the wind-up) |
-| `DUCK_DROP` / `DUCK_HEAD_DROP` | 0.30 / 0.25 | shoulders, and head, this far below standing height |
-| `DUCK_HOLD_MS` | 320 | held this long (the dip before a jump is shorter) |
-| `LEAN_SHIFT` / `LEAN_TILT` | 0.35 / 0.22 | shoulders moved this far sideways, or (hips seen) this far sideways of the hips |
-| `LEAN_HOLD_MS` | 140 | held this long |
-| `CALIB_MS` / `CALIB_STILL_TOL` | 2000 / 0.18 | stand-still time and how still |
-| `TOO_CLOSE_SHOULDER_WIDTH` / `TOO_CLOSE_SHOULDER_Y` | 0.45 / 0.72 | shoulders wider than this share of the picture height, or lower than this in the picture: too close |
-| `MIN_SHOULDER_VISIBILITY` / `MIN_HIP_VISIBILITY` / `MIN_KNEE_VISIBILITY` | 0.5 each | how sure the model must be before a body part is used |
-| `SHOULDER_TO_TORSO` / `HEAD_TO_TORSO` | 1.5 / 3.5 | upper-body size estimate when hips are not seen |
-| `BACKGROUND_SIZE_RATIO` / `DUPLICATE_DIST` | 0.35 / 0.25 | figures this much smaller than the biggest are background (the TV picture); two poses this close are one person |
-| `MATCH_MAX` / `TRACK_KEEP_MS` | 1.3 / 600 | how far a person may move between frames and still be the same person; how long a vanished person is remembered |
-| `HOLD_GRACE_MS` / `REACQUIRE_MAX` / `REACQUIRE_SIZE_RATIO` | 4000 / 1.5 / 1.5 | a player who left is taken back without a tap within this time, this near, this similar in size |
-| `LOST_FREE_MS` | 2500 | automatic mode only: after this, a lost player is picked up again anywhere |
-| `CROSS_DIST` | 0.5 | someone passing this close to a player makes them "unsure" |
-| `REBASE_STILL_MS` | 2500 | standing still somewhere new for this long becomes the new standing pose |
-| `REACTION_FLOOR_MS` / `WINDOW_AFTER_MS` | 300 / 900 | scoring window: call-out + 300 ms … `hitT` + 900 ms |
-| `TRICK_FROM_CALL_MS` | 500 | trick calls are watched from call-out + this |
-| `MIN_SEEN_FRACTION` / `UNSURE_FRACTION` | 0.5 / 0.2 | seen in less than this share of the window = "not seen"; unsure for more than this share = "not scored" |
-
-Page constants are at the top of `camera.js` (`DEFAULT_NUM_POSES` 5, `MAX_PLAYERS` 3, `MIN_TAP_PX` 64,
-recording bit rate and types).
-
-Too many false moves: raise that move's first number. Real moves missed: lower it. The page exposes
-live numbers for the browser console: `runplayCamera.snapshot()`.
+`manifest.json` and `icons/` (linked from both pages) let the remote be added to the Home Screen and
+open without Safari's bars. Nothing in the pages suggests doing so: with the self-signed certificate
+and a Home Screen app's separate storage it may not work, and it is untested on a real iPhone.
 
 ## Files
 
@@ -337,7 +188,10 @@ live numbers for the browser console: `runplayCamera.snapshot()`.
 - `detect.js`: pure logic, no DOM. `RunPlayDetect.createTracker()` follows people, knows which of them
   are players and turns their poses into moves; `RunPlayDetect.createScorer(recipe)` turns moves plus
   the run clock into did it / missed / not seen / not scored.
-- `test/detect.test.js`, `test/handoff.test.js`: `node proto/parent/camera/test/<name>` (no dependencies).
+- `ui-logic.js`: pure logic of the full-screen camera (hint wording and order, who is next to tag, guide,
+  rotate card, the visible part of a cropped picture, "real moves" text). Global `RunPlayCameraUi`.
+- `test/detect.test.js`, `test/handoff.test.js`, `test/ui.test.js`: `node proto/parent/camera/test/<name>` (no dependencies).
+- `manifest.json`, `icons/`: Home Screen files (see above).
 - `fetch-vendor.sh`, `vendor/`: the library and model.
 
 ## What was checked

@@ -1,0 +1,15 @@
+{
+  "name": "RunPlay",
+  "short_name": "RunPlay",
+  "description": "Phone remote and camera scoring for RunPlay on the TV.",
+  "start_url": "/parent/",
+  "scope": "/parent/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFF8EC",
+  "theme_color": "#1F2140",
+  "icons": [
+    { "src": "/parent/camera/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/parent/camera/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

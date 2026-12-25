@@ -20,6 +20,10 @@
   const PENDING_MAX_AGE_MS = 10 * 60 * 1000;                 // a run set up longer ago than this is dropped
   const DRY_KEY = REMOTE ? 'runplay.camera.dryRemote' : 'runplay.camera.dry';   // remembered separately: test page defaults to dry, remote to real
   const COSTUME_KEY = 'runplay.camera.costumes';
+  const DEBUG_KEY = 'runplay.camera.debug';                  // skeleton lines on the full-screen camera
+  const REC_KEY = 'runplay.camera.record';                   // "Record video" switch
+  const Ui = window.RunPlayCameraUi;
+  const REMOTE_CAMERA_WIDTH = 1280, REMOTE_CAMERA_HEIGHT = 720;   // full-screen mode asks for a wide picture: less is cropped away
   const INK = '#1F2140';
   const BADGE_SHOULDER_SHARE = 0.26;                         // badge text height as a share of the person's shoulder width...
   const BADGE_MIN_PX = 15, BADGE_MAX_PX = 34;                // ...kept between these (CSS pixels)
@@ -73,10 +77,13 @@
     fileResult: $('file-result'), linkAnalysis: $('link-analysis'),
     dry: $('dry'), dryText: $('dry-text'), notice: $('notice'), tally: $('tally'), recipeLine: $('recipe-line'),
     testLine: $('test-line'), log: $('log'), costumes: $('costumes'),
-    rbar: $('rbar'), rpanel: $('rpanel'), rBack: $('r-back'), rTitle: $('r-title'), rTime: $('r-time'), rPause: $('r-pause'), rStop: $('r-stop'),
-    rSetup: $('r-setup'), rRun: $('r-run'), rResults: $('r-results'), rNone: $('r-none'), rMsg: $('r-msg'), rScoreNote: $('r-score-note'),
-    rPlayers: $('r-players'), rRunPlayers: $('r-run-players'), rGo: $('r-go'), rAnyway: $('r-anyway'), rHelp: $('r-help'),
-    rScores: $('r-scores'), rResultsTitle: $('r-results-title'), rAgain: $('r-again'), rBack2: $('r-back2'), rBack3: $('r-back3'), rScore: $('r-score')
+    cam: $('cam'), rBack: $('r-back'), rFlip: $('r-flip'), rMore: $('r-more'), rRec: $('r-rec'), rPill: $('r-pill'), rPlayers: $('r-players'),
+    rGo: $('r-go'), rCtl: $('r-ctl'), rPause: $('r-pause'), rStop: $('r-stop'), rResults: $('r-results'), rResultsTitle: $('r-results-title'),
+    rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rRotate: $('r-rotate'),
+    rSheet: $('r-sheet'), sFront: $('s-front'), sBack: $('s-back'), sSide: $('s-side'), sCostumes: $('s-costumes'), sRecord: $('s-record'),
+    sPractice: $('s-practice'), sAnyway: $('s-anyway'), sGuide: $('s-guide'), sSaveVideo: $('s-save-video'), sSaveJson: $('s-save-json'),
+    sAdvanced: $('s-advanced'), sAdvBody: $('s-adv-body'), sDebug: $('s-debug'), sFile: $('s-file'), sInfo: $('s-info'),
+    rGuide: $('r-guide'), gCard: $('r-gcard'), gPic: $('g-pic'), gTitle: $('g-title'), gText: $('g-text'), gDots: $('g-dots'), gNext: $('g-next')
   };
   function stored(key, fallback) {
     try { const v = window.localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch (e) { return fallback; }
@@ -89,7 +96,7 @@
     stream: null, facing: 'user', deviceIds: [], deviceIndex: -1, mirrored: true, selfie: true, view: initialView(),
     landmarker: null, modelState: 'loading', modelError: '', delegate: '',
     tracker: Detect.createTracker({ maxPlayers: MAX_PLAYERS, view: initialView() }),
-    chooser: null, assignLog: [], anchors: {}, costumes: stored(COSTUME_KEY, true),
+    chooser: null, assignLog: [], anchors: {}, costumes: stored(COSTUME_KEY, true), debug: stored(DEBUG_KEY, false), videoSize: '',
     flip: false, lastFrame: null, lastVideoTime: -1, lastTs: 0,
     analysis: null,       // { running, stop, result, url } while / after analysing a file
     // run
@@ -313,7 +320,8 @@
       return;
     }
     stopCamera();
-    const video = { width: { ideal: CAMERA_WIDTH, max: CAMERA_MAX_WIDTH }, height: { ideal: CAMERA_HEIGHT, max: CAMERA_MAX_HEIGHT }, frameRate: { ideal: CAMERA_FPS } };
+    const video = { width: { ideal: REMOTE ? REMOTE_CAMERA_WIDTH : CAMERA_WIDTH, max: CAMERA_MAX_WIDTH },
+      height: { ideal: REMOTE ? REMOTE_CAMERA_HEIGHT : CAMERA_HEIGHT, max: CAMERA_MAX_HEIGHT }, frameRate: { ideal: CAMERA_FPS } };
     if (state.deviceIndex >= 0 && state.deviceIds[state.deviceIndex]) { video.deviceId = { exact: state.deviceIds[state.deviceIndex] }; }
     else { video.facingMode = state.facing; }
     try {
@@ -688,7 +696,7 @@
     try { window.localStorage.setItem(VIEW_KEY, view); } catch (e) { /* private mode */ }
     applyView();
     resetScorer();
-    beginAssignment('auto');
+    beginAssignment(remote.on && remote.phase === 'setup' ? 'manual' : 'auto');
     addLog('info', 'Camera position: ' + ({ back: 'behind the players', side: 'at the side', front: 'in front of the players' })[view] + '. Stand still to calibrate again.');
   }
 
@@ -758,6 +766,7 @@
     if (!hits.length) { closeChooser(); return; }
     hits.sort((a, b) => (a.css.right - a.css.left) * (a.css.bottom - a.css.top) - (b.css.right - b.css.left) * (b.css.bottom - b.css.top));
     const hit = hits[0];
+    if (remote.on) { remoteTap(hit); return; }           // full-screen camera: hint-led tagging, no pop-up
     const person = hit.slot !== null ? state.lastFrame.frame.people.find((p) => p.slot === hit.slot && !p.calibrating || p.slot === hit.slot && p.trackId === hit.trackId) : null;
     if (person && person.unsure) {                       // "unsure — tap to confirm"
       state.tracker.confirm(hit.slot);
@@ -862,6 +871,14 @@
     const poses = (result && result.landmarks) || [];
     const took = performance.now() - now;
 
+    // The phone was turned (or the camera changed): the picture has a new shape, so positions learnt before mean nothing now.
+    const size = v.videoWidth + 'x' + v.videoHeight;
+    if (state.videoSize && state.videoSize !== size) {
+      state.anchors = {};
+      logAssign('camera picture changed size', { from: state.videoSize, to: size });
+      beginAssignment(state.tracker.mode() === 'manual' ? 'manual' : 'auto');
+    }
+    state.videoSize = size;
     state.tracker.setAspect(v.videoWidth / v.videoHeight);
     const frame = state.tracker.update(now, poses);
     state.lastFrame = { poses: poses, frame: frame, at: now };
@@ -1035,11 +1052,18 @@
     const cx = a ? (a.head ? a.head.x : a.mx) : (c.left + c.right) / 2 * scale;
     const headTop = a ? (a.head ? a.head.y - a.hr * 1.25 : a.my - a.S * 0.75) : c.top * scale;
     const lift = tag.lift ? fs * 1.0 : fs * 0.35;         // room for a tiara or an antenna
-    const x = Math.max(fs * 0.2, Math.min(W - w - fs * 0.2, cx - w / 2));
-    const y = Math.max(fs * 0.2, headTop - h - lift);
-    ctx.lineWidth = Math.max(2, fs * 0.14); ctx.strokeStyle = INK; ctx.lineJoin = 'round';
+    // keep the badge inside the part of the picture that shows on screen, clear of the buttons along the top
+    const win = seenWindow(), H = el.overlay.height;
+    const minX = win.x0 * W + fs * 0.2, maxX = win.x1 * W - w - fs * 0.2;
+    const x = Math.max(minX, Math.min(maxX, cx - w / 2));
+    const y = Math.max(win.y0 * H + (remote.on ? 70 * scale : fs * 0.2), headTop - h - lift);
+    const light = remote.on && !tag.hot;               // full-screen camera: white lettering and rim, as in the mockup
+    ctx.lineWidth = Math.max(2, fs * 0.14); ctx.strokeStyle = light ? '#fff' : INK; ctx.lineJoin = 'round';
+    if (remote.on) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 6 * scale; ctx.shadowOffsetY = 2 * scale; }
     ctx.fillStyle = tag.plain ? 'rgba(31,33,64,.78)' : (tag.hot ? '#FFC93C' : color);
-    ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill(); if (!tag.plain) { ctx.stroke(); }
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill();
+    ctx.shadowColor = 'transparent';
+    if (!tag.plain) { ctx.stroke(); }
     if (disc) {
       ctx.fillStyle = '#fff';
       ctx.beginPath(); ctx.arc(x + h / 2, y + h / 2, h / 2 - ctx.lineWidth * 0.9, 0, Math.PI * 2); ctx.fill();
@@ -1049,7 +1073,7 @@
       ctx.textAlign = 'left';
       ctx.font = 'bold ' + Math.round(fs) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
     }
-    ctx.fillStyle = tag.plain ? '#fff' : INK;
+    ctx.fillStyle = (tag.plain || light) ? '#fff' : INK;
     ctx.fillText(tag.text, x + (disc ? h + padX * 0.3 : padX), y + h / 2 + fs * 0.05);
     ctx.restore();
   }
@@ -1059,7 +1083,7 @@
     const flash = state.flashes[slot];
     const lift = state.costumes && (who.avatar === 'fairy' || who.avatar === 'robot');
     if (person && person.unsure) { return { icon: who.icon, text: who.name + '? tap to confirm', hot: true, lift: lift }; }
-    if (person && person.calibrating) { return { icon: who.icon, text: who.name + ' · stand still ' + Math.round((person.progress || 0) * 100) + '%', hot: false, lift: lift }; }
+    if (person && person.calibrating && !remote.on) { return { icon: who.icon, text: who.name + ' · stand still ' + Math.round((person.progress || 0) * 100) + '%', hot: false, lift: lift }; }
     if (flash && flash.until > now) { return { icon: who.icon, text: who.name + ': ' + MOVE_WORD[flash.move] + '!', hot: true, lift: lift }; }
     return { icon: who.icon, text: who.name, hot: false, lift: lift };
   }
@@ -1085,13 +1109,14 @@
       const a = who ? anchorsFor(p, now, X, Y) : null;
       const dressed = !!who && state.costumes && !!a && !a.stale;
       if (dressed) { drawCostumeBack(who.avatar, a, who.color); }
-      // skeleton: players in their colour, everyone else dim
+      // skeleton: players in their colour, everyone else dim (full-screen camera: only with the debug overlay)
+      const bones = !remote.on || state.debug;
       ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.38)';
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineWidth = who ? unit * 1.6 : unit * 0.9;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      for (const [a1, b1] of BONES) {
+      for (const [a1, b1] of bones ? BONES : []) {
         if (!lm[a1] || !lm[b1] || (lm[a1].visibility ?? 1) < 0.4 || (lm[b1].visibility ?? 1) < 0.4) { continue; }
         ctx.moveTo(X(lm[a1].x), Y(lm[a1].y)); ctx.lineTo(X(lm[b1].x), Y(lm[b1].y));
       }
@@ -1100,7 +1125,8 @@
       // outline box = the tap target (players: only while it matters, so the picture stays clean)
       const c = p.css;
       const unsure = !!(person && person.unsure);
-      if (!who || unsure || (person && person.calibrating)) {
+      const ring = remote.on ? ((!who && remote.phase === 'setup' && !allTagged()) || unsure) : (!who || unsure || (person && person.calibrating));
+      if (ring) {
         ctx.save();
         ctx.lineWidth = unit * (unsure ? 1.4 : 0.8);
         ctx.strokeStyle = unsure ? '#FFC93C' : (who ? who.color : 'rgba(255,255,255,.7)');
@@ -1110,7 +1136,7 @@
       }
       // badge above the head: avatar + name (players), or an invitation to tap (everyone else, when picking by hand)
       if (who) { drawBadge(tagText(slot, person, now), who.color, a, c, scale, W); }
-      else if (manual) { drawBadge({ text: 'tap to pick', plain: true }, '', null, c, scale, W); }
+      else if (manual && !remote.on) { drawBadge({ text: 'tap to pick', plain: true }, '', null, c, scale, W); }
     }
     for (const id in state.anchors) { if (now - state.anchors[id].t > 5000) { delete state.anchors[id]; } }
     const took = performance.now() - t0;
@@ -1240,8 +1266,8 @@
     el.recipeLine.textContent = line;
   }
 
-  // ---------- opened from the remote (?from=remote): set up, GO, in-run bar, results ----------
-  // The ordinary phone page ("the remote") does not start a camera-scored run itself. It leaves the run in
+  // ---------- opened from the remote (?from=remote): full-screen camera, tag the players, GO ----------
+  // Built to mockups/camera.html. The remote does not start a camera-scored run itself: it leaves the run in
   // sessionStorage and comes here; the parent tags the players and presses GO, and only then is the run sent.
   const remote = {
     on: REMOTE,
@@ -1250,7 +1276,10 @@
     last: null,           // the run this page started (for "Play again")
     started: false,       // this page sent the run that is on now
     stopped: false,       // it ended by Stop rather than by finishing
-    sending: false, msg: '', finalScores: []
+    sending: false, msg: '', msgUntil: 0, finalScores: [],
+    pick: null,           // chip the parent tapped: the player the next tap on a person tags
+    guide: -1,            // card of the guide on show, -1 = none
+    chipSig: '', resSig: ''
   };
   function readPendingRun() {
     let raw = null;
@@ -1267,26 +1296,72 @@
   function clearPendingRun() { try { window.sessionStorage.removeItem(PENDING_KEY); } catch (e) { /* nothing to clear */ } }
   function storePendingRun(run) { try { window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(run)); } catch (e) { /* stays in memory */ } }
   function isLiveState(s) { return s === 'ready' || s === 'playing' || s === 'paused'; }
+  function remoteSay(text) { remote.msg = text; remote.msgUntil = performance.now() + 6000; }
 
   function enterSetup(run, keepTags) {
     remote.pending = run;
     remote.phase = 'setup';
     remote.msg = '';
     remote.stopped = false;
+    remote.pick = null;
     useRecipe(run.recipe, 'the remote', keepTags);
     resetScorer();
     renderRemote();
   }
-  function initRemote() {
-    if (!remote.on) { return; }
-    document.body.classList.add('remote');
-    el.rbar.hidden = false; el.rpanel.hidden = false;
-    const got = readPendingRun();
-    if (got.run) { enterSetup(got.run, false); return; }
-    if (got.why === 'old') { remote.msg = 'That run was set up more than 10 minutes ago, so it was dropped. Go back to the remote and send it again.'; }
-    else if (got.why === 'damaged') { remote.msg = 'The run did not arrive from the remote. Go back and send it again.'; }
-    renderRemote();
+  function isHandheld() {
+    try { return window.matchMedia('(hover: none) and (pointer: coarse)').matches; } catch (e) { return false; }
   }
+  function initRemote() {
+    if (!remote.on) { return false; }
+    document.body.classList.add('remote');
+    el.cam.hidden = false;
+    // Sideways if the browser lets a page ask (iPhone Safari does not; the "turn your phone" card covers that).
+    try {
+      const p = window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock('landscape');
+      if (p && p.catch) { p.catch(() => {}); }
+    } catch (e) { /* not supported */ }
+    const got = readPendingRun();
+    if (got.run) { enterSetup(got.run, false); }
+    else if (got.why === 'old') { remote.msg = 'That run was set up more than 10 minutes ago. Go back to the remote and send it again.'; remote.msgUntil = Infinity; }
+    else if (got.why === 'damaged') { remote.msg = 'The run did not arrive from the remote. Go back and send it again.'; remote.msgUntil = Infinity; }
+    let seen = null;
+    try { seen = window.localStorage.getItem(Ui.GUIDE_KEY); } catch (e) { seen = null; }
+    // The camera is asked for only after the guide, so the first thing a new parent sees is not a permission box.
+    if (Ui.guideNeeded(seen, false)) { showGuide(0); } else { startCamera(); }
+    renderRemote();
+    return true;
+  }
+
+  // ----- one-time guide -----
+  function showGuide(i) {
+    remote.guide = i;
+    const card = Ui.GUIDE_CARDS[i];
+    el.gPic.textContent = card.pic; el.gTitle.textContent = card.title; el.gText.textContent = card.text;
+    Array.from(el.gDots.children).forEach((d, n) => d.classList.toggle('a', n === i));
+    el.gNext.textContent = i === Ui.GUIDE_CARDS.length - 1 ? 'Got it' : 'Next';
+    el.rGuide.hidden = false;
+  }
+  function guideStep(by) {
+    const i = remote.guide + by;
+    if (i < 0) { return; }
+    if (i < Ui.GUIDE_CARDS.length) { showGuide(i); return; }
+    remote.guide = -1;
+    el.rGuide.hidden = true;
+    try { window.localStorage.setItem(Ui.GUIDE_KEY, '1'); } catch (e) { /* private mode: it will show again */ }
+    if (!state.stream) { startCamera(); }
+  }
+
+  // ----- who is tagged -----
+  function taggedFlags() {
+    const people = (state.lastFrame && state.lastFrame.frame.people) || [];
+    const manual = state.tracker.mode() === 'manual';
+    return state.players.map((p, i) => {
+      const q = people.find((x) => x.slot === i);
+      return !!q && (manual ? q.state !== 'unassigned' : !q.calibrating);
+    });
+  }
+  function taggedCount() { return taggedFlags().filter(Boolean).length; }
+  function allTagged() { return state.players.length === 0 || (state.tracker.mode() === 'manual' && taggedCount() >= state.players.length); }
   // People in the picture nobody tagged, in the order players are handed out automatically.
   function untaggedInOrder() {
     const lf = state.lastFrame;
@@ -1297,16 +1372,10 @@
     else { free.sort((a, b) => f * (state.view === 'back' ? a.cx - b.cx : b.cx - a.cx)); }
     return free;
   }
-  function taggedCount() {
-    const lf = state.lastFrame;
-    if (!lf || state.tracker.mode() !== 'manual') { return 0; }
-    return lf.frame.calibration.assigned || 0;
-  }
-  function allTagged() { return state.players.length === 0 || taggedCount() >= state.players.length; }
-  // "Start anyway": the players nobody tapped are taken automatically, left to right.
+  // "Start without tagging": the players nobody tapped are taken automatically, left to right.
   function fillUntagged() {
     if (!state.players.length) { return; }
-    if (taggedCount() === 0) { beginAssignment('auto'); return; }
+    if (state.tracker.mode() !== 'manual' || taggedCount() === 0) { beginAssignment('auto'); return; }
     const lf = state.lastFrame;
     const used = {};
     for (const t of lf.frame.tracks) { if (t.slot !== null && t.slot !== undefined) { used[t.slot] = true; } }
@@ -1315,20 +1384,56 @@
       if (used[i]) { continue; }
       const t = people.shift();
       const okay = state.tracker.assign(t.id, i);
-      logAssign('start anyway: assigned in order', { trackId: t.id, slot: i, player: playerFor(i).name, ok: okay });
+      logAssign('start without tagging: assigned in order', { trackId: t.id, slot: i, player: playerFor(i).name, ok: okay });
     }
   }
+  // A tap on a person in the picture (hint-led: "Tap Aisha", then tap her).
+  function remoteTap(hit) {
+    if (remote.phase === 'results' || remote.phase === 'none' || !el.rRotate.hidden) { return; }
+    const lf = state.lastFrame;
+    const person = (hit.slot !== null && hit.slot !== undefined) ? lf.frame.people.find((p) => p.slot === hit.slot) : null;
+    if (person && person.unsure) {
+      state.tracker.confirm(hit.slot);
+      logAssign('confirmed by tap', { slot: hit.slot, player: playerFor(hit.slot).name });
+      renderRemote();
+      return;
+    }
+    const manual = state.tracker.mode() === 'manual';
+    if (!manual && remote.phase !== 'setup') { return; }                      // automatic players during a run: leave them be
+    if (manual && hit.slot !== null && hit.slot !== undefined) { return; }    // already somebody: untag from their chip
+    const target = Ui.tapTarget(manual ? taggedFlags() : state.players.map(() => false), remote.pick);
+    if (target === -1) { return; }
+    remote.pick = null;
+    assignPerson(hit.trackId, target);
+    renderRemote();
+  }
+  // A tap on a chip: a tagged chip is untagged; an untagged one becomes "next".
+  function chipTap(i) {
+    if (remote.phase === 'results' || remote.phase === 'none') { return; }
+    const lf = state.lastFrame;
+    if (state.tracker.mode() !== 'manual') {
+      beginAssignment('manual');                       // from automatic players to tagging by hand
+      remote.pick = i;
+    } else if (taggedFlags()[i]) {
+      const t = lf && lf.frame.tracks.find((x) => x.slot === i);
+      if (t) { state.tracker.assign(t.id, null); logAssign('untagged from the chip', { slot: i, player: playerFor(i).name }); }
+      else { beginAssignment('manual'); }              // that person is out of the picture: nothing to untag, start over
+      remote.pick = i;
+    } else { remote.pick = remote.pick === i ? null : i; }
+    renderRemote();
+  }
+
   function pressGo(anyway) {
     const run = remote.pending;
     if (!run || remote.sending || remote.phase !== 'setup') { return; }
-    if (!anyway && !allTagged()) { return; }
+    if (!anyway && !allTagged()) { el.rPill.classList.remove('pulse'); void el.rPill.offsetWidth; el.rPill.classList.add('pulse'); return; }
     if (anyway) { fillUntagged(); }
     remote.sending = true; remote.msg = '';
     renderRemote();
     // Exactly the message parent/app.js sends for "Send to TV".
     post('tv', { type: 'run', recipe: run.recipe, record: run.record === true }).then((out) => {
       remote.sending = false;
-      if (!out || !out.delivered) { remote.msg = 'TV is not connected — open the TV page first'; renderRemote(); return; }
+      if (!out || !out.delivered) { remoteSay('TV is not connected — open the TV page first'); renderRemote(); return; }
       clearPendingRun();
       remote.last = run; remote.pending = null; remote.started = true; remote.stopped = false;
       remote.phase = 'starting';
@@ -1337,7 +1442,7 @@
       renderRemote();
     }).catch(() => {
       remote.sending = false;
-      remote.msg = 'Could not reach the RunPlay server. Is it still running on the Mac, and is this phone on the same Wi-Fi?';
+      remoteSay('Could not reach the Mac. Same Wi-Fi?');
       renderRemote();
     });
   }
@@ -1347,7 +1452,7 @@
       remote.msg = '';
       if (action === 'stop') { remote.stopped = true; }
       renderRemote();
-    }).catch(() => { remote.msg = 'That did not reach the TV. Check the Wi-Fi and try again.'; renderRemote(); });
+    }).catch(() => { remoteSay('That did not reach the TV'); renderRemote(); });
   }
   function remoteBack(e) {
     if (e) { e.preventDefault(); }
@@ -1379,109 +1484,170 @@
     else if (!live && remote.phase === 'running') {
       remote.phase = 'results';
       if (msg.state !== 'results') { remote.stopped = true; }
-      if (Array.isArray(msg.scores) && msg.scores.length) { remote.finalScores = msg.scores; }
     }
-    if (live && Array.isArray(msg.scores)) { remote.finalScores = msg.scores; }
-    if (remote.phase === 'results' && msg.state === 'results' && Array.isArray(msg.scores)) { remote.finalScores = msg.scores; }
+    if ((live || (remote.phase === 'results' && msg.state === 'results')) && Array.isArray(msg.scores) && msg.scores.length) { remote.finalScores = msg.scores; }
     renderRemote();
   }
-  function chipFor(slot, extra) {
-    const who = playerFor(slot);
-    const s = document.createElement('span');
-    s.className = 'rchip' + (extra.cls ? ' ' + extra.cls : '');
-    s.style.borderColor = who.color;
-    const dot = document.createElement('i'); dot.style.background = who.color; dot.textContent = who.icon;
-    const t = document.createElement('span'); t.textContent = who.name + (extra.text ? ' ' + extra.text : '');
-    s.append(dot, t);
-    return s;
+
+  // ----- what the parent can actually see (the picture is cropped to cover the screen) -----
+  function seenWindow() {
+    const v = el.video;
+    return remote.on ? Ui.coverWindow(v.videoWidth, v.videoHeight, window.innerWidth, window.innerHeight) : { x0: 0, y0: 0, x1: 1, y1: 1 };
+  }
+  // Framing trouble worth one yellow line: somebody too close, or a tagged player partly outside the visible picture.
+  function framingTrouble() {
+    const lf = state.lastFrame, out = { tooClose: false, closeName: '', outName: '' };
+    if (!lf) { return out; }
+    const win = seenWindow();
+    for (const t of lf.frame.tracks) {
+      const tagged = t.slot !== null && t.slot !== undefined && !!state.players[t.slot];
+      const lm = lf.poses[t.poseIndex];
+      if (t.framing === 'close') { out.tooClose = true; if (tagged && !out.closeName) { out.closeName = playerFor(t.slot).name; } }
+      if (!tagged || !lm) { continue; }
+      const head = lm[0] && (lm[0].visibility ?? 1) >= 0.5 ? lm[0] : null;
+      const hipsSeen = lm[23] && lm[24] && Math.min(lm[23].visibility ?? 1, lm[24].visibility ?? 1) >= 0.5;
+      const how = Ui.outOfView({ headX: head ? head.x : null, headY: head ? head.y - 0.04 : null, hipY: hipsSeen ? (lm[23].y + lm[24].y) / 2 : null }, win);
+      if (how === 'close' && !out.closeName) { out.closeName = playerFor(t.slot).name; }
+      else if (how === 'side' && !out.outName) { out.outName = playerFor(t.slot).name; }
+    }
+    return out;
+  }
+
+  function starsFor(id) {
+    const st = state.status;
+    const sc = st && Array.isArray(st.scores) ? st.scores.find((s) => s.id === id) : null;
+    return sc ? Number(sc.stars) || 0 : 0;
   }
   function renderRemote() {
     if (!remote.on) { return; }
-    const st = state.status, phase = remote.phase;
-    const recipe = state.recipe;
-    document.body.dataset.phase = phase;
-    // top bar
-    let title = recipe && (phase !== 'none') ? (recipe.title || 'Run') : (st && isLiveState(st.state) ? (st.title || 'Run') : 'Camera scoring');
-    let time = '';
-    if (phase === 'running' && st) {
+    const st = state.status, phase = remote.phase, recipe = state.recipe;
+    const now = performance.now();
+    if (remote.msg && now > remote.msgUntil) { remote.msg = ''; }
+    const setup = phase === 'setup', running = phase === 'running' || phase === 'starting';
+    const people = (state.lastFrame && state.lastFrame.frame.people) || [];
+    const tagged = taggedFlags();
+    const trouble = framingTrouble();
+    const unsure = state.players.map((p, i) => { const q = people.find((x) => x.slot === i); return !!q && !!q.unsure; });
+    const manual = state.tracker.mode() === 'manual';
+
+    // the one hint
+    let hint = { text: '', kind: 'info' };
+    if (setup || phase === 'none') {
+      hint = Ui.setupHint({ error: remote.msg, noRun: phase === 'none', sending: remote.sending, cameraOn: !!state.stream || remote.guide !== -1,
+        modelReady: state.modelState === 'ready', peopleSeen: state.lastFrame ? state.lastFrame.frame.tracks.length : 0,
+        tooClose: trouble.tooClose, closeName: trouble.closeName, outName: trouble.outName,
+        names: state.players.map((p) => p.name), tagged: manual ? tagged : tagged.map(() => false), unsure: unsure, selected: remote.pick });
+      if (state.modelState !== 'ready' && state.modelState !== 'loading') { hint = { text: 'The pose model did not load', kind: 'bad' }; }
+    } else if (running) {
       const rt = runClock();
-      const t = rt !== null ? rt : (Number(st.tMs) || 0);
-      const left = Math.max(0, (Number(st.durationMs) || 0) - t);
-      time = st.state === 'ready' ? 'Get ready' : (st.state === 'paused' ? 'Paused · ' + fmtClock(left) + ' left' : fmtClock(left) + ' left');
-    } else if (phase === 'setup') { time = 'Set up'; }
-    else if (phase === 'starting') { time = 'Starting…'; }
-    else if (phase === 'results') { time = remote.stopped ? 'Stopped' : 'Finished'; }
-    el.rTitle.textContent = title; el.rTime.textContent = time;
-    const running = phase === 'running';
-    el.rPause.hidden = !running; el.rStop.hidden = !running;
-    if (running && st) {
-      el.rPause.textContent = st.state === 'paused' ? '▶ Resume' : '❚❚ Pause';
+      const t = rt !== null ? rt : (st ? Number(st.tMs) || 0 : 0);
+      let move = '';
+      if (rt !== null && state.scorer) {
+        const up = state.scorer.upcoming(rt);
+        if (up && !up.event.trick && rt >= up.event.t) { move = MOVE_WORD[up.event.move] || ''; }
+      }
+      const ui = unsure.indexOf(true);
+      hint = Ui.runHint({ error: remote.msg, state: phase === 'starting' ? 'starting' : (st ? st.state : 'ready'), leftMs: (st ? Number(st.durationMs) || 0 : 0) - t,
+        move: move, unsureName: ui === -1 ? '' : state.players[ui].name, tooClose: false, closeName: trouble.closeName, outName: trouble.outName });
+    }
+    const rotate = Ui.rotateNeeded(window.innerWidth, window.innerHeight, isHandheld());
+    if (rotate || remote.guide !== -1) { hint = { text: '', kind: 'info' }; }      // those cards are the one thing to read
+    el.rPill.hidden = !hint.text;
+    if (hint.text) {
+      if (el.rPill.textContent !== hint.text) { el.rPill.textContent = hint.text; }
+      el.rPill.classList.toggle('warn', hint.kind === 'warn');
+      el.rPill.classList.toggle('bad', hint.kind === 'bad');
+      el.rPill.classList.toggle('tappable', !state.stream);
+    }
+
+    // corners
+    el.rFlip.hidden = !setup;
+    el.rGo.hidden = !(setup || phase === 'none');
+    el.rGo.setAttribute('aria-disabled', String(!(setup && allTagged() && !remote.sending)));
+    el.rCtl.hidden = phase !== 'running';
+    if (phase === 'running' && st) {
+      el.rPause.textContent = st.state === 'paused' ? '▶' : '⏸';
+      el.rPause.setAttribute('aria-label', st.state === 'paused' ? 'Resume' : 'Pause');
       el.rPause.disabled = st.state === 'ready';
     }
-    // panel under the picture
-    el.rSetup.hidden = phase !== 'setup';
-    el.rRun.hidden = !(phase === 'starting' || phase === 'running');
+    el.rRec.hidden = !rec.recorder;
+
+    // player chips: dim -> "next" -> white with a tick; stars from the TV during the run
+    const next = setup ? Ui.tapTarget(manual ? tagged : tagged.map(() => false), remote.pick) : -1;
+    const chips = state.players.map((p, i) => {
+      const who = playerFor(i);
+      const on = running ? true : (manual && tagged[i]);
+      return { i: i, icon: who.icon, color: who.color, cls: on ? 'on' : (i === next ? 'next' : ''), text: who.name + (running ? ' ' : (on ? ' ✓' : '')),
+        small: running ? '⭐ ' + starsFor(who.id) : '' };
+    });
+    const sig = phase === 'results' ? '' : JSON.stringify(chips);
+    if (sig !== remote.chipSig) {
+      remote.chipSig = sig;
+      el.rPlayers.replaceChildren(...(sig ? chips : []).map((c) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'pchip' + (c.cls ? ' ' + c.cls : ''); b.dataset.slot = String(c.i);
+        const em = document.createElement('em'); em.style.background = c.color; em.textContent = c.icon;
+        b.append(em, document.createTextNode(c.text));
+        if (c.small) { const s = document.createElement('small'); s.textContent = c.small; b.append(s); }
+        b.addEventListener('click', () => chipTap(c.i));
+        return b;
+      }));
+    }
+
+    // results card: the TV's stars beside what the camera really saw
     el.rResults.hidden = phase !== 'results';
-    el.rNone.hidden = phase !== 'none';
-    el.rMsg.textContent = remote.msg; el.rMsg.hidden = !remote.msg;
-    el.rScoreNote.textContent = state.dryRun ? 'Practice: the camera’s results stay on this phone.'
-      : 'Camera scoring is ON: when the camera sees a miss, that star becomes an oops on the TV.';
-    el.rScoreNote.className = 'rnote' + (state.dryRun ? '' : ' hot');
-    const people = (state.lastFrame && state.lastFrame.frame.people) || [];
-    const manual = state.tracker.mode() === 'manual';
-    if (phase === 'setup') {
-      const chips = [];
-      for (let i = 0; i < state.players.length; i++) {
-        const p = people.find((q) => q.slot === i);
-        const tagged = manual && !!p && p.state !== 'unassigned';
-        chips.push(chipFor(i, tagged ? { cls: 'ok', text: p.calibrating ? '· stand still…' : '✓' } : { cls: 'todo', text: '· tap them' }));
-      }
-      const off = recipe ? recipe.players.filter((p) => p.mode === 'funny') : [];
-      if (off.length) {
-        const s = document.createElement('span'); s.className = 'rchip off';
-        s.textContent = 'Not on camera: ' + off.map((p) => p.name).join(', ');
-        chips.push(s);
-      }
-      el.rPlayers.replaceChildren(...chips);
-      const ready = allTagged();
-      el.rGo.disabled = !ready || remote.sending;
-      el.rGo.textContent = remote.sending ? 'Sending…' : 'GO';
-      el.rAnyway.hidden = ready || remote.sending;
-      el.rHelp.textContent = ready ? (state.players.length ? 'Everyone is tagged. Press GO to start the run on the TV.' : 'Nobody to watch in this run. Press GO to start it.')
-        : 'Tap each player in the picture and choose their name (' + taggedCount() + ' of ' + state.players.length + ').';
-    } else if (phase === 'starting' || phase === 'running') {
-      const chips = [];
-      for (let i = 0; i < state.players.length; i++) {
-        const who = playerFor(i);
-        const t = (state.scorer && state.scorer.tally[who.id]) || { done: 0, missed: 0 };
-        chips.push(chipFor(i, { cls: 'ok', text: '✓ ' + t.done + '  ✗ ' + t.missed }));
-      }
-      el.rRunPlayers.replaceChildren(...chips);
-    } else if (phase === 'results') {
-      const rows = [];
+    if (phase === 'results') {
       const tv = remote.finalScores || [];
       const ids = recipe ? recipe.players.map((p) => p.id) : tv.map((s) => s.id);
-      for (const id of ids) {
+      const rows = ids.map((id) => {
         const sc = tv.find((s) => s.id === id) || {};
         const rp = recipe ? recipe.players.find((p) => p.id === id) : null;
         const slot = state.players.findIndex((p) => p.id === id);
-        const t = state.scorer && state.scorer.tally[id];
-        const row = document.createElement('div'); row.className = 'rrow';
-        const name = document.createElement('b');
-        name.textContent = (slot >= 0 ? playerFor(slot).icon + ' ' : '') + (sc.name || (rp && rp.name) || id);
-        if (rp && typeof rp.color === 'string') { name.style.borderColor = rp.color; }
-        const tvs = document.createElement('span'); tvs.textContent = 'TV: ★ ' + (Number(sc.stars) || 0) + ' · oops ' + (Number(sc.oops) || 0);
-        const cam = document.createElement('span');
-        cam.textContent = t ? 'Camera: did ' + t.done + ' · missed ' + t.missed + (t.unseen ? ' · not seen ' + t.unseen : '') + (t.notscored ? ' · not scored ' + t.notscored : '')
-          : 'Camera: not watched';
-        row.append(name, tvs, cam);
-        rows.push(row);
+        const avatar = rp ? (AVATAR_ICONS[rp.avatar] ? rp.avatar : (rp.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
+        const real = slot >= 0 && state.scorer ? Ui.realMoves(state.scorer.results, id) : '';
+        return { icon: AVATAR_ICONS[avatar], color: (rp && typeof rp.color === 'string') ? rp.color : '#6C4DF6', name: sc.name || (rp && rp.name) || id,
+          text: '⭐ ' + (Number(sc.stars) || 0) + (slot >= 0 ? ' · ' + (real || 'no moves seen') : '') };
+      });
+      const rsig = JSON.stringify(rows) + remote.stopped + !!rec.last;
+      if (rsig !== remote.resSig) {
+        remote.resSig = rsig;
+        el.rResultsTitle.textContent = ((recipe && recipe.title) || 'Run') + (remote.stopped ? ' — stopped' : ' — done!');
+        el.rScores.replaceChildren(...rows.map((r) => {
+          const row = document.createElement('div'); row.className = 'rrow';
+          const em = document.createElement('em'); em.style.background = r.color; em.textContent = r.icon;
+          const span = document.createElement('span'); span.textContent = r.text;
+          row.append(em, document.createTextNode(r.name), span);
+          return row;
+        }));
+        el.rAgain.hidden = !remote.last;
+        el.rSaveVideo.hidden = !rec.last;
       }
-      el.rScores.replaceChildren(...rows);
-      el.rResultsTitle.textContent = remote.stopped ? 'Run stopped' : 'Results';
-      el.rAgain.hidden = !remote.last;
+    } else { remote.resSig = ''; }
+
+    el.rRotate.hidden = !rotate;
+    el.cam.classList.toggle('turn', rotate);
+    if (!el.rSheet.hidden) { renderSheet(); }
+  }
+
+  // ----- the options sheet behind "⋯" -----
+  function renderSheet() {
+    el.sFront.setAttribute('aria-pressed', String(state.view === 'front'));
+    el.sBack.setAttribute('aria-pressed', String(state.view === 'back'));
+    el.sSide.setAttribute('aria-pressed', String(state.view === 'side'));
+    el.sCostumes.checked = state.costumes;
+    el.sRecord.checked = rec.autoOn; el.sRecord.disabled = !rec.supported;
+    el.sPractice.checked = state.dryRun;
+    el.sDebug.checked = state.debug;
+    el.sAnyway.hidden = remote.phase !== 'setup';
+    el.sSaveVideo.hidden = !rec.last; el.sSaveJson.hidden = !rec.last;
+    if (!el.sAdvBody.hidden) {
+      const v = el.video;
+      el.sInfo.textContent = 'Detector: MediaPipe pose (lite), ' + (state.delegate || '…') + ' · ' + state.stats.fps.toFixed(0) + ' frames a second · ' +
+        state.stats.poses + ' of up to ' + NUM_POSES + ' people · camera ' + v.videoWidth + '×' + v.videoHeight +
+        (rec.supported ? '' : ' · this browser cannot record video') + '. The picture never leaves this phone.';
     }
   }
+  function openSheet(open) { el.rSheet.hidden = !open; if (open) { renderSheet(); } }
 
   // ---------- wiring ----------
   el.viewFront.addEventListener('click', () => setView('front'));
@@ -1511,27 +1677,62 @@
   function applyDry(on, save) {
     state.dryRun = on;
     if (save) { remember(DRY_KEY, on); }
-    el.dry.checked = on; el.rScore.checked = !on;
+    el.dry.checked = on;
     el.dryText.textContent = on ? 'results stay on this page; nothing is sent to the TV' : 'OFF — a miss turns that player’s star into an oops on the TV';
     renderTally(); renderRemote();
   }
   el.dry.addEventListener('change', () => applyDry(el.dry.checked, true));
-  el.rScore.addEventListener('change', () => applyDry(!el.rScore.checked, true));
   el.costumes.checked = state.costumes;
-  el.costumes.addEventListener('change', () => { state.costumes = el.costumes.checked; remember(COSTUME_KEY, state.costumes); });
+  function setCostumes(on) { state.costumes = on; remember(COSTUME_KEY, on); el.costumes.checked = on; el.sCostumes.checked = on; }
+  el.costumes.addEventListener('change', () => setCostumes(el.costumes.checked));
+  // full-screen camera (opened from the remote)
   el.rBack.addEventListener('click', remoteBack);
   el.rBack2.addEventListener('click', remoteBack);
-  el.rBack3.addEventListener('click', remoteBack);
+  el.rFlip.addEventListener('click', switchCamera);
+  el.rMore.addEventListener('click', () => openSheet(true));
+  el.rSheet.addEventListener('click', (e) => { if (e.target === el.rSheet) { openSheet(false); } });
+  el.rPill.addEventListener('click', () => { if (!state.stream && remote.guide === -1) { startCamera(); } });
+  el.rPill.addEventListener('animationend', () => el.rPill.classList.remove('pulse'));
   el.rGo.addEventListener('click', () => pressGo(false));
-  el.rAnyway.addEventListener('click', () => pressGo(true));
   el.rPause.addEventListener('click', () => {
     const s = state.status && state.status.state;
     if (s === 'playing') { remoteControl('pause'); } else if (s === 'paused') { remoteControl('resume'); }
   });
   el.rStop.addEventListener('click', () => remoteControl('stop'));
   el.rAgain.addEventListener('click', playAgain);
+  el.rSaveVideo.addEventListener('click', () => { if (rec.last) { saveFile(rec.last.videoFile, rec.last.videoUrl); } });
+  el.sSaveVideo.addEventListener('click', () => { if (rec.last) { saveFile(rec.last.videoFile, rec.last.videoUrl); } });
+  el.sSaveJson.addEventListener('click', () => { if (rec.last) { saveFile(rec.last.jsonFile, rec.last.jsonUrl); } });
+  el.sFront.addEventListener('click', () => { setView('front'); renderSheet(); });
+  el.sBack.addEventListener('click', () => { setView('back'); renderSheet(); });
+  el.sSide.addEventListener('click', () => { setView('side'); renderSheet(); });
+  el.sCostumes.addEventListener('change', () => setCostumes(el.sCostumes.checked));
+  el.sRecord.addEventListener('change', () => { el.recAuto.checked = el.sRecord.checked; el.recAuto.dispatchEvent(new Event('change')); });
+  el.sPractice.addEventListener('change', () => applyDry(el.sPractice.checked, true));
+  el.sDebug.addEventListener('change', () => { state.debug = el.sDebug.checked; remember(DEBUG_KEY, state.debug); });
+  el.sAnyway.addEventListener('click', () => { openSheet(false); pressGo(true); });
+  el.sGuide.addEventListener('click', () => { openSheet(false); showGuide(0); });
+  el.sAdvanced.addEventListener('click', () => {
+    el.sAdvBody.hidden = !el.sAdvBody.hidden;
+    el.sAdvanced.setAttribute('aria-expanded', String(!el.sAdvBody.hidden));
+    renderSheet();
+  });
+  el.sFile.addEventListener('change', () => { if (el.sFile.files[0]) { openSheet(false); analyseFile(el.sFile.files[0]); } });
+  el.gNext.addEventListener('click', () => guideStep(1));
+  let guideX = null;
+  el.rGuide.addEventListener('touchstart', (e) => { guideX = e.touches[0].clientX; }, { passive: true });
+  el.rGuide.addEventListener('touchend', (e) => {
+    if (guideX === null) { return; }
+    const dx = e.changedTouches[0].clientX - guideX;
+    guideX = null;
+    if (dx < -40) { guideStep(1); } else if (dx > 40) { guideStep(-1); }
+  }, { passive: true });
+  window.addEventListener('resize', renderRemote);
+  window.addEventListener('orientationchange', renderRemote);
+  el.video.addEventListener('loadedmetadata', renderRemote);
   el.recAuto.addEventListener('change', () => {
     rec.autoOn = el.recAuto.checked;
+    remember(REC_KEY, rec.autoOn);
     // switched on while a run is already going: start now
     const st = state.status && state.status.state;
     if (rec.autoOn && !rec.recorder && (st === 'ready' || st === 'playing' || st === 'paused')) { startRecording('run'); }
@@ -1560,7 +1761,9 @@
       people: state.lastFrame ? state.lastFrame.frame.people.map((p) => ({ slot: p.slot, state: p.state, visible: p.visible, unsure: !!p.unsure, framing: p.framing, trackId: p.trackId })) : [],
       onScreen: peopleOnScreen().map((p) => ({ trackId: p.trackId, slot: p.slot, css: p.css, framing: p.framing })),
       drawMs: Math.round(state.stats.drawMs * 100) / 100, costumes: state.costumes,
-      remote: { on: remote.on, phase: remote.phase, pending: !!remote.pending, msg: remote.msg, started: remote.started, goEnabled: !el.rGo.disabled, tagged: taggedCount() },
+      remote: { on: remote.on, phase: remote.phase, pending: !!remote.pending, msg: remote.msg, started: remote.started, goEnabled: el.rGo.getAttribute('aria-disabled') === 'false',
+        tagged: taggedCount(), hint: el.rPill.hidden ? '' : el.rPill.textContent, hintKind: el.rPill.className, guide: remote.guide, rotate: !el.rRotate.hidden,
+        chips: Array.from(el.rPlayers.children).map((c) => c.className.replace('pchip', '').trim() + '|' + c.textContent), window: seenWindow() },
       framingLine: el.framing.textContent, prompt: el.prompt.hidden ? '' : el.prompt.textContent, assignLog: state.assignLog.slice(-30),
       calibration: state.lastFrame ? state.lastFrame.frame.calibration : null,
       metrics: state.lastFrame ? state.lastFrame.frame.people.map((p) => p.metrics) : [],
@@ -1577,11 +1780,12 @@
 
   applyView();
   applyDry(state.dryRun, false);
-  initRemote();
+  if (rec.supported && stored(REC_KEY, false)) { el.recAuto.checked = true; rec.autoOn = true; }
+  const fromRemote = initRemote();
   renderChips();
   renderTally();
   renderRec();
   connect();
-  loadModel().then(renderChips);
-  startCamera();
+  loadModel().then(() => { renderChips(); renderRemote(); });
+  if (!fromRemote) { startCamera(); }                  // from the remote the camera starts after the one-time guide
 })();
