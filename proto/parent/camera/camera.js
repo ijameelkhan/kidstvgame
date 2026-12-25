@@ -91,9 +91,15 @@
   function remember(key, on) { try { window.localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* private mode */ } }
   const ctx = el.overlay.getContext('2d');
 
+  // Which camera first: on a phone the BACK camera (the grown-up points it at the players and watches the screen);
+  // on a computer the webcam. The flip button's choice is remembered.
+  function initialFacing() {
+    try { const f = localStorage.getItem('runplay.camera.facing'); if (f === 'user' || f === 'environment') { return f; } } catch (e) { /* ignore */ }
+    return /iPhone|iPad|Android/i.test(navigator.userAgent) ? 'environment' : 'user';
+  }
   const state = {
     // camera + model
-    stream: null, facing: 'user', deviceIds: [], deviceIndex: -1, mirrored: true, selfie: true, view: initialView(),
+    stream: null, facing: initialFacing(), deviceIds: [], deviceIndex: -1, mirrored: true, selfie: true, view: initialView(),
     landmarker: null, modelState: 'loading', modelError: '', delegate: '',
     tracker: Detect.createTracker({ maxPlayers: MAX_PLAYERS, view: initialView() }),
     chooser: null, assignLog: [], anchors: {}, costumes: stored(COSTUME_KEY, true), debug: stored(DEBUG_KEY, false), videoSize: '',
@@ -365,7 +371,10 @@
   function switchCamera() {
     const isPhone = /iPhone|iPad|Android/i.test(navigator.userAgent);
     if (!isPhone && state.deviceIds.length > 1) { state.deviceIndex = (state.deviceIndex + 1) % state.deviceIds.length; }
-    else { state.deviceIndex = -1; state.facing = state.facing === 'user' ? 'environment' : 'user'; }
+    else {
+      state.deviceIndex = -1; state.facing = state.facing === 'user' ? 'environment' : 'user';
+      try { localStorage.setItem('runplay.camera.facing', state.facing); } catch (e) { /* ignore */ }
+    }
     startCamera();
   }
   let wakeLock = null;
