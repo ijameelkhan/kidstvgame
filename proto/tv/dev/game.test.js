@@ -455,6 +455,41 @@ test('sayUrls: countdown clips first, then every distinct clip once in play orde
   assert.strictEqual(G.sayUrls({ events: [{ t: 1, hitT: 2 }] }).length, 4);
 });
 
+test('loading: warmFraction counts finished fetches, ok or failed', function () {
+  assert.strictEqual(G.warmFraction({ total: 10, ok: 3, failed: 2 }), 0.5);
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 0, failed: 0 }), 0);
+  assert.strictEqual(G.warmFraction({ total: 4, ok: 4, failed: 1 }), 1);
+  assert.strictEqual(G.warmFraction({ total: 0, ok: 0, failed: 0 }), 1);
+  assert.strictEqual(G.warmFraction(null), 1);
+});
+
+test('loading: eased bar moves smoothly, only forward, and reaches its target', function () {
+  var v = 0, prev = 0, steps = 0;
+  var first = G.easeToward(0, 1, 16, false);
+  assert.ok(first > 0 && first < 0.2, 'no jump: ' + first);
+  while (v < 1 && steps < 500) { v = G.easeToward(v, 1, 16, false); assert.ok(v >= prev); prev = v; steps++; }
+  assert.strictEqual(v, 1);
+  assert.ok(steps > 10 && steps < 120, 'steps ' + steps);
+  assert.strictEqual(G.easeToward(0.6, 0.3, 16, false), 0.6);   // target behind: stay put
+  assert.strictEqual(G.easeToward(0.6, 0.9, 0, false), 0.6);
+  assert.strictEqual(G.easeToward(0.4, 0.5, 5000, false), 0.5); // never past the target
+  var f = 0.2, t = 0;
+  while (f < 1) { f = G.easeToward(f, 1, 16, true); t += 16; }
+  assert.ok(t <= 128, 'fast fill completes inside the 250 ms hold: ' + t);
+  assert.strictEqual(G.easeToward(2, 1, 16, false), 1);
+});
+
+test('loading: panel is skipped when warm-up is quick, and stays once shown', function () {
+  assert.strictEqual(G.loadingShown(0, true, false), false);
+  assert.strictEqual(G.loadingShown(299, true, false), false);
+  assert.strictEqual(G.loadingShown(300, true, false), true);
+  assert.strictEqual(G.loadingShown(5000, false, false), false);  // already finished: never flash it
+  assert.strictEqual(G.loadingShown(100, false, true), true);     // stays for the full-bar hold
+  assert.strictEqual(G.loadingText({ lang: 'es' }), 'Preparando…');
+  assert.strictEqual(G.loadingText({ lang: 'both' }), 'Getting ready…');
+  assert.strictEqual(G.loadingText({}), 'Getting ready…');
+});
+
 test('tail and describeError', function () {
   assert.strictEqual(G.tail('abcdef', 3), 'def');
   assert.strictEqual(G.tail('ab', 60), 'ab');

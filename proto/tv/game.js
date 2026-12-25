@@ -30,7 +30,9 @@
   var MAX_DT_MS = 100;
   var WARM_CAP_MS = 12000;     // longest the Ready screen waits for voice clips
   var WARM_PARALLEL = 4;
-  var AUDIO_BUILD = 'g4';      // bump when the audio code changes, so status shows which build the TV runs
+  var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
+  var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
+  var AUDIO_BUILD = 'g5';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var PURPLE = '#6C4DF6';
 
@@ -401,6 +403,33 @@
     return urls;
   }
 
+  // ---- loading panel (voice clips warming up before the countdown)
+  // Share of warm-up fetches that have finished, ok or not. Nothing to fetch counts as done.
+  function warmFraction(w) {
+    if (!w || !(w.total > 0)) { return 1; }
+    return clamp(((w.ok || 0) + (w.failed || 0)) / w.total, 0, 1);
+  }
+
+  // Displayed bar value: eases toward the target and never moves backwards.
+  // fast = the last stretch to a full bar once loading is done.
+  function easeToward(shown, target, dtMs, fast) {
+    shown = clamp(shown || 0, 0, 1);
+    target = clamp(target || 0, 0, 1);
+    if (target <= shown || !(dtMs > 0)) { return shown; }
+    var next = fast ? shown + dtMs / 120 : shown + (target - shown) * (1 - Math.exp(-dtMs / 150));
+    if (next > target || target - next < 0.002) { next = target; }
+    return next;
+  }
+
+  // The panel appears only if warm-up is still going after 300 ms; once up it stays until loading ends.
+  function loadingShown(elapsedMs, warming, already) {
+    return !!already || (!!warming && elapsedMs >= LOAD_SKIP_MS);
+  }
+
+  function loadingText(recipe) {
+    return recipe && recipe.lang === 'es' ? 'Preparando\u2026' : 'Getting ready\u2026';
+  }
+
   function tail(str, n) {
     str = String(str === undefined || str === null ? '' : str);
     return str.length > n ? str.slice(str.length - n) : str;
@@ -467,6 +496,10 @@
     describeError: describeError,
     shouldUseFresh: shouldUseFresh,
     audioReport: audioReport,
+    warmFraction: warmFraction,
+    easeToward: easeToward,
+    loadingShown: loadingShown,
+    loadingText: loadingText,
     AUDIO_BUILD: AUDIO_BUILD,
     isValidRecipe: isValidRecipe
   };
@@ -485,6 +518,8 @@
     countSaid: -1,
     warming: false,
     warmMs: 0,
+    loading: false,           // ready state, before the countdown clock starts
+    load: { shown: false, disp: 0, holdMs: 0 },
     resultsMs: 0,
     statusMs: 0,
     saidIndex: -1,
@@ -553,6 +588,9 @@
     app.statusMs = 0;
     var extra = null;
     try { extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen() }; } catch (e) { extra = null; }
+    if (extra && app.state === 'ready' && app.loading) {
+      extra.loading = { shown: !!app.load.shown, pct: Math.round(clamp(app.load.disp, 0, 1) * 100) };
+    }
     var msg = buildStatus(app.state, app.recipe, app.tMs, app.score, extra);
     xhrJson('POST', '/api/send', { to: 'parent', msg: msg }, null);
   }
@@ -851,6 +889,78 @@
     g.restore();
   }
 
+  function roundRectPath(g, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r);
+    g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + r, y + h);
+    g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r);
+    g.quadraticCurveTo(x, y, x + r, y);
+    g.closePath();
+  }
+
+  // "Getting ready..." panel with a progress bar, over the countdown bubble (logical 960,360).
+  function drawLoadingPanel() {
+    if (app.state !== 'ready' || !app.loading || !app.load.shown) { return; }
+    var c = badge.canvas;
+    if (!c) { return; }
+    if (!badge.ctx) { badge.ctx = c.getContext('2d'); }
+    var g = badge.ctx;
+    if (!g) { return; }
+    var k = Math.min(c.width / 1920, c.height / 1080);
+    var ox = (c.width - 1920 * k) / 2, oy = (c.height - 1080 * k) / 2;
+    function X(v) { return ox + v * k; }
+    function Y(v) { return oy + v * k; }
+    var pct = clamp(app.load.disp, 0, 1);
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.lineJoin = 'round';
+    // panel: ink drop, cream face, thick ink outline
+    roundRectPath(g, X(580), Y(244), 760 * k, 270 * k, 48 * k);
+    g.fillStyle = '#1F2140';
+    g.fill();
+    roundRectPath(g, X(580), Y(230), 760 * k, 270 * k, 48 * k);
+    g.fillStyle = '#FFF8EC';
+    g.fill();
+    g.strokeStyle = '#1F2140';
+    g.lineWidth = Math.max(2, 9 * k);
+    g.stroke();
+    g.fillStyle = '#1F2140';
+    g.font = 'bold ' + Math.max(12, Math.round(66 * k)) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(loadingText(app.recipe), X(960), Y(312));
+    // bar: track, purple fill, yellow knob at the leading edge
+    var bx = 650, by = 392, bw = 620, bh = 62;
+    roundRectPath(g, X(bx), Y(by), bw * k, bh * k, (bh / 2) * k);
+    g.fillStyle = '#E7DFCF';
+    g.fill();
+    var fw = Math.max(bh, bw * pct);
+    if (pct > 0.005) {
+      roundRectPath(g, X(bx), Y(by), fw * k, bh * k, (bh / 2) * k);
+      g.fillStyle = '#6C4DF6';
+      g.fill();
+    }
+    roundRectPath(g, X(bx), Y(by), bw * k, bh * k, (bh / 2) * k);
+    g.lineWidth = Math.max(2, 8 * k);
+    g.stroke();
+    if (pct > 0.005) {
+      g.beginPath();
+      g.arc(X(bx + fw - bh / 2), Y(by + bh / 2), (bh / 2 + 8) * k, 0, Math.PI * 2);
+      g.fillStyle = '#FFC93C';
+      g.fill();
+      g.lineWidth = Math.max(2, 7 * k);
+      g.stroke();
+    }
+    g.restore();
+  }
+
   // Warm the server cache and the browser cache for every clip before the countdown:
   // plain XHR GETs, 4 at a time, in play order. The countdown waits for app.warming to
   // clear; a failed or slow clip never holds it beyond WARM_CAP_MS.
@@ -918,6 +1028,8 @@
     app.countSaid = -1;
     audio.runBase = { callouts: audio.callouts, started: audio.started, failed: audio.failed };
     warmAudio(recipe);
+    app.loading = true;
+    app.load = { shown: false, disp: 0, holdMs: 0 };
     setState('ready');
   }
 
@@ -954,6 +1066,7 @@
 
   function goIdle() {
     cancelWarm();
+    app.loading = false;
     stopAudio();
     setState('idle');
   }
@@ -1006,10 +1119,26 @@
     if (dt > MAX_DT_MS) { dt = MAX_DT_MS; }
 
     if (app.state === 'ready') {
-      if (app.warming) {
-        // clips still loading: hold on "3" and keep the countdown clock at zero
-        app.warmMs += dt;
-        if (app.warmMs >= WARM_CAP_MS) { cancelWarm(); }
+      if (app.loading) {
+        // clips still loading: keep the countdown clock at zero (the panel covers the "3")
+        var L = app.load;
+        var wasShown = L.shown;
+        if (app.warming) {
+          app.warmMs += dt;
+          if (app.warmMs >= WARM_CAP_MS) { cancelWarm(); }
+        }
+        L.shown = loadingShown(now - audio.warmStart, app.warming, L.shown);
+        if (app.warming) {
+          L.disp = easeToward(L.disp, warmFraction(audio.warm), dt, false);
+        } else if (L.shown) {
+          L.disp = easeToward(L.disp, 1, dt, true);        // full bar, held briefly
+          L.holdMs += dt;
+          if (L.holdMs >= LOAD_HOLD_MS) { app.loading = false; }
+        } else {
+          app.loading = false;                             // clips were cached: no panel at all
+        }
+        app.statusMs += dt;
+        if (L.shown !== wasShown || app.statusMs >= 1000 || (!app.loading && L.shown)) { sendStatus(); }
       } else {
         app.readyMs += dt;
       }
@@ -1018,7 +1147,7 @@
         app.tMs = 0;
         setState('playing');
       } else {
-        if (!app.warming && step > app.countSaid) {
+        if (!app.loading && step > app.countSaid) {
           // say the number on the frame it appears; a new number cuts off a late one
           app.countSaid = step;
           try { playSay([countdownSay(app.recipe)[step]], true); } catch (eSay) { noteError(eSay); }
@@ -1087,6 +1216,7 @@
   function loop() {
     scheduleFrame();                             // first, so one bad frame never ends the loop
     try { tick(Date.now()); } catch (e) { noteError(e); }
+    try { drawLoadingPanel(); } catch (e3) { /* never break the loop over the overlay */ }
     try { drawSoundBadge(); } catch (e2) { /* the badge is a nicety */ }
   }
 

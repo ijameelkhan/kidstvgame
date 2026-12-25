@@ -52,9 +52,15 @@ global.EventSource = function () { es = this; };
 
 var calls = { idle: [], ready: [], play: [], results: [] };
 var badgeDraws = 0;
+var panelDraws = 0;
+function nop() {}
 var fakeCtx = {
-  save: function () {}, restore: function () {}, setTransform: function () {}, fillRect: function () {},
-  fillText: function (t) { if (/Sound is off/.test(t)) { badgeDraws++; } }
+  save: nop, restore: nop, setTransform: nop, fillRect: nop, beginPath: nop, moveTo: nop, lineTo: nop,
+  quadraticCurveTo: nop, closePath: nop, fill: nop, stroke: nop, arc: nop,
+  fillText: function (t) {
+    if (/Sound is off/.test(t)) { badgeDraws++; }
+    if (/Getting ready/.test(t)) { panelDraws++; }
+  }
 };
 var canvas = { width: 1920, height: 1080, getContext: function () { return fakeCtx; } };
 var listeners = {};
@@ -142,15 +148,32 @@ function recipe() {
   assert.strictEqual(last(calls.ready).count, 3);
   assert.strictEqual(warmUrls.length, 4, '4 at a time');
   assert.strictEqual(lastStatus().state, 'ready');
+  assert.deepStrictEqual(lastStatus().loading, { shown: true, pct: 0 });
+  assert.ok(panelDraws > 0, 'loading panel drawn');
+  var bd = badgeDraws, pd = panelDraws;
+  await advance(100);
+  assert.ok(badgeDraws > bd && panelDraws > pd, 'badge and panel on the same frames');
   holdWarm = false;
   while (warmHold.length) { warmHold.shift()(); }
-  await advance(300);
+  var seenPct = [], prevDisp = 0, guard = 0;
+  while (app.loading && guard++ < 100) {
+    await advance(50);
+    assert.ok(app.load.disp >= prevDisp, 'bar never goes backwards');
+    prevDisp = app.load.disp;
+    seenPct.push(Math.round(prevDisp * 100));
+    assert.strictEqual(last(calls.ready).count, 3);
+  }
+  assert.strictEqual(prevDisp, 1, 'bar full before the countdown');
+  assert.ok(seenPct.filter(function (p) { return p > 0 && p < 100; }).length >= 3, 'eases, no jump: ' + seenPct.join(','));
+  assert.ok(seenPct.filter(function (p) { return p === 100; }).length >= 3, 'full bar is held: ' + seenPct.join(','));
+  assert.ok(!('loading' in lastStatus()), 'loading leaves the status when the countdown starts');
+  var panelTotal = panelDraws;
   assert.strictEqual(warmUrls.length, 9);
   assert.deepStrictEqual(warmUrls.slice(0, 4), ['Three', 'Two', 'One', 'Go!'].map(function (w) { return '/api/say?lang=en&text=' + encodeURIComponent(w); }));
   assert.deepStrictEqual([app.warming, last(calls.ready).count], [false, 3]);
   assert.ok(/text=Three$/.test(players[0].src), 'says Three on the first countdown frame: ' + players[0].src);
   var callouts0 = lastStatus().audio.callouts;
-  console.log('ok   - warm-up: 4 at a time, countdown held on 3 until clips are in');
+  console.log('ok   - warm-up: 4 at a time, loading panel with eased bar, then the countdown');
 
   // ---- unlock for real during the countdown: badge goes, status flips
   policy = 'allow';
@@ -158,7 +181,7 @@ function recipe() {
   assert.strictEqual(lastStatus().audio.unlocked, true);
   var b1 = badgeDraws;
   var heard = {};
-  for (var q = 0; q < 39; q++) {
+  for (var q = 0; q < 40; q++) {
     await advance(100);
     var m = /text=([A-Za-z]+)/.exec(players[0].src);
     if (m && !heard[m[1]]) { heard[m[1]] = String(last(calls.ready).count); }
@@ -237,7 +260,8 @@ function recipe() {
   assert.ok(/text=four$/.test(players[players.length - 1].src));
   console.log('ok   - falls back to a fresh Audio per clip after 3 failed call-outs');
   assert.strictEqual(app.errorCount, 0);
-  console.log('ok   - broken clips never throw into the frame loop');
+  assert.strictEqual(panelDraws, panelTotal, 'quick warm-ups never showed the panel');
+  console.log('ok   - broken clips never throw into the frame loop; cached runs skip the loading panel');
 
   console.log('\nwiring test passed');
   process.exit(0);
