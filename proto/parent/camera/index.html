@@ -21,6 +21,13 @@
 
 <main class="layout">
   <section class="stage-wrap">
+    <div class="rbar" id="rbar" hidden>
+      <a href="../" id="r-back">‹ Remote</a>
+      <span class="rtitle"><b id="r-title">Camera scoring</b><small id="r-time"></small></span>
+      <button type="button" id="r-pause" hidden>❚❚ Pause</button>
+      <button type="button" id="r-stop" hidden>■ Stop</button>
+    </div>
+    <div class="stage-box">
     <div class="stage" id="stage">
       <video id="video" playsinline muted autoplay></video>
       <canvas id="overlay"></canvas>
@@ -28,7 +35,38 @@
       <div class="callout" id="callout" hidden></div>
       <div class="rec" id="rec" hidden><i></i>REC <span id="rec-time">0:00</span></div>
     </div>
+    </div>
     <p class="framing" id="framing" hidden></p>
+    <div class="rpanel" id="rpanel" hidden>
+      <p class="rmsg" id="r-msg" hidden></p>
+      <div id="r-setup" hidden>
+        <div class="rchips" id="r-players"></div>
+        <p class="rhelp" id="r-help"></p>
+        <button type="button" id="r-go" class="go" disabled>GO</button>
+        <button type="button" id="r-anyway" class="rlink">Start anyway (take untagged players left to right)</button>
+      </div>
+      <div id="r-run" hidden>
+        <div class="rchips" id="r-run-players"></div>
+      </div>
+      <div id="r-results" hidden>
+        <h2 id="r-results-title">Results</h2>
+        <div id="r-scores"></div>
+        <div class="buttons">
+          <button type="button" id="r-again" class="primary">Play again</button>
+          <button type="button" id="r-back2">Back to remote</button>
+        </div>
+      </div>
+      <div id="r-none" hidden>
+        <p class="rhelp">No run is waiting. Build one on the remote and choose “Score with camera”.</p>
+        <div class="buttons"><button type="button" id="r-back3" class="primary">Back to remote</button></div>
+      </div>
+      <label class="toggle rscore">
+        <input type="checkbox" id="r-score">
+        <span class="switch" aria-hidden="true"></span>
+        <span id="r-score-note" class="rnote"></span>
+      </label>
+      <p class="rmore">Camera position and more options: scroll down ↓</p>
+    </div>
     <p class="privacy">The picture never leaves this device. Only “did it / missed” results go to the TV, and only when Dry run is off.</p>
     <div class="position" role="group" aria-label="Camera position">
       <span class="position-label">Camera position:</span>
@@ -46,12 +84,17 @@
       <button type="button" id="btn-switch">Switch camera</button>
       <button type="button" id="btn-flip" aria-pressed="false">Swap player order</button>
     </div>
+    <label class="toggle costumes">
+      <input type="checkbox" id="costumes" checked>
+      <span class="switch" aria-hidden="true"></span>
+      <span><b>Costumes:</b> draw the hero’s cape, the fairy’s wings and the robot’s antenna on the players</span>
+    </label>
   </section>
 
   <section class="side">
     <div class="card" id="notice" hidden></div>
 
-    <div class="card">
+    <div class="card" id="dry-card">
       <label class="toggle">
         <input type="checkbox" id="dry" checked>
         <span class="switch" aria-hidden="true"></span>
@@ -85,7 +128,7 @@
       <p class="hint" id="recipe-line">No run yet. Moves you make are shown on the picture so you can try things out.</p>
     </div>
 
-    <div class="card">
+    <div class="card" id="test-card">
       <button type="button" id="btn-test" class="primary wide">Start a 1-minute test run from this device</button>
       <p class="hint" id="test-line">Sends a moves-only run (no questions) to the TV and scores it here.</p>
     </div>

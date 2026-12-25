@@ -7,6 +7,11 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const target = Number(process.env.TARGET_PORT || 8080);
+// The real ports are 80 and 443. HTTP_PORT / HTTPS_PORT exist only so a test copy can run beside the real one.
+const httpPort = Number(process.env.HTTP_PORT || 80);
+const httpsPort = Number(process.env.HTTPS_PORT || 443);
+const key = path.join(__dirname, '.cache', 'shortcut-key.pem'), cert = path.join(__dirname, '.cache', 'shortcut-cert.pem');
+const haveHttps = fs.existsSync(key) && fs.existsSync(cert);
 const tvIps = String(process.env.TV_IPS || '').split(',');
 function who(req) {
   const from = String(req.socket.remoteAddress || '').replace('::ffff:', '');
@@ -17,19 +22,21 @@ function stamp() { return new Date().toISOString().slice(11, 19); }
 http.createServer((req, res) => {
   const w = who(req);
   const host = String(req.headers.host || 'localhost').split(':')[0].replace(/[^0-9A-Za-z.\-]/g, '');
-  const to = w.isTv ? 'https://' + host + '/tv/' : 'http://' + host + ':' + target + '/parent/';
+  // Phones go to the SECURE phone page (the camera only works there); without the certificate files
+  // there is no https, so they go to the plain page as before. TVs are unchanged.
+  const to = w.isTv ? 'https://' + host + '/tv/'
+    : (haveHttps ? 'https://' + host + (httpsPort === 443 ? '' : ':' + httpsPort) + '/parent/' : 'http://' + host + ':' + target + '/parent/');
   if (w.isTv) console.log(stamp(), 'http TV', w.from, '->', to);
   res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' });
   res.end();
-}).listen(80, '0.0.0.0', () => console.log('shortcut on port 80'))
-  .on('error', (e) => console.error('could not listen on port 80: ' + e.message));
+}).listen(httpPort, '0.0.0.0', () => console.log('shortcut on port ' + httpPort))
+  .on('error', (e) => console.error('could not listen on port ' + httpPort + ': ' + e.message));
 
-const key = path.join(__dirname, '.cache', 'shortcut-key.pem'), cert = path.join(__dirname, '.cache', 'shortcut-cert.pem');
-if (fs.existsSync(key) && fs.existsSync(cert)) {
+if (haveHttps) {
   const s = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (req, res) => {
     const w = who(req);
     if (req.url === '/' || req.url === '') {
-      console.log(stamp(), 'https', w.isTv ? 'TV' : 'other', w.from, '-> /tv/');
+      console.log(stamp(), 'https', w.isTv ? 'TV' : 'other', w.from, '->', w.isTv ? '/tv/' : '/parent/');
       res.writeHead(302, { Location: w.isTv ? '/tv/' : '/parent/', 'Cache-Control': 'no-store' });
       return res.end();
     }
@@ -44,6 +51,6 @@ if (fs.existsSync(key) && fs.existsSync(cert)) {
     req.pipe(up);
   });
   s.on('tlsClientError', (e) => console.log(stamp(), 'https handshake refused by client:', e.code || e.message));
-  s.listen(443, '0.0.0.0', () => console.log('https pass-through on port 443 (self-signed) -> port ' + target))
-    .on('error', (e) => console.error('could not listen on port 443: ' + e.message));
+  s.listen(httpsPort, '0.0.0.0', () => console.log('https pass-through on port ' + httpsPort + ' (self-signed) -> port ' + target))
+    .on('error', (e) => console.error('could not listen on port ' + httpsPort + ': ' + e.message));
 }

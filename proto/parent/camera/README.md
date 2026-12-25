@@ -114,6 +114,64 @@ Keeping track of people:
 - The model looks for up to 5 people (`DEFAULT_NUM_POSES` in `camera.js`, `?poses=3` to change), of
   whom at most 3 are players.
 
+## From the phone's remote: tag the players, then GO
+
+The ordinary phone page (`/parent/`) has a **Score with camera** switch next to "Record this run".
+
+- With it on, "Send to TV" becomes **"Next: set up the camera"**. The run is **not** started. The page
+  keeps `{ recipe, record, createdAt }` in `sessionStorage['runplay.pendingRun']`, tells the TV who is
+  about to play (`prepare`, below) and opens `camera/?from=remote`.
+- The camera page then shows the picture with a top bar (**‹ Remote**, run title), the players to tag
+  (funny characters are listed as "Not on camera"), the framing line and a big **GO**. GO lights up
+  when every camera player has been tapped and named. **Start anyway** takes the untagged players
+  automatically, left to right. GO sends `{ type: 'run', recipe, record }` — the same message
+  "Send to TV" sends — and only then does the TV start.
+- During the run the top bar shows the time left with **Pause / Resume** and **Stop**
+  (`{ type: 'control', action: 'pause' | 'resume' | 'stop' }`, as on the Now playing screen).
+- Afterwards: the TV's stars and oops beside the camera's did / missed per player, **Play again**
+  (same recipe, back to set-up, tags kept for people still in the picture) and **Back to remote**.
+- **‹ Remote** drops the waiting run. If a run this page started is still going, it stops it first.
+- A waiting run older than 10 minutes is dropped with a message.
+- Opened from the remote, **misses change the TV score by default** (the yellow line says so; the
+  switch beside it turns that off, and the choice is remembered separately from the test page).
+
+### The `prepare` message (the TV does not handle it yet)
+
+```
+POST /api/send
+{ "to": "tv", "msg": { "type": "prepare", "title": "School Run", "env": "school",
+  "players": [ { "id": "p1", "name": "Aisha", "color": "#FF6B6B", "avatar": "hero", "kind": "kid" } ] } }
+```
+
+Sent when the parent moves to the camera page and again on "Play again". All recipe players are
+listed, funny characters included. Suggested TV behaviour: a waiting screen in that `env` with the
+runners in their colours and avatars and "Get in front of the camera — starting when your grown-up
+presses GO"; replaced by the run when `run` arrives; dropped after a few minutes if nothing comes.
+
+### The camera needs the secure page
+
+Phones give a page the camera only over https. On the plain `http://<mac>:8080/parent/` page the
+switch is replaced by an explanation and **Open the secure page**, and a small bar at the top of the
+Run screen offers the same. That button goes to `https://<mac>/parent/#import=…`.
+
+- The two addresses do not share saved data, so the family and last settings ride along in the
+  **fragment** (after `#`), which browsers never send to any server. The page removes it from the
+  address at once.
+- What arrives is treated as untrusted: length limit, strict types and characters (names, `#rrggbb`
+  colours, ids), then the same cleaning as stored data. A bad link changes nothing and says so.
+- If the secure page already has a family of its own that differs, it asks "Bring your family over
+  from the other page?"; otherwise it just takes it.
+- `shortcut.js` now sends phones that open `http://<mac>/` to `https://<mac>/parent/` (TVs unchanged;
+  restart it to pick that up).
+
+## Badges and costumes
+
+Each tagged player wears a large badge above the head (avatar icon, name, player colour), sized from
+their shoulder width (text 15–34 px). With **Costumes** on (default), the hero gets a cape in the
+player colour, the fairy wings and a tiara, the robot an antenna and a visor; kid and grandparent get
+none. They follow smoothed points (70 ms) and disappear when shoulders or head are not reliably
+seen. Drawing them costs about 0.1 ms a frame here. They are never in the recording.
+
 ## Scoring a run
 
 The page needs the run's recipe to know who should do what and when. Two ways:
@@ -279,7 +337,7 @@ live numbers for the browser console: `runplayCamera.snapshot()`.
 - `detect.js`: pure logic, no DOM. `RunPlayDetect.createTracker()` follows people, knows which of them
   are players and turns their poses into moves; `RunPlayDetect.createScorer(recipe)` turns moves plus
   the run clock into did it / missed / not seen / not scored.
-- `test/detect.test.js`: `node proto/parent/camera/test/detect.test.js` (no dependencies).
+- `test/detect.test.js`, `test/handoff.test.js`: `node proto/parent/camera/test/<name>` (no dependencies).
 - `fetch-vendor.sh`, `vendor/`: the library and model.
 
 ## What was checked
@@ -308,6 +366,16 @@ live numbers for the browser console: `runplayCamera.snapshot()`.
   33.0 s and 35.3 s. The model was sure of his shoulders throughout, placed his hips (hidden by the
   tunic) with a wobble of about ±15 %, and was unsure of knees (visibility 0.2–0.5, at the frame edge)
   and ankles (0.05–0.2, below the frame) — which is why those are optional now.
+- `node proto/parent/camera/test/handoff.test.js`: 50 checks on the `#import=` link (round trip,
+  oversized, malformed, wrong types, hostile values).
+- Headless Chrome, private ports, a pretend TV, an insecure `http://` name and an `https://` name for
+  the same server: secure-page button moves the family across and clears the address; the question
+  appears when the secure page has its own family (both answers); four bad links change nothing;
+  "Next: set up the camera" sends only `prepare`; GO is off until both players are tagged, then sends
+  the stored recipe byte for byte with `record`; Pause, Resume and Stop reach the TV as `control`
+  messages; results panel; Play again keeps the tags; ‹ Remote clears the waiting run (and stops a
+  run in progress); an 11-minute-old run is dropped. Costumes were looked at on one photo only
+  (hero and robot, from the front); the fairy and the from-behind cape have not been looked at.
 - **Not checked:** a real iPhone or Safari at all (camera over the self-signed https address, the GPU
   path, MediaRecorder's mp4, the share sheet, heat and battery); children; more than one real person,
   so tap-to-pick, bystanders, crossing and "unsure" are checked only with synthetic figures and a

@@ -69,7 +69,8 @@ function info() {
     ip,
     port: PORT,
     tvUrl: `http://${ip}:${PORT}/tv/`,
-    parentUrl: `http://${ip}:${PORT}/parent/`
+    // Secure address when the https shortcut has a certificate: the iPhone camera only works on https.
+    parentUrl: process.env.PARENT_URL || (fs.existsSync(path.join(__dirname, '.cache', 'shortcut-cert.pem')) ? `https://${ip}/parent/` : `http://${ip}:${PORT}/parent/`)
   };
 }
 

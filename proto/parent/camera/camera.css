@@ -5,6 +5,7 @@
   --font: "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body {
   font-family: var(--font); color: var(--ink); background: var(--cream);
@@ -131,3 +132,46 @@ button:disabled { opacity: .5; }
 .log li.unseen { background: #EFE6D4; }
 .log li.info { background: #E6E1FF; }
 .log time { opacity: .6; margin-right: 6px; font-variant-numeric: tabular-nums; }
+
+/* ---------- opened from the remote (?from=remote): the camera fills the first screen ---------- */
+.costumes { margin: 10px 2px 0; }
+.rbar, .rpanel { display: none; }
+body.remote { background: var(--ink); padding-top: 0; }
+body.remote .top, body.remote #test-card, body.remote #file-card, body.remote #dry-card { display: none; }
+body.remote .layout { padding: 0 0 24px; gap: 0; }
+body.remote .stage-wrap { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+body.remote .stage-wrap > .privacy, body.remote .stage-wrap > .position, body.remote .stage-wrap > .buttons,
+body.remote .stage-wrap > .costumes { background: var(--cream); margin: 0; padding: 10px 14px; }
+body.remote .side { background: var(--cream); padding: 12px 14px; display: grid; gap: 12px; }
+body.remote .rbar {
+  display: flex; align-items: center; gap: 8px; color: #fff;
+  padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
+}
+.rbar a { color: #fff; text-decoration: none; font-size: 17px; padding: 10px 8px; white-space: nowrap; }
+.rbar .rtitle { flex: 1; min-width: 0; }
+.rbar .rtitle b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rbar .rtitle small { display: block; font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
+.rbar button { min-height: 44px; padding: 0 12px; border-radius: 12px; border: 2px solid rgba(255,255,255,.6); background: transparent; color: #fff; font: inherit; font-size: 15px; white-space: nowrap; }
+.rbar #r-stop { background: var(--coral); border-color: var(--coral); }
+body.remote .stage-box { flex: 1; min-height: 40vh; display: flex; align-items: center; justify-content: center; container-type: size; }
+body.remote .stage { --ar: 1.3333; width: min(100cqw, calc(100cqh * var(--ar))); max-height: none; border-radius: 0; margin: 0; }
+body.remote .framing { margin: 0; border-radius: 0; text-align: center; }
+body.remote .rpanel { display: block; color: #fff; padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); }
+.rchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: 999px; border: 3px solid #fff; background: #fff; color: var(--ink); font-size: 15px; }
+.rchip i { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-size: 16px; }
+.rchip.todo { background: rgba(255,255,255,.14); color: #fff; border-style: dashed; }
+.rchip.off { background: transparent; color: rgba(255,255,255,.75); border: 0; padding-left: 4px; }
+.rhelp { margin: 8px 0; font-size: 15px; opacity: .9; }
+.rmsg { margin: 0 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--coral); color: #fff; font-size: 15px; }
+.go { display: block; width: 100%; min-height: 68px; border-radius: 22px; border: 0; background: var(--mint); color: var(--ink); font: inherit; font-size: 30px; font-weight: 800; letter-spacing: .06em; }
+.go:disabled { background: rgba(255,255,255,.18); color: rgba(255,255,255,.5); }
+.rlink { display: block; width: 100%; min-height: 44px; margin-top: 4px; border: 0; background: transparent; color: #fff; font: inherit; font-size: 14.5px; text-decoration: underline; }
+.rscore { margin-top: 10px; color: #fff; }
+.rnote { font-size: 14px; opacity: .85; }
+.rnote.hot { opacity: 1; color: var(--yellow); }
+.rmore { margin: 8px 0 0; font-size: 12.5px; opacity: .55; text-align: center; }
+#r-results h2 { color: #fff; opacity: 1; font-size: 20px; text-transform: none; letter-spacing: 0; }
+.rrow { display: grid; grid-template-columns: 1fr; gap: 2px; padding: 8px 12px; margin-bottom: 6px; border-radius: 14px; background: #fff; color: var(--ink); font-size: 14.5px; }
+.rrow b { font-size: 17px; border-left: 6px solid transparent; padding-left: 8px; margin-left: -4px; }
+body.remote #r-results .buttons button, body.remote #r-none .buttons button { flex: 1; min-height: 52px; }

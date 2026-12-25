@@ -15,6 +15,17 @@
   const MAX_PLAYERS = 3;                                     // players the game has
   const DEFAULT_NUM_POSES = 5;                               // people the model looks for: players plus bystanders to ignore
   const NUM_POSES = Math.max(1, Math.min(6, parseInt(params.get('poses'), 10) || DEFAULT_NUM_POSES));   // ?poses=3 to compare speed
+  const REMOTE = params.get('from') === 'remote';            // opened by the phone's remote page for a camera-scored run
+  const PENDING_KEY = 'runplay.pendingRun';                  // sessionStorage: { recipe, record, createdAt } left by the remote
+  const PENDING_MAX_AGE_MS = 10 * 60 * 1000;                 // a run set up longer ago than this is dropped
+  const DRY_KEY = REMOTE ? 'runplay.camera.dryRemote' : 'runplay.camera.dry';   // remembered separately: test page defaults to dry, remote to real
+  const COSTUME_KEY = 'runplay.camera.costumes';
+  const INK = '#1F2140';
+  const BADGE_SHOULDER_SHARE = 0.26;                         // badge text height as a share of the person's shoulder width...
+  const BADGE_MIN_PX = 15, BADGE_MAX_PX = 34;                // ...kept between these (CSS pixels)
+  const ANCHOR_SMOOTH_MS = 70;                               // badges and costumes follow with this much smoothing
+  const ANCHOR_KEEP_MS = 350;                                // and are dropped when their landmarks are gone this long
+  const ANCHOR_MIN_VISIBILITY = 0.55;
   const MIN_TAP_PX = 64;                                     // a person's tap target is never smaller than this
   const BOX_POINTS = [0, 7, 8, 11, 12, 13, 14, 23, 24, 25, 26, 27, 28];
   const AVATAR_ICONS = { kid: '🏃', robot: '🤖', hero: '🦸', fairy: '🧚', grandparent: '👴' };
@@ -61,8 +72,16 @@
     fileInput: $('file-input'), btnFileStop: $('btn-file-stop'), btnFileCamera: $('btn-file-camera'), fileLine: $('file-line'),
     fileResult: $('file-result'), linkAnalysis: $('link-analysis'),
     dry: $('dry'), dryText: $('dry-text'), notice: $('notice'), tally: $('tally'), recipeLine: $('recipe-line'),
-    testLine: $('test-line'), log: $('log')
+    testLine: $('test-line'), log: $('log'), costumes: $('costumes'),
+    rbar: $('rbar'), rpanel: $('rpanel'), rBack: $('r-back'), rTitle: $('r-title'), rTime: $('r-time'), rPause: $('r-pause'), rStop: $('r-stop'),
+    rSetup: $('r-setup'), rRun: $('r-run'), rResults: $('r-results'), rNone: $('r-none'), rMsg: $('r-msg'), rScoreNote: $('r-score-note'),
+    rPlayers: $('r-players'), rRunPlayers: $('r-run-players'), rGo: $('r-go'), rAnyway: $('r-anyway'), rHelp: $('r-help'),
+    rScores: $('r-scores'), rResultsTitle: $('r-results-title'), rAgain: $('r-again'), rBack2: $('r-back2'), rBack3: $('r-back3'), rScore: $('r-score')
   };
+  function stored(key, fallback) {
+    try { const v = window.localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch (e) { return fallback; }
+  }
+  function remember(key, on) { try { window.localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* private mode */ } }
   const ctx = el.overlay.getContext('2d');
 
   const state = {
@@ -70,16 +89,16 @@
     stream: null, facing: 'user', deviceIds: [], deviceIndex: -1, mirrored: true, selfie: true, view: initialView(),
     landmarker: null, modelState: 'loading', modelError: '', delegate: '',
     tracker: Detect.createTracker({ maxPlayers: MAX_PLAYERS, view: initialView() }),
-    chooser: null, assignLog: [],
+    chooser: null, assignLog: [], anchors: {}, costumes: stored(COSTUME_KEY, true),
     flip: false, lastFrame: null, lastVideoTime: -1, lastTs: 0,
     analysis: null,       // { running, stop, result, url } while / after analysing a file
     // run
     recipe: null, recipeSource: '', recipeAt: 0, stale: false, players: [], scorer: null, mismatch: '',
     status: null, statusAt: 0, clockOffset: null, lastTMs: 0,
-    serverUp: false, tvCount: 0, dryRun: true, judgesSent: 0,
+    serverUp: false, tvCount: 0, dryRun: stored(DRY_KEY, !REMOTE), judgesSent: 0,
     // display
     flashes: {}, cardFlash: {}, log: [], extraPeopleSince: 0,
-    stats: { frames: 0, fps: 0, inferMs: 0, poses: 0, maxPoses: 0, startedAt: 0, recent: [], errors: [] }
+    stats: { frames: 0, fps: 0, inferMs: 0, drawMs: 0, poses: 0, maxPoses: 0, startedAt: 0, recent: [], errors: [] }
   };
 
   // ---------- small helpers ----------
@@ -116,7 +135,7 @@
     const avatar = p ? (AVATAR_ICONS[p.avatar] ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
     return {
       id: p ? p.id : 'slot' + slot,
-      icon: AVATAR_ICONS[avatar],
+      icon: AVATAR_ICONS[avatar], avatar: avatar,
       name: p ? p.name : 'Player ' + (slot + 1),
       color: (p && typeof p.color === 'string') ? p.color : FALLBACK_COLORS[slot % FALLBACK_COLORS.length],
       real: !!p
@@ -192,6 +211,7 @@
       state.clockOffset = null;
     }
     checkRecipeMatches();
+    remoteOnStatus(msg);
     renderTally();
   }
 
@@ -204,8 +224,16 @@
   }
 
   // ---------- recipe ----------
-  function useRecipe(recipe, source) {
+  function useRecipe(recipe, source, keepTags) {
     if (!recipe || !Array.isArray(recipe.events) || !Array.isArray(recipe.players)) { return; }
+    if (state.recipe && recipe.id && state.recipe.id === recipe.id && source === 'the TV') {
+      // The TV confirming the run we already hold (we sent it, or it is being replayed): keep the players as they are.
+      state.recipeAt = performance.now();
+      state.stale = false;
+      checkRecipeMatches();
+      renderTally();
+      return;
+    }
     state.recipe = recipe;
     state.recipeSource = source;
     state.recipeAt = performance.now();
@@ -218,7 +246,8 @@
       state.players.length + ' player' + (state.players.length === 1 ? '' : 's') + ' to watch.');
     // Who is who: keep an automatic calibration that already has the right number of players; otherwise ask the
     // parent to tap them (falls back to automatic when the run starts and nobody was tapped).
-    const keep = state.tracker.playerCount() === state.players.length && state.tracker.isCalibrated();
+    const tagged = keepTags && state.tracker.mode() === 'manual' && state.lastFrame && state.lastFrame.frame.calibration.assigned > 0;
+    const keep = tagged || (state.tracker.playerCount() === state.players.length && state.tracker.isCalibrated());
     if (!keep) { beginAssignment('manual'); }
     renderTally();
   }
@@ -311,7 +340,7 @@
       state.deviceIds = all.filter((d) => d.kind === 'videoinput' && d.deviceId).map((d) => d.deviceId);
     } catch (e) { state.deviceIds = []; }
     keepAwake();
-    startCalibration();
+    if (remote.on && remote.phase === 'setup') { beginAssignment('manual'); } else { startCalibration(); }   // from the remote: the parent tags the players
     scheduleFrame();
   }
   function stopCamera() {
@@ -884,19 +913,155 @@
   function resizeOverlay() {
     const v = el.video;
     const ratio = v.videoWidth + ' / ' + v.videoHeight;
-    if (el.stage.style.aspectRatio !== ratio) { el.stage.style.aspectRatio = ratio; }
+    if (el.stage.style.aspectRatio !== ratio) { el.stage.style.aspectRatio = ratio; el.stage.style.setProperty('--ar', String(v.videoWidth / v.videoHeight)); }
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(el.overlay.clientWidth * dpr), h = Math.round(el.overlay.clientHeight * dpr);
     if (el.overlay.width !== w || el.overlay.height !== h) { el.overlay.width = w; el.overlay.height = h; }
   }
 
+  // ---------- badges and costumes (drawn on this page only; never in the recording) ----------
+  // Smoothed anchor points per followed person, in canvas pixels, so badges and costumes glide instead of jittering.
+  function anchorsFor(p, now, X, Y) {
+    const lm = p.lm, ls = lm[11], rs = lm[12];
+    const side = state.view === 'side';
+    const sv = side ? Math.max(ls.visibility ?? 1, rs.visibility ?? 1) : Math.min(ls.visibility ?? 1, rs.visibility ?? 1);
+    let a = state.anchors[p.trackId];
+    if (sv < ANCHOR_MIN_VISIBILITY) { if (a && now - a.t > ANCHOR_KEEP_MS) { delete state.anchors[p.trackId]; a = null; } return a ? Object.assign({ stale: true }, a) : null; }
+    let hx = 0, hy = 0, hn = 0;
+    for (const i of [0, 7, 8]) { if (lm[i] && (lm[i].visibility ?? 1) >= ANCHOR_MIN_VISIBILITY) { hx += X(lm[i].x); hy += Y(lm[i].y); hn++; } }
+    const raw = { lx: X(ls.x), ly: Y(ls.y), rx: X(rs.x), ry: Y(rs.y), hx: hn ? hx / hn : null, hy: hn ? hy / hn : null };
+    if (!a || now - a.t > ANCHOR_KEEP_MS) { a = Object.assign({ t: now, headT: hn ? now : 0 }, raw); state.anchors[p.trackId] = a; }
+    else {
+      const k = 1 - Math.exp(-(now - a.t) / ANCHOR_SMOOTH_MS);
+      for (const key of ['lx', 'ly', 'rx', 'ry']) { a[key] += (raw[key] - a[key]) * k; }
+      if (hn) {
+        if (a.hx === null || now - a.headT > ANCHOR_KEEP_MS) { a.hx = raw.hx; a.hy = raw.hy; }
+        else { a.hx += (raw.hx - a.hx) * k; a.hy += (raw.hy - a.hy) * k; }
+        a.headT = now;
+      }
+      a.t = now;
+    }
+    const mx = (a.lx + a.rx) / 2, my = (a.ly + a.ry) / 2;
+    const sw = Math.hypot(a.lx - a.rx, a.ly - a.ry);
+    const head = (a.hx !== null && now - a.headT < ANCHOR_KEEP_MS) ? { x: a.hx, y: a.hy } : null;
+    // body scale: shoulder width, or (side-on, shoulders overlapping) the head-to-shoulder height
+    const S = Math.max(sw, head ? (my - head.y) * 1.5 : 0);
+    return { L: a.lx < a.rx ? { x: a.lx, y: a.ly } : { x: a.rx, y: a.ry }, R: a.lx < a.rx ? { x: a.rx, y: a.ry } : { x: a.lx, y: a.ly },
+      mx: mx, my: my, sw: sw, S: S, head: head, hr: S * 0.3, stale: false };
+  }
+  function pathPoly(points) { ctx.beginPath(); points.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); }
+  // Things worn behind the body: drawn before the skeleton.
+  function drawCostumeBack(kind, a, color) {
+    if (state.view === 'side' || a.sw < 8) { return; }
+    const S = a.sw, L = a.L, R = a.R;
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2, S * 0.04); ctx.strokeStyle = INK;
+    if (kind === 'hero') {
+      const drop = S * 1.5, flare = S * 0.42;
+      ctx.fillStyle = color;
+      if (state.view === 'back') {
+        // seen from behind the whole cape shows
+        ctx.globalAlpha = 0.88;
+        ctx.beginPath();
+        ctx.moveTo(L.x, L.y); ctx.lineTo(R.x, R.y);
+        ctx.quadraticCurveTo(R.x + flare * 0.5, R.y + drop * 0.5, R.x + flare, R.y + drop);
+        ctx.quadraticCurveTo(a.mx + S * 0.25, R.y + drop * 0.9, a.mx, (L.y + R.y) / 2 + drop * 1.02);
+        ctx.quadraticCurveTo(a.mx - S * 0.25, L.y + drop * 0.9, L.x - flare, L.y + drop);
+        ctx.quadraticCurveTo(L.x - flare * 0.5, L.y + drop * 0.5, L.x, L.y);
+        ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
+      } else {
+        // seen from the front only the two sides of the cape show, either side of the body
+        for (const [sh, dir] of [[L, -1], [R, 1]]) {
+          ctx.beginPath();
+          ctx.moveTo(sh.x - dir * S * 0.06, sh.y - S * 0.04);
+          ctx.quadraticCurveTo(sh.x + dir * flare * 1.1, sh.y + drop * 0.35, sh.x + dir * flare * 1.25, sh.y + drop);
+          ctx.quadraticCurveTo(sh.x + dir * flare * 0.5, sh.y + drop * 0.9, sh.x + dir * S * 0.1, sh.y + drop * 0.97);
+          ctx.quadraticCurveTo(sh.x + dir * S * 0.22, sh.y + drop * 0.45, sh.x + dir * S * 0.12, sh.y + S * 0.1);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+      }
+    } else if (kind === 'fairy') {
+      ctx.fillStyle = 'rgba(255,255,255,.62)'; ctx.strokeStyle = color; ctx.lineWidth = Math.max(2.5, S * 0.05);
+      for (const [sh, dir] of [[L, -1], [R, 1]]) {
+        ctx.beginPath(); ctx.ellipse(sh.x + dir * S * 0.5, sh.y - S * 0.3, S * 0.52, S * 0.25, dir * -0.55, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(sh.x + dir * S * 0.4, sh.y + S * 0.3, S * 0.36, S * 0.18, dir * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  // Things worn on the head: drawn after the skeleton.
+  function drawCostumeFront(kind, a, color) {
+    if (!a.head || a.hr < 5) { return; }
+    const h = a.head, r = a.hr;
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, r * 0.13); ctx.strokeStyle = INK;
+    if (kind === 'hero' && state.view !== 'back') {
+      // clasp where the cape ties
+      ctx.fillStyle = '#FFC93C';
+      ctx.beginPath(); ctx.arc(a.mx, a.my + r * 0.1, r * 0.22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (kind === 'fairy') {
+      const y = h.y - r * 1.05, w = r * 1.0, t = r * 0.55;
+      ctx.fillStyle = '#FFC93C';
+      pathPoly([[h.x - w, y], [h.x - w * 0.95, y - t * 0.7], [h.x - w * 0.5, y - t * 0.3], [h.x, y - t * 1.15], [h.x + w * 0.5, y - t * 0.3], [h.x + w * 0.95, y - t * 0.7], [h.x + w, y]]);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(h.x, y - t * 0.45, r * 0.13, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'robot') {
+      const top = h.y - r * 1.05;
+      ctx.beginPath(); ctx.moveTo(h.x, top); ctx.lineTo(h.x, top - r * 0.8);
+      ctx.lineWidth = Math.max(3, r * 0.2); ctx.stroke();
+      ctx.lineWidth = Math.max(2, r * 0.13);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(h.x, top - r * 0.95, r * 0.26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      if (state.view === 'front') {
+        // boxy visor band across the eyes
+        ctx.fillStyle = 'rgba(31,33,64,.88)'; ctx.strokeStyle = color; ctx.lineWidth = Math.max(2.5, r * 0.16);
+        ctx.beginPath(); ctx.roundRect(h.x - r * 1.05, h.y - r * 0.42, r * 2.1, r * 0.62, r * 0.14); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2ED3A6';
+        ctx.beginPath(); ctx.arc(h.x - r * 0.42, h.y - r * 0.11, r * 0.13, 0, Math.PI * 2); ctx.arc(h.x + r * 0.42, h.y - r * 0.11, r * 0.13, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  // Big name badge over the head: avatar icon in a white disc, name, player colour. Sized from the person's
+  // shoulder width so it reads at arm's length, within limits.
+  function drawBadge(tag, color, a, c, scale, W) {
+    const basis = a ? a.S : (c.right - c.left) * scale * 0.5;
+    const fs = Math.max(BADGE_MIN_PX * scale, Math.min(BADGE_MAX_PX * scale, basis * BADGE_SHOULDER_SHARE));
+    ctx.save();
+    ctx.font = 'bold ' + Math.round(fs) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    const disc = tag.icon ? fs * 1.5 : 0;
+    const tw = ctx.measureText(tag.text).width;
+    const padX = fs * 0.55, h = fs * 1.75, w = disc + tw + padX * (disc ? 1.6 : 2);
+    const cx = a ? (a.head ? a.head.x : a.mx) : (c.left + c.right) / 2 * scale;
+    const headTop = a ? (a.head ? a.head.y - a.hr * 1.25 : a.my - a.S * 0.75) : c.top * scale;
+    const lift = tag.lift ? fs * 1.0 : fs * 0.35;         // room for a tiara or an antenna
+    const x = Math.max(fs * 0.2, Math.min(W - w - fs * 0.2, cx - w / 2));
+    const y = Math.max(fs * 0.2, headTop - h - lift);
+    ctx.lineWidth = Math.max(2, fs * 0.14); ctx.strokeStyle = INK; ctx.lineJoin = 'round';
+    ctx.fillStyle = tag.plain ? 'rgba(31,33,64,.78)' : (tag.hot ? '#FFC93C' : color);
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, h / 2); ctx.fill(); if (!tag.plain) { ctx.stroke(); }
+    if (disc) {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(x + h / 2, y + h / 2, h / 2 - ctx.lineWidth * 0.9, 0, Math.PI * 2); ctx.fill();
+      ctx.font = Math.round(fs * 1.05) + 'px "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(tag.icon, x + h / 2, y + h / 2 + fs * 0.06);
+      ctx.textAlign = 'left';
+      ctx.font = 'bold ' + Math.round(fs) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    }
+    ctx.fillStyle = tag.plain ? '#fff' : INK;
+    ctx.fillText(tag.text, x + (disc ? h + padX * 0.3 : padX), y + h / 2 + fs * 0.05);
+    ctx.restore();
+  }
+
   function tagText(slot, person, now) {
     const who = playerFor(slot);
     const flash = state.flashes[slot];
-    if (person && person.unsure) { return { text: who.icon + ' ' + who.name + '? tap to confirm', hot: true }; }
-    if (person && person.calibrating) { return { text: who.icon + ' ' + who.name + ': stand still ' + Math.round((person.progress || 0) * 100) + '%', hot: false }; }
-    if (flash && flash.until > now) { return { text: who.icon + ' ' + who.name + ': ' + MOVE_WORD[flash.move] + '!', hot: true }; }
-    return { text: who.icon + ' ' + who.name, hot: false };
+    const lift = state.costumes && (who.avatar === 'fairy' || who.avatar === 'robot');
+    if (person && person.unsure) { return { icon: who.icon, text: who.name + '? tap to confirm', hot: true, lift: lift }; }
+    if (person && person.calibrating) { return { icon: who.icon, text: who.name + ' · stand still ' + Math.round((person.progress || 0) * 100) + '%', hot: false, lift: lift }; }
+    if (flash && flash.until > now) { return { icon: who.icon, text: who.name + ': ' + MOVE_WORD[flash.move] + '!', hot: true, lift: lift }; }
+    return { icon: who.icon, text: who.name, hot: false, lift: lift };
   }
 
   function draw(now) {
@@ -909,6 +1074,7 @@
     const unit = Math.max(2, W / 220);
     const scale = W / Math.max(1, el.overlay.clientWidth);
     const manual = state.tracker.mode() === 'manual';
+    const t0 = performance.now();
 
     for (const p of peopleOnScreen()) {
       const lm = p.lm;
@@ -916,42 +1082,39 @@
       const player = (slot !== null && slot !== undefined);
       const who = player ? playerFor(slot) : null;
       const person = player ? lf.frame.people.find((q) => q.slot === slot) : null;
+      const a = who ? anchorsFor(p, now, X, Y) : null;
+      const dressed = !!who && state.costumes && !!a && !a.stale;
+      if (dressed) { drawCostumeBack(who.avatar, a, who.color); }
       // skeleton: players in their colour, everyone else dim
       ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.38)';
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineWidth = who ? unit * 1.6 : unit * 0.9;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      for (const [a, b] of BONES) {
-        if (!lm[a] || !lm[b] || (lm[a].visibility ?? 1) < 0.4 || (lm[b].visibility ?? 1) < 0.4) { continue; }
-        ctx.moveTo(X(lm[a].x), Y(lm[a].y)); ctx.lineTo(X(lm[b].x), Y(lm[b].y));
+      for (const [a1, b1] of BONES) {
+        if (!lm[a1] || !lm[b1] || (lm[a1].visibility ?? 1) < 0.4 || (lm[b1].visibility ?? 1) < 0.4) { continue; }
+        ctx.moveTo(X(lm[a1].x), Y(lm[a1].y)); ctx.lineTo(X(lm[b1].x), Y(lm[b1].y));
       }
       ctx.stroke();
-      // outline box = the tap target
+      if (dressed) { drawCostumeFront(who.avatar, a, who.color); }
+      // outline box = the tap target (players: only while it matters, so the picture stays clean)
       const c = p.css;
-      ctx.save();
-      ctx.lineWidth = unit * (who ? 0.9 : 0.7);
-      ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.7)';
-      if (!who || (person && person.unsure)) { ctx.setLineDash([unit * 3, unit * 2.5]); }
-      if (person && person.unsure) { ctx.strokeStyle = '#FFC93C'; ctx.lineWidth = unit * 1.4; }
-      ctx.beginPath(); ctx.roundRect(c.left * scale, c.top * scale, (c.right - c.left) * scale, (c.bottom - c.top) * scale, unit * 4); ctx.stroke();
-      ctx.restore();
-      // tag above the head: avatar icon + name (players), or an invitation to tap (everyone else, when picking by hand)
-      let tag;
-      if (who) { tag = tagText(slot, person, now); }
-      else if (manual) { tag = { text: 'tap to pick', hot: false, plain: true }; }
-      else { continue; }
-      ctx.font = 'bold ' + Math.round(unit * 7) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
-      const tw = ctx.measureText(tag.text).width, th = unit * 10;
-      const cx = (c.left + c.right) / 2 * scale;
-      const tx = Math.min(W - tw - unit * 6, Math.max(unit, cx - tw / 2 - unit * 2.5));
-      const ty = Math.max(unit, c.top * scale - th - unit * 1.5);
-      ctx.fillStyle = tag.plain ? 'rgba(31,33,64,.75)' : (tag.hot ? '#FFC93C' : who.color);
-      ctx.beginPath(); ctx.roundRect(tx, ty, tw + unit * 5, th, unit * 3); ctx.fill();
-      ctx.fillStyle = tag.plain ? '#fff' : '#1F2140';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(tag.text, tx + unit * 2.5, ty + th / 2 + unit * 0.4);
+      const unsure = !!(person && person.unsure);
+      if (!who || unsure || (person && person.calibrating)) {
+        ctx.save();
+        ctx.lineWidth = unit * (unsure ? 1.4 : 0.8);
+        ctx.strokeStyle = unsure ? '#FFC93C' : (who ? who.color : 'rgba(255,255,255,.7)');
+        if (!who || unsure) { ctx.setLineDash([unit * 3, unit * 2.5]); }
+        ctx.beginPath(); ctx.roundRect(c.left * scale, c.top * scale, (c.right - c.left) * scale, (c.bottom - c.top) * scale, unit * 4); ctx.stroke();
+        ctx.restore();
+      }
+      // badge above the head: avatar + name (players), or an invitation to tap (everyone else, when picking by hand)
+      if (who) { drawBadge(tagText(slot, person, now), who.color, a, c, scale, W); }
+      else if (manual) { drawBadge({ text: 'tap to pick', plain: true }, '', null, c, scale, W); }
     }
+    for (const id in state.anchors) { if (now - state.anchors[id].t > 5000) { delete state.anchors[id]; } }
+    const took = performance.now() - t0;
+    state.stats.drawMs += (took - state.stats.drawMs) * 0.1;
   }
 
   // ---------- text on and around the picture ----------
@@ -1077,6 +1240,249 @@
     el.recipeLine.textContent = line;
   }
 
+  // ---------- opened from the remote (?from=remote): set up, GO, in-run bar, results ----------
+  // The ordinary phone page ("the remote") does not start a camera-scored run itself. It leaves the run in
+  // sessionStorage and comes here; the parent tags the players and presses GO, and only then is the run sent.
+  const remote = {
+    on: REMOTE,
+    phase: 'none',        // 'none' | 'setup' | 'starting' | 'running' | 'results'
+    pending: null,        // { recipe, record, createdAt } waiting for GO
+    last: null,           // the run this page started (for "Play again")
+    started: false,       // this page sent the run that is on now
+    stopped: false,       // it ended by Stop rather than by finishing
+    sending: false, msg: '', finalScores: []
+  };
+  function readPendingRun() {
+    let raw = null;
+    try { raw = window.sessionStorage.getItem(PENDING_KEY); } catch (e) { return { why: 'none' }; }
+    if (!raw) { return { why: 'none' }; }
+    let p = null;
+    try { p = JSON.parse(raw); } catch (e) { p = null; }
+    const ok = p && typeof p === 'object' && p.recipe && typeof p.recipe === 'object' && Array.isArray(p.recipe.players) &&
+      Array.isArray(p.recipe.events) && typeof p.createdAt === 'number';
+    if (!ok) { clearPendingRun(); return { why: 'damaged' }; }
+    if (Date.now() - p.createdAt > PENDING_MAX_AGE_MS || p.createdAt > Date.now() + 60000) { clearPendingRun(); return { why: 'old' }; }
+    return { run: { recipe: p.recipe, record: p.record === true, createdAt: p.createdAt } };
+  }
+  function clearPendingRun() { try { window.sessionStorage.removeItem(PENDING_KEY); } catch (e) { /* nothing to clear */ } }
+  function storePendingRun(run) { try { window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(run)); } catch (e) { /* stays in memory */ } }
+  function isLiveState(s) { return s === 'ready' || s === 'playing' || s === 'paused'; }
+
+  function enterSetup(run, keepTags) {
+    remote.pending = run;
+    remote.phase = 'setup';
+    remote.msg = '';
+    remote.stopped = false;
+    useRecipe(run.recipe, 'the remote', keepTags);
+    resetScorer();
+    renderRemote();
+  }
+  function initRemote() {
+    if (!remote.on) { return; }
+    document.body.classList.add('remote');
+    el.rbar.hidden = false; el.rpanel.hidden = false;
+    const got = readPendingRun();
+    if (got.run) { enterSetup(got.run, false); return; }
+    if (got.why === 'old') { remote.msg = 'That run was set up more than 10 minutes ago, so it was dropped. Go back to the remote and send it again.'; }
+    else if (got.why === 'damaged') { remote.msg = 'The run did not arrive from the remote. Go back and send it again.'; }
+    renderRemote();
+  }
+  // People in the picture nobody tagged, in the order players are handed out automatically.
+  function untaggedInOrder() {
+    const lf = state.lastFrame;
+    if (!lf) { return []; }
+    const free = lf.frame.tracks.filter((t) => t.slot === null || t.slot === undefined);
+    const f = state.flip ? -1 : 1;
+    if (state.view === 'side') { free.sort((a, b) => f * (b.size - a.size)); }
+    else { free.sort((a, b) => f * (state.view === 'back' ? a.cx - b.cx : b.cx - a.cx)); }
+    return free;
+  }
+  function taggedCount() {
+    const lf = state.lastFrame;
+    if (!lf || state.tracker.mode() !== 'manual') { return 0; }
+    return lf.frame.calibration.assigned || 0;
+  }
+  function allTagged() { return state.players.length === 0 || taggedCount() >= state.players.length; }
+  // "Start anyway": the players nobody tapped are taken automatically, left to right.
+  function fillUntagged() {
+    if (!state.players.length) { return; }
+    if (taggedCount() === 0) { beginAssignment('auto'); return; }
+    const lf = state.lastFrame;
+    const used = {};
+    for (const t of lf.frame.tracks) { if (t.slot !== null && t.slot !== undefined) { used[t.slot] = true; } }
+    const people = untaggedInOrder();
+    for (let i = 0; i < state.players.length && people.length; i++) {
+      if (used[i]) { continue; }
+      const t = people.shift();
+      const okay = state.tracker.assign(t.id, i);
+      logAssign('start anyway: assigned in order', { trackId: t.id, slot: i, player: playerFor(i).name, ok: okay });
+    }
+  }
+  function pressGo(anyway) {
+    const run = remote.pending;
+    if (!run || remote.sending || remote.phase !== 'setup') { return; }
+    if (!anyway && !allTagged()) { return; }
+    if (anyway) { fillUntagged(); }
+    remote.sending = true; remote.msg = '';
+    renderRemote();
+    // Exactly the message parent/app.js sends for "Send to TV".
+    post('tv', { type: 'run', recipe: run.recipe, record: run.record === true }).then((out) => {
+      remote.sending = false;
+      if (!out || !out.delivered) { remote.msg = 'TV is not connected — open the TV page first'; renderRemote(); return; }
+      clearPendingRun();
+      remote.last = run; remote.pending = null; remote.started = true; remote.stopped = false;
+      remote.phase = 'starting';
+      state.recipeAt = performance.now(); state.stale = false;      // the recipe we hold IS this run's recipe
+      addLog('info', 'GO: run sent to the TV.');
+      renderRemote();
+    }).catch(() => {
+      remote.sending = false;
+      remote.msg = 'Could not reach the RunPlay server. Is it still running on the Mac, and is this phone on the same Wi-Fi?';
+      renderRemote();
+    });
+  }
+  function remoteControl(action) {
+    post('tv', { type: 'control', action: action }).then((out) => {
+      if (!out || !out.delivered) { throw new Error('no tv'); }
+      remote.msg = '';
+      if (action === 'stop') { remote.stopped = true; }
+      renderRemote();
+    }).catch(() => { remote.msg = 'That did not reach the TV. Check the Wi-Fi and try again.'; renderRemote(); });
+  }
+  function remoteBack(e) {
+    if (e) { e.preventDefault(); }
+    clearPendingRun();
+    const leave = () => { window.location.href = '../'; };
+    // Leaving the camera ends a run this page started: nobody would be scoring it.
+    if (remote.started && state.status && isLiveState(state.status.state)) {
+      post('tv', { type: 'control', action: 'stop' }).then(leave, leave);
+      window.setTimeout(leave, 1200);
+    } else { leave(); }
+  }
+  function playAgain() {
+    if (!remote.last) { return; }
+    const run = { recipe: remote.last.recipe, record: remote.last.record, createdAt: Date.now() };
+    storePendingRun(run);
+    sendPrepare(run.recipe);
+    enterSetup(run, true);                             // keeps the tags of people who are still being followed
+  }
+  // Tells the TV who is about to play, before the run is sent (same shape the remote sends).
+  function sendPrepare(recipe) {
+    post('tv', { type: 'prepare', title: recipe.title || 'Run', env: recipe.env,
+      players: recipe.players.map((p) => ({ id: p.id, name: p.name, color: p.color,
+        avatar: AVATAR_ICONS[p.avatar] ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid'), kind: p.kind })) }).catch(() => {});
+  }
+  function remoteOnStatus(msg) {
+    if (!remote.on) { return; }
+    const live = isLiveState(msg.state);
+    if (live && (remote.phase === 'starting' || remote.phase === 'none')) { remote.phase = 'running'; }
+    else if (!live && remote.phase === 'running') {
+      remote.phase = 'results';
+      if (msg.state !== 'results') { remote.stopped = true; }
+      if (Array.isArray(msg.scores) && msg.scores.length) { remote.finalScores = msg.scores; }
+    }
+    if (live && Array.isArray(msg.scores)) { remote.finalScores = msg.scores; }
+    if (remote.phase === 'results' && msg.state === 'results' && Array.isArray(msg.scores)) { remote.finalScores = msg.scores; }
+    renderRemote();
+  }
+  function chipFor(slot, extra) {
+    const who = playerFor(slot);
+    const s = document.createElement('span');
+    s.className = 'rchip' + (extra.cls ? ' ' + extra.cls : '');
+    s.style.borderColor = who.color;
+    const dot = document.createElement('i'); dot.style.background = who.color; dot.textContent = who.icon;
+    const t = document.createElement('span'); t.textContent = who.name + (extra.text ? ' ' + extra.text : '');
+    s.append(dot, t);
+    return s;
+  }
+  function renderRemote() {
+    if (!remote.on) { return; }
+    const st = state.status, phase = remote.phase;
+    const recipe = state.recipe;
+    document.body.dataset.phase = phase;
+    // top bar
+    let title = recipe && (phase !== 'none') ? (recipe.title || 'Run') : (st && isLiveState(st.state) ? (st.title || 'Run') : 'Camera scoring');
+    let time = '';
+    if (phase === 'running' && st) {
+      const rt = runClock();
+      const t = rt !== null ? rt : (Number(st.tMs) || 0);
+      const left = Math.max(0, (Number(st.durationMs) || 0) - t);
+      time = st.state === 'ready' ? 'Get ready' : (st.state === 'paused' ? 'Paused · ' + fmtClock(left) + ' left' : fmtClock(left) + ' left');
+    } else if (phase === 'setup') { time = 'Set up'; }
+    else if (phase === 'starting') { time = 'Starting…'; }
+    else if (phase === 'results') { time = remote.stopped ? 'Stopped' : 'Finished'; }
+    el.rTitle.textContent = title; el.rTime.textContent = time;
+    const running = phase === 'running';
+    el.rPause.hidden = !running; el.rStop.hidden = !running;
+    if (running && st) {
+      el.rPause.textContent = st.state === 'paused' ? '▶ Resume' : '❚❚ Pause';
+      el.rPause.disabled = st.state === 'ready';
+    }
+    // panel under the picture
+    el.rSetup.hidden = phase !== 'setup';
+    el.rRun.hidden = !(phase === 'starting' || phase === 'running');
+    el.rResults.hidden = phase !== 'results';
+    el.rNone.hidden = phase !== 'none';
+    el.rMsg.textContent = remote.msg; el.rMsg.hidden = !remote.msg;
+    el.rScoreNote.textContent = state.dryRun ? 'Practice: the camera’s results stay on this phone.'
+      : 'Camera scoring is ON: when the camera sees a miss, that star becomes an oops on the TV.';
+    el.rScoreNote.className = 'rnote' + (state.dryRun ? '' : ' hot');
+    const people = (state.lastFrame && state.lastFrame.frame.people) || [];
+    const manual = state.tracker.mode() === 'manual';
+    if (phase === 'setup') {
+      const chips = [];
+      for (let i = 0; i < state.players.length; i++) {
+        const p = people.find((q) => q.slot === i);
+        const tagged = manual && !!p && p.state !== 'unassigned';
+        chips.push(chipFor(i, tagged ? { cls: 'ok', text: p.calibrating ? '· stand still…' : '✓' } : { cls: 'todo', text: '· tap them' }));
+      }
+      const off = recipe ? recipe.players.filter((p) => p.mode === 'funny') : [];
+      if (off.length) {
+        const s = document.createElement('span'); s.className = 'rchip off';
+        s.textContent = 'Not on camera: ' + off.map((p) => p.name).join(', ');
+        chips.push(s);
+      }
+      el.rPlayers.replaceChildren(...chips);
+      const ready = allTagged();
+      el.rGo.disabled = !ready || remote.sending;
+      el.rGo.textContent = remote.sending ? 'Sending…' : 'GO';
+      el.rAnyway.hidden = ready || remote.sending;
+      el.rHelp.textContent = ready ? (state.players.length ? 'Everyone is tagged. Press GO to start the run on the TV.' : 'Nobody to watch in this run. Press GO to start it.')
+        : 'Tap each player in the picture and choose their name (' + taggedCount() + ' of ' + state.players.length + ').';
+    } else if (phase === 'starting' || phase === 'running') {
+      const chips = [];
+      for (let i = 0; i < state.players.length; i++) {
+        const who = playerFor(i);
+        const t = (state.scorer && state.scorer.tally[who.id]) || { done: 0, missed: 0 };
+        chips.push(chipFor(i, { cls: 'ok', text: '✓ ' + t.done + '  ✗ ' + t.missed }));
+      }
+      el.rRunPlayers.replaceChildren(...chips);
+    } else if (phase === 'results') {
+      const rows = [];
+      const tv = remote.finalScores || [];
+      const ids = recipe ? recipe.players.map((p) => p.id) : tv.map((s) => s.id);
+      for (const id of ids) {
+        const sc = tv.find((s) => s.id === id) || {};
+        const rp = recipe ? recipe.players.find((p) => p.id === id) : null;
+        const slot = state.players.findIndex((p) => p.id === id);
+        const t = state.scorer && state.scorer.tally[id];
+        const row = document.createElement('div'); row.className = 'rrow';
+        const name = document.createElement('b');
+        name.textContent = (slot >= 0 ? playerFor(slot).icon + ' ' : '') + (sc.name || (rp && rp.name) || id);
+        if (rp && typeof rp.color === 'string') { name.style.borderColor = rp.color; }
+        const tvs = document.createElement('span'); tvs.textContent = 'TV: ★ ' + (Number(sc.stars) || 0) + ' · oops ' + (Number(sc.oops) || 0);
+        const cam = document.createElement('span');
+        cam.textContent = t ? 'Camera: did ' + t.done + ' · missed ' + t.missed + (t.unseen ? ' · not seen ' + t.unseen : '') + (t.notscored ? ' · not scored ' + t.notscored : '')
+          : 'Camera: not watched';
+        row.append(name, tvs, cam);
+        rows.push(row);
+      }
+      el.rScores.replaceChildren(...rows);
+      el.rResultsTitle.textContent = remote.stopped ? 'Run stopped' : 'Results';
+      el.rAgain.hidden = !remote.last;
+    }
+  }
+
   // ---------- wiring ----------
   el.viewFront.addEventListener('click', () => setView('front'));
   el.viewBack.addEventListener('click', () => setView('back'));
@@ -1102,11 +1508,28 @@
     startCalibration();
   });
   el.btnTest.addEventListener('click', startTestRun);
-  el.dry.addEventListener('change', () => {
-    state.dryRun = el.dry.checked;
-    el.dryText.textContent = state.dryRun ? 'results stay on this page; nothing is sent to the TV' : 'OFF — a miss turns that player’s star into an oops on the TV';
-    renderTally();
+  function applyDry(on, save) {
+    state.dryRun = on;
+    if (save) { remember(DRY_KEY, on); }
+    el.dry.checked = on; el.rScore.checked = !on;
+    el.dryText.textContent = on ? 'results stay on this page; nothing is sent to the TV' : 'OFF — a miss turns that player’s star into an oops on the TV';
+    renderTally(); renderRemote();
+  }
+  el.dry.addEventListener('change', () => applyDry(el.dry.checked, true));
+  el.rScore.addEventListener('change', () => applyDry(!el.rScore.checked, true));
+  el.costumes.checked = state.costumes;
+  el.costumes.addEventListener('change', () => { state.costumes = el.costumes.checked; remember(COSTUME_KEY, state.costumes); });
+  el.rBack.addEventListener('click', remoteBack);
+  el.rBack2.addEventListener('click', remoteBack);
+  el.rBack3.addEventListener('click', remoteBack);
+  el.rGo.addEventListener('click', () => pressGo(false));
+  el.rAnyway.addEventListener('click', () => pressGo(true));
+  el.rPause.addEventListener('click', () => {
+    const s = state.status && state.status.state;
+    if (s === 'playing') { remoteControl('pause'); } else if (s === 'paused') { remoteControl('resume'); }
   });
+  el.rStop.addEventListener('click', () => remoteControl('stop'));
+  el.rAgain.addEventListener('click', playAgain);
   el.recAuto.addEventListener('change', () => {
     rec.autoOn = el.recAuto.checked;
     // switched on while a run is already going: start now
@@ -1122,7 +1545,7 @@
   window.addEventListener('unhandledrejection', (e) => { state.stats.errors.push('promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
 
   window.setInterval(() => { settleVerdicts(); renderCallout(); }, 100);
-  window.setInterval(() => { renderChips(); renderTally(); renderRec(); }, 500);
+  window.setInterval(() => { renderChips(); renderTally(); renderRec(); renderRemote(); }, 500);
 
   // For checking the page from a script or the console; read only.
   window.runplayCamera = {
@@ -1136,6 +1559,8 @@
       calibrated: state.tracker.isCalibrated(), players: state.tracker.playerCount(), numPoses: NUM_POSES, assignmentMode: state.tracker.mode(),
       people: state.lastFrame ? state.lastFrame.frame.people.map((p) => ({ slot: p.slot, state: p.state, visible: p.visible, unsure: !!p.unsure, framing: p.framing, trackId: p.trackId })) : [],
       onScreen: peopleOnScreen().map((p) => ({ trackId: p.trackId, slot: p.slot, css: p.css, framing: p.framing })),
+      drawMs: Math.round(state.stats.drawMs * 100) / 100, costumes: state.costumes,
+      remote: { on: remote.on, phase: remote.phase, pending: !!remote.pending, msg: remote.msg, started: remote.started, goEnabled: !el.rGo.disabled, tagged: taggedCount() },
       framingLine: el.framing.textContent, prompt: el.prompt.hidden ? '' : el.prompt.textContent, assignLog: state.assignLog.slice(-30),
       calibration: state.lastFrame ? state.lastFrame.frame.calibration : null,
       metrics: state.lastFrame ? state.lastFrame.frame.people.map((p) => p.metrics) : [],
@@ -1151,6 +1576,8 @@
   };
 
   applyView();
+  applyDry(state.dryRun, false);
+  initRemote();
   renderChips();
   renderTally();
   renderRec();

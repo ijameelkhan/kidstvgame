@@ -1,8 +1,104 @@
 /* RunPlay prototype — phone page (Agent PARENT).
    Classic script, ES2015 + async/await only. Renders from one state object. */
+
+/* Handoff: carrying the family from the plain-http page to the secure (https) page of the same Mac.
+   The two addresses are different origins, so they do not share saved data. The data travels in the
+   URL FRAGMENT (#import=...), which browsers never send to a server. Everything read back is treated
+   as untrusted: strict shape and character checks here, then the same cleaning as stored data.
+   Pure functions, no DOM: also loaded by node for the tests (parent/camera/test/handoff.test.js). */
+(function (scope) {
+  'use strict';
+  var PREFIX = '#import=';
+  var MAX_CHARS = 6000;          // longest fragment accepted (a full family of 6 is about 1500)
+  var MAX_PEOPLE = 12;
+  var MAX_LIST = 24;
+  var ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+  var COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+  var WORD_RE = /^[A-Za-z0-9_-]{1,24}$/;
+
+  function plain(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+  function toB64Url(text) {
+    return btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function fromB64Url(b) {
+    var t = b.replace(/-/g, '+').replace(/_/g, '/');
+    while (t.length % 4) { t += '='; }
+    return decodeURIComponent(escape(atob(t)));
+  }
+  function words(list) {
+    if (!Array.isArray(list) || list.length > MAX_LIST) { return null; }
+    for (var i = 0; i < list.length; i++) { if (typeof list[i] !== 'string' || !WORD_RE.test(list[i])) { return null; } }
+    return list.slice();
+  }
+  // One family member: only known fields, only expected types. null = reject the whole import.
+  function person(p) {
+    if (!plain(p) || typeof p.name !== 'string') { return null; }
+    var name = p.name.replace(/[\u0000-\u001F\u007F<>]/g, '').trim();
+    if (!name || name.length > 40) { return null; }
+    var out = { name: name };
+    if (p.id !== undefined) { if (typeof p.id !== 'string' || !ID_RE.test(p.id)) { return null; } out.id = p.id; }
+    if (p.color !== undefined) { if (typeof p.color !== 'string' || !COLOR_RE.test(p.color)) { return null; } out.color = p.color; }
+    if (p.kind !== undefined) { if (p.kind !== 'kid' && p.kind !== 'grownup') { return null; } out.kind = p.kind; }
+    if (p.mode !== undefined) { if (p.mode !== 'play' && p.mode !== 'funny') { return null; } out.mode = p.mode; }
+    if (p.level !== undefined) { if (p.level !== 1 && p.level !== 2 && p.level !== 3) { return null; } out.level = p.level; }
+    if (p.lessons !== undefined) { var l = words(p.lessons); if (!l) { return null; } out.lessons = l; }
+    if (p.avatar !== undefined) { if (typeof p.avatar !== 'string' || !WORD_RE.test(p.avatar)) { return null; } out.avatar = p.avatar; }
+    return out;
+  }
+  function settings(x) {
+    if (x === undefined || x === null) { return {}; }
+    if (!plain(x)) { return null; }
+    var out = {};
+    if (x.playerIds !== undefined) {
+      if (!Array.isArray(x.playerIds) || x.playerIds.length > MAX_PEOPLE) { return null; }
+      for (var i = 0; i < x.playerIds.length; i++) { if (typeof x.playerIds[i] !== 'string' || !ID_RE.test(x.playerIds[i])) { return null; } }
+      out.playerIds = x.playerIds.slice();
+    }
+    if (x.env !== undefined) { if (typeof x.env !== 'string' || !WORD_RE.test(x.env)) { return null; } out.env = x.env; }
+    if (x.lang !== undefined) { if (typeof x.lang !== 'string' || !WORD_RE.test(x.lang)) { return null; } out.lang = x.lang; }
+    if (x.minutes !== undefined) { if (x.minutes !== 1 && x.minutes !== 2 && x.minutes !== 3) { return null; } out.minutes = x.minutes; }
+    if (x.moves !== undefined) { var m = words(x.moves); if (!m) { return null; } out.moves = m; }
+    if (x.record !== undefined) { if (typeof x.record !== 'boolean') { return null; } out.record = x.record; }
+    if (x.camera !== undefined) { if (typeof x.camera !== 'boolean') { return null; } out.camera = x.camera; }
+    return out;
+  }
+  // -> text for after "#import=", or '' when it would be too long to carry
+  function encode(data) {
+    var body;
+    try { body = toB64Url(JSON.stringify({ v: 1, family: (data && data.family) || [], lastSettings: (data && data.lastSettings) || {} })); }
+    catch (e) { return ''; }
+    return body.length + PREFIX.length <= MAX_CHARS ? body : '';
+  }
+  // hash = the whole location.hash. -> { ok: true, family, lastSettings } or { ok: false, error }
+  function decode(hash) {
+    if (typeof hash !== 'string' || hash.indexOf(PREFIX) !== 0) { return { ok: false, error: 'not an import link' }; }
+    if (hash.length > MAX_CHARS) { return { ok: false, error: 'too long' }; }
+    var body = hash.slice(PREFIX.length);
+    if (!body || !/^[A-Za-z0-9_-]+$/.test(body)) { return { ok: false, error: 'unexpected characters' }; }
+    var data;
+    try { data = JSON.parse(fromB64Url(body)); } catch (e) { return { ok: false, error: 'not readable' }; }
+    if (!plain(data) || data.v !== 1) { return { ok: false, error: 'wrong kind of data' }; }
+    if (!Array.isArray(data.family) || !data.family.length || data.family.length > MAX_PEOPLE) { return { ok: false, error: 'no family in it' }; }
+    var family = [];
+    for (var i = 0; i < data.family.length; i++) {
+      var p = person(data.family[i]);
+      if (!p) { return { ok: false, error: 'a family member is not valid' }; }
+      family.push(p);
+    }
+    var last = settings(data.lastSettings);
+    if (!last) { return { ok: false, error: 'the settings are not valid' }; }
+    return { ok: true, family: family, lastSettings: last };
+  }
+  var api = { PREFIX: PREFIX, MAX_CHARS: MAX_CHARS, encode: encode, decode: decode };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
+  else { scope.RunPlayHandoff = api; }
+}(typeof window !== 'undefined' ? window : this));
+
 (function () {
   'use strict';
+  if (typeof document === 'undefined') { return; }   // loaded by node for the handoff tests
 
+  var Handoff = window.RunPlayHandoff;
   var root = document.getElementById('app');
 
   function fatal(title, lines) {
@@ -105,15 +201,15 @@
     return out;
   }
 
-  function initialState() {
+  // The two cleaning steps every saved value goes through, whether it comes from this page's own
+  // storage or from an "#import=" link.
+  function cleanFamily(raw) {
+    if (Array.isArray(raw)) { return raw.map(cleanPlayer).filter(Boolean).slice(0, MAX_FAMILY); }
+    return ((Recipe.defaultSettings().players) || []).map(cleanPlayer).filter(Boolean);
+  }
+  function cleanRun(last, family) {
     var defaults = Recipe.defaultSettings();
-    var family = load(KEY_FAMILY);
-    if (Array.isArray(family)) {
-      family = family.map(cleanPlayer).filter(Boolean).slice(0, MAX_FAMILY);
-    } else {
-      family = (defaults.players || []).map(cleanPlayer).filter(Boolean);
-    }
-    var last = load(KEY_SETTINGS) || {};
+    last = (last && typeof last === 'object') ? last : {};
     var envs = envIds();
     var ids = family.map(function (p) { return p.id; });
     var sel = Array.isArray(last.playerIds) ? last.playerIds : ids.slice(0, MAX_RUNNERS);
@@ -126,10 +222,40 @@
     var minutes = [1, 2, 3].indexOf(last.minutes) !== -1 ? last.minutes
       : ([1, 2, 3].indexOf(defaults.minutes) !== -1 ? defaults.minutes : 2);
     var lang = isLang(last.lang) ? last.lang : (isLang(defaults.lang) ? defaults.lang : 'both');
+    return { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves, record: last.record === true, camera: last.camera === true };
+  }
+
+  // ---------- "#import=": the family arriving from the plain-http page ----------
+  var pendingImport = null;   // { family, run } waiting for the "bring it over?" answer
+  var importNote = '';
+  function sameFamily(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function takeImport() {
+    var hash = String(window.location.hash || '');
+    if (hash.indexOf(Handoff.PREFIX) !== 0) { return; }
+    // the names must not linger in the address bar or the history
+    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* older browsers: leave it */ }
+    var got = Handoff.decode(hash);
+    if (!got.ok) { importNote = 'The family could not be brought over from the other page (' + got.error + ').'; return; }
+    var family = cleanFamily(got.family);            // same cleaning as stored data
+    if (!family.length) { importNote = 'The family could not be brought over from the other page.'; return; }
+    var data = { family: family, run: cleanRun(got.lastSettings, family) };
+    var stored = load(KEY_FAMILY);
+    var mine = Array.isArray(stored) ? cleanFamily(stored) : null;
+    if (!mine || sameFamily(mine, cleanFamily(null)) || sameFamily(mine, family)) {   // nothing of the owner's to lose
+      save(KEY_FAMILY, data.family);
+      save(KEY_SETTINGS, data.run);
+      return;
+    }
+    pendingImport = data;
+  }
+  try { takeImport(); } catch (e) { importNote = 'The family could not be brought over from the other page.'; }
+
+  function initialState() {
+    var family = cleanFamily(load(KEY_FAMILY));
     return {
       tab: 'run',
       family: family,
-      run: { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves, record: last.record === true },
+      run: cleanRun(load(KEY_SETTINGS), family),
       editing: null,        // { draft, isNew, error, confirmRemove }
       conn: 'connecting',   // 'connecting' | 'open' | 'lost'
       tvCount: 0,
@@ -233,6 +359,55 @@
 
   var TV_MISSING = 'TV is not connected — open the TV page first';
 
+  // ---------- camera scoring ----------
+  var KEY_PENDING_RUN = 'runplay.pendingRun';   // sessionStorage: the run waiting for GO on the camera page
+  // Browsers give a page the camera only on a secure address (https, or localhost on the Mac itself).
+  function cameraReady() {
+    return window.isSecureContext === true && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+  function canGoSecure() { return window.location.protocol === 'http:'; }
+  // The same phone page on the Mac's https address, with the family and settings in the fragment.
+  function secureUrl() {
+    var run = clone(state.run);
+    run.camera = true;                                // that is why they are going there
+    var data = Handoff.encode({ family: state.family, lastSettings: run });
+    return 'https://' + window.location.hostname + '/parent/' + (data ? Handoff.PREFIX + data : '');
+  }
+  function openSecure() { window.location.href = secureUrl(); }
+  function acceptImport(yes) {
+    var data = pendingImport;
+    pendingImport = null;
+    if (yes && data) {
+      state.family = data.family;
+      state.run = data.run;
+      persist();
+    }
+    render();
+  }
+  // "Score with camera" is on: do NOT start the run. Keep it for the camera page, where the parent
+  // tags the players and presses GO; meanwhile tell the TV who is about to play ("prepare").
+  function handRunToCamera(recipe, players) {
+    try {
+      window.sessionStorage.setItem(KEY_PENDING_RUN, JSON.stringify({ recipe: recipe, record: state.run.record === true, createdAt: Date.now() }));
+    } catch (e) {
+      state.sendError = 'This browser would not keep the run for the camera page. Switch "Score with camera" off, or leave private browsing.';
+      render();
+      return;
+    }
+    state.sending = true;
+    render();
+    var gone = false;
+    function goCamera() { if (!gone) { gone = true; window.location.href = 'camera/?from=remote'; } }
+    post('tv', {
+      type: 'prepare', title: recipe.title || 'Run', env: recipe.env,
+      players: players.map(function (p) {
+        var look = avatarOf(p);
+        return { id: p.id, name: p.name, color: p.color, avatar: look ? look.id : null, kind: p.kind };
+      })
+    }).then(goCamera, goCamera);                      // the camera page works whether or not the TV heard this
+    window.setTimeout(goCamera, 1200);
+  }
+
   function sendRun(minutesOverride) {
     if (state.sending) { return; }
     var players = selectedPlayers();
@@ -256,8 +431,9 @@
       render();
       return;
     }
-    state.sending = true;
     state.sendError = '';
+    if (state.run.camera === true && cameraReady()) { handRunToCamera(recipe, players); return; }
+    state.sending = true;
     render();
     post('tv', { type: 'run', recipe: recipe, record: state.run.record === true }).then(function (out) {
       state.sending = false;
@@ -635,6 +811,26 @@
     var m = els.main;
     var r = state.run;
     var players = selectedPlayers();
+    var camOk = cameraReady();
+    if (pendingImport) {
+      m.appendChild(h('div', { 'class': 'card importcard', 'data-box': 'import' }, [
+        h('b', { text: 'Bring your family over from the other page?' }),
+        h('p', { text: 'From the other page: ' + pendingImport.family.map(function (p) { return p.name; }).join(', ') +
+          '. It would replace the family saved here: ' + state.family.map(function (p) { return p.name; }).join(', ') + '.' }),
+        h('div', { 'class': 'row2' }, [
+          btn('btn small', { 'data-act': 'import-yes', onclick: function () { acceptImport(true); } }, 'Bring it over'),
+          btn('btn ghost small', { 'data-act': 'import-no', onclick: function () { acceptImport(false); } }, 'Keep what is here')
+        ])
+      ]));
+    } else if (importNote) {
+      m.appendChild(h('p', { 'class': 'note', role: 'status', text: importNote }));
+    }
+    if (!camOk && canGoSecure()) {
+      m.appendChild(h('div', { 'class': 'securebar', 'data-box': 'secure' }, [
+        h('span', { text: 'For camera scoring, use the secure page' }),
+        btn('', { 'data-act': 'secure-top', onclick: openSecure }, 'Open')
+      ]));
+    }
     m.appendChild(h('h2', { 'class': 'title', text: 'Build a run' }));
 
     m.appendChild(h('div', { 'class': 'label' }, ["Who's playing", h('small', { text: players.length + ' of ' + MAX_RUNNERS })]));
@@ -714,8 +910,35 @@
         h('small', { text: 'Saves a run log on the TV side for diagnosis' })
       ])
     ]));
+    // "Score with camera": this phone opens its camera; the run starts when the parent presses GO there.
+    var camOn = camOk && r.camera === true;
+    if (camOk) {
+      wrap.appendChild(h('label', { 'class': 'recswitch cam' + (camOn ? ' on' : '') }, [
+        h('input', {
+          type: 'checkbox', 'data-act': 'camera', checked: camOn ? 'checked' : null,
+          onchange: function (e) { r.camera = !!e.target.checked; persist(); render(); }
+        }),
+        h('span', { 'class': 'recknob', 'aria-hidden': 'true' }),
+        h('span', { 'class': 'rectext' }, [
+          h('b', { text: 'Score with camera' }),
+          h('small', { text: camOn ? 'Next: point this phone at the players, tap who is who, then press GO'
+            : 'This phone watches the players and scores for real' })
+        ])
+      ]));
+    } else {
+      wrap.appendChild(h('div', { 'class': 'recswitch cam off', 'data-box': 'camera-off' }, [
+        h('span', { 'class': 'recknob', 'aria-hidden': 'true' }),
+        h('span', { 'class': 'rectext' }, [
+          h('b', { text: 'Score with camera' }),
+          h('small', { text: canGoSecure()
+            ? 'Phones only allow the camera on the secure page. Your family comes with you. The phone warns about the certificate the first time: choose Show Details, then visit this website.'
+            : 'This browser does not give web pages the camera.' }),
+          canGoSecure() ? btn('securebtn', { 'data-act': 'secure', onclick: openSecure }, 'Open the secure page') : null
+        ])
+      ]));
+    }
     wrap.appendChild(btn('btn', { 'data-act': 'send', disabled: !can, onclick: function () { sendRun(0); } },
-      state.sending ? 'Sending…' : 'Send to TV'));
+      state.sending ? 'Sending…' : (camOn ? 'Next: set up the camera' : 'Send to TV')));
     if (!players.length && state.family.length) {
       wrap.appendChild(h('p', { 'class': 'note', style: 'text-align:center', text: 'Pick at least one runner.' }));
     }

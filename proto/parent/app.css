@@ -284,3 +284,22 @@ h2.title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; line-height
 .recswitch input:focus-visible + .recknob { outline: 3px solid #6C4DF6; outline-offset: 2px; }
 .rectext b { display: block; font-size: 16px; }
 .rectext small { display: block; font-size: 13px; opacity: .7; }
+
+/* "Score with camera" switch, the secure-page banner and the family import question */
+.recswitch.cam.on .recknob { background: #2ED3A6; }
+.recswitch.cam.off { cursor: default; align-items: flex-start; }
+.recswitch.cam.off .recknob { opacity: .45; margin-top: 4px; }
+.securebtn {
+  display: inline-block; margin-top: 8px; min-height: 44px; padding: 0 16px; border-radius: 14px;
+  background: var(--purple); color: #fff; font-size: 15px; font-weight: 800;
+}
+.securebar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px;
+  padding: 8px 8px 8px 14px; border-radius: 16px; background: var(--lilac); font-size: 14px; font-weight: 700;
+}
+.securebar button { flex: none; min-height: 40px; padding: 0 16px; border-radius: 12px; background: var(--purple); color: #fff; font-weight: 800; }
+.importcard { padding: 14px; margin: 0 0 14px; }
+.importcard b { display: block; font-size: 16.5px; }
+.importcard p { font-size: 14px; color: var(--muted); margin: 6px 0 10px; }
+.importcard .row2 { display: flex; gap: 8px; }
+.importcard .row2 .btn { flex: 1; margin: 0; }
