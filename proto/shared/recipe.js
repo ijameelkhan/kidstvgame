@@ -78,13 +78,13 @@ var RunPlayRecipe = (function () {
   /* One language for the whole run: settings.lang. Old saved settings have no run language but may
      carry a language per player; then the run uses what an 'everybody' call-out used to get
      (Spanish if every play player was Spanish, both if any was both, else English).
-     Nothing usable at all -> 'both'. Never throws. */
+     Nothing usable at all -> 'en'. Never throws. */
   function runLang(settings, players) {
     if (isLang(settings.lang)) { return settings.lang; }
     var group = playPlayers(players);
     if (!group.length) { group = players; }
     group = group.filter(function (p) { return isLang(p.lang); });
-    if (!group.length) { return 'both'; }
+    if (!group.length) { return 'en'; }
     var allEs = true, anyBoth = false;
     group.forEach(function (p) {
       if (p.lang !== 'es') { allEs = false; }
@@ -366,7 +366,7 @@ var RunPlayRecipe = (function () {
     return {
       env: 'school',
       minutes: 2,
-      lang: 'both',
+      lang: 'en',
       moves: ['jump', 'duck', 'dodge'],
       seed: 12345,
       players: [

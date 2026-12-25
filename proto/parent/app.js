@@ -221,7 +221,7 @@
     var env = envs.indexOf(last.env) !== -1 ? last.env : (envs.indexOf(defaults.env) !== -1 ? defaults.env : envs[0]);
     var minutes = [1, 2, 3].indexOf(last.minutes) !== -1 ? last.minutes
       : ([1, 2, 3].indexOf(defaults.minutes) !== -1 ? defaults.minutes : 2);
-    var lang = isLang(last.lang) ? last.lang : (isLang(defaults.lang) ? defaults.lang : 'both');
+    var lang = isLang(last.lang) ? last.lang : (isLang(defaults.lang) ? defaults.lang : 'en');
     return { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves, record: last.record === true, camera: last.camera === true };
   }
 

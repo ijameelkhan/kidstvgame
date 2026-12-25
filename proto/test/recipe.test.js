@@ -87,13 +87,13 @@ function expectLevel(players, target) {
 }
 function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
 // One language per run. No (valid) settings.lang: fall back to what an 'everybody' call-out used to get
-// from per-player languages, or 'both' when no player carries one.
+// from per-player languages, or 'en' when no player carries one.
 function expectLang(settings) {
   if (isLang(settings.lang)) { return settings.lang; }
   var group = playOf(settings.players);
   if (!group.length) { group = settings.players; }
   group = group.filter(function (p) { return isLang(p.lang); });
-  if (!group.length) { return 'both'; }
+  if (!group.length) { return 'en'; }
   if (group.every(function (p) { return p.lang === 'es'; })) { return 'es'; }
   return group.some(function (p) { return p.lang === 'both'; }) ? 'both' : 'en';
 }
@@ -320,7 +320,7 @@ ok(Content.MOVES.jump.es.solo === '¡Salta!' && Content.MOVES.duck.es.solo === '
 
 // ---------- default settings ----------
 var d = Recipe.defaultSettings();
-ok(d.lang === 'both', 'default run language is both');
+ok(d.lang === 'en', 'default run language is English');
 ok(d.env === 'school' && d.minutes === 2 && deepEq(d.moves, ['jump', 'duck', 'dodge']) && Number.isInteger(d.seed), 'default settings basics');
 ok(deepEq(d.players.map(function (p) { return [p.id, p.name, p.kind, p.mode, p.lang, p.level, p.lessons]; }), [
   ['p1', 'Aisha', 'kid', 'play', undefined, 2, ['letters', 'animals']],
