@@ -1,0 +1,202 @@
+# RunPlay prototype — shared contract
+
+Throwaway spike to prove the idea on a real Samsung TV and an iPhone over home Wi-Fi.
+A small Node server on the developer's Mac serves two web pages and passes messages between them.
+The TV opens `/tv/` in the Samsung TV's built-in web browser; the phone opens `/parent/` in Safari.
+Nothing leaves the home network.
+
+Five agents build this in parallel. **Each agent owns only its files** (listed below) and must not
+edit anyone else's. Code against the interfaces here exactly; if the contract is ambiguous, pick the
+simplest reading and say so in your report.
+
+## Hard rules for all browser code
+- The Samsung TV browser can be an old Chromium. Use **classic scripts and globals** (no ES modules,
+  no bundler, no npm packages, no CDN). Allowed syntax: ES2015 plus async/await. **Not allowed:**
+  optional chaining `?.`, nullish `??`, object spread `{...x}`, `Array.prototype.flat/flatMap`,
+  `Object.fromEntries`, `replaceAll`, `structuredClone`, private class fields, CSS nesting.
+- No external assets. Draw with Canvas 2D / CSS. Fonts: `"Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif`.
+- Files in `shared/` must also load in Node for tests: end them with
+  `if (typeof module !== 'undefined') { module.exports = X; }` and attach to `window` otherwise.
+- Palette: purple `#6C4DF6`, yellow `#FFC93C`, coral `#FF6B6B`, mint `#2ED3A6`, sky `#4FB7FF`,
+  ink `#1F2140`, cream `#FFF8EC`.
+- Characters are original simple rounded figures. No Roblox/Minecraft or other brand look-alikes.
+
+## Layout and owners
+```
+proto/
+  CONTRACT.md                      (lead — read only)
+  server.js, package.json          Agent SERVER
+  shared/content.js                Agent RECIPE
+  shared/recipe.js                 Agent RECIPE
+  test/recipe.test.js              Agent RECIPE
+  tv/render.js                     Agent RENDER
+  tv/render-demo.html              Agent RENDER
+  tv/index.html, tv/game.js        Agent GAME
+  tv/render-stub.js (optional)     Agent GAME (for its own testing only)
+  parent/index.html, parent/app.js, parent/app.css   Agent PARENT
+```
+Script load order in `tv/index.html`: `/shared/content.js`, `/shared/recipe.js`, `/tv/render.js`, `/tv/game.js`.
+Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.js`, `/parent/app.js`.
+
+## Server (Agent SERVER) — Node 24, zero dependencies, `node server.js`, port 8080 (env `PORT`)
+- Listens on `0.0.0.0`. Static: `/tv/*` → `proto/tv`, `/parent/*` → `proto/parent`, `/shared/*` → `proto/shared`.
+  `/` → a tiny page with big links to `/tv/` and `/parent/`. Send `Cache-Control: no-store` for everything except audio.
+- `GET /api/info` → `{ "ip": "192.168.x.x", "port": 8080, "tvUrl": "http://ip:port/tv/", "parentUrl": "http://ip:port/parent/" }`
+  (first non-internal IPv4).
+- `GET /api/events?role=tv|parent` → Server-Sent Events stream. Each message is `data: <json>\n\n`.
+  Send a comment ping every 15 s. On any connect/disconnect broadcast to everyone
+  `{ "type": "presence", "tv": <count>, "parent": <count> }`.
+- `POST /api/send` body `{ "to": "tv"|"parent"|"all", "msg": { ... } }` → relays `msg` verbatim to that role's streams. Returns `{ "ok": true, "delivered": n }`.
+  The server remembers the last `msg` of type `run` and of type `status`; a newly connected `tv` gets nothing replayed,
+  a newly connected `parent` gets the last `status` replayed.
+- `GET /api/say?lang=en|es&text=<urlencoded>` → `audio/mpeg`. Generated with macOS
+  `say -v Samantha` (en) / `say -v Paulina` (es) to AIFF, converted with `ffmpeg` to mono mp3 64k,
+  cached under `proto/.cache/<sha1>.mp3` (create dir; add `proto/.gitignore` with `.cache/`). Use `execFile` with argument
+  arrays (never a shell string); cap text at 200 chars; serve with `Cache-Control: public, max-age=86400`.
+  Speaking rate: `-r 165`.
+- On start print the tvUrl and parentUrl clearly.
+
+## Messages (JSON, via /api/send and /api/events)
+- phone → tv: `{ "type": "run", "recipe": <Recipe> }`
+- phone → tv: `{ "type": "control", "action": "pause"|"resume"|"stop" }`
+- phone → tv: `{ "type": "judge", "playerId": "p1" }` — "this player got the current call-out wrong"
+- tv → phone: `{ "type": "status", "state": "idle"|"ready"|"playing"|"paused"|"results", "title": "", "tMs": 0, "durationMs": 0,
+  "eventIndex": -1, "banner": "", "scores": [ { "id": "p1", "name": "Aisha", "stars": 0, "oops": 0 } ] }`
+  sent on every state change and about once a second while playing.
+
+## Settings → Recipe (Agent RECIPE)
+`shared/content.js` defines global `RunPlayContent`; `shared/recipe.js` defines global `RunPlayRecipe`.
+
+```
+Settings = {
+  env: 'school' | 'playground' | 'house',
+  minutes: 1 | 2 | 3,
+  moves: ['jump','duck','dodge'],          // enabled move types, at least one
+  seed: 12345,                             // integer; same seed + settings => same recipe
+  players: [                               // 1 to 3
+    { id: 'p1', name: 'Aisha', color: '#FF6B6B',
+      kind: 'kid' | 'grownup',
+      mode: 'play' | 'funny',              // funny = scripted comic character who gets things wrong
+      lang: 'en' | 'es' | 'both',
+      level: 1 | 2 | 3,                    // Easy / Medium / Hard
+      lessons: ['numbers','letters','animals','shapes','colors','fruits'] }   // may be empty
+  ]
+}
+
+RunPlayRecipe.build(settings) -> Recipe
+RunPlayRecipe.defaultSettings() -> Settings   // Aisha (kid, both, level 2, letters+animals), Zayn (kid, en, level 1, numbers), Grandpa (grownup, funny, es, level 3, animals); school; 2 min; all moves
+RunPlayContent.LESSONS  -> [ { id, title:{en,es}, icon:'🔢' } ... ]  // the six above
+RunPlayContent.ENVS     -> [ { id, title:{en,es} } ... ]
+
+Recipe = {
+  v: 1, id: 'r-<seed>', title: 'School Run', env, durationMs,
+  players: [ ...same objects as settings.players ],
+  events: [ Event ... ]                    // sorted by t, non-overlapping
+}
+
+Event = {
+  t: 4000,          // ms from run start: banner appears and audio starts
+  hitT: 8000,       // ms: obstacle or doors reach the runners
+  type: 'move' | 'question',
+  target: 'all' | 'p1',                    // who the call-out is for
+  banner: { top: 'PIP SAYS' | 'PIP DICE' | 'PIP SAYS · PIP DICE' | '', main: 'AISHA, JUMP!', sub: '¡SALTA!' | '' },
+  say: [ { lang: 'en', text: 'Pip says, Aisha, jump!' }, { lang: 'es', text: '¡Salta!' } ],   // spoken in order
+  funnyOops: ['p3'],                       // funny-mode players who visibly get THIS event wrong (may be empty)
+
+  // type 'move'
+  move: 'jump' | 'duck' | 'left' | 'right',   // 'dodge' setting yields left/right
+  trick: false,                               // true: no "Pip says" — nobody should move; banner.top is ''
+
+  // type 'question'
+  lesson: 'numbers',
+  doors: [ Door, Door, Door ],                // 2 doors at level 1, 3 doors at levels 2-3
+  answer: 1                                   // index into doors
+}
+
+Door = { kind: 'count', n: 3, item: 'apple' }                       // draw n simple fruit circles
+     | { kind: 'text',  text: 'B' }                                 // big letter or numeral
+     | { kind: 'emoji', emoji: '🐱', label: 'cat' }                  // label already in the target's language (both => 'cat · gato')
+     | { kind: 'shape', shape: 'circle'|'square'|'triangle'|'star'|'heart'|'diamond', color: '#FF6B6B' }
+     | { kind: 'color', color: '#2ED3A6' }
+```
+Rules for `build`:
+- First event at t ≥ 4000. Gap between an event's `hitT` and the next event's `t` ≥ 1500 ms. Last `hitT` ≤ durationMs − 3000.
+- Lead time `hitT − t`: 5500 ms level 1, 4500 level 2, 3800 level 3 (use the target's level; for `all` use the lowest level among `play` players, or 2 if none).
+- Mix roughly 60% moves / 40% questions; a player with no lessons only gets moves. About half the events target `all` (moves only), the rest rotate fairly through individual players (including funny ones — Pip calls them by name).
+- Trick calls (moves only): none for a level-1 target; ~15% for level 2; ~25% for level 3. For `all`, use the lowest level among play players.
+- `funnyOops`: on every trick call, every funny-mode player is listed (they move anyway). On a non-trick event targeted at a funny player, list them about half the time.
+- Language: `say` and `banner` follow the target's `lang` (`all` → use 'en' unless every play player is 'es'; if any play player is 'both', add the Spanish as `sub` and a second `say` entry).
+  'both' → English main + Spanish sub, two say entries; 'es' → Spanish main, no sub, top 'PIP DICE'.
+  Spanish must be correct, with accents and inverted punctuation (¡Salta! ¡Agáchate! ¡A la izquierda! ¡A la derecha!).
+- Lesson content by level: numbers 1–5 / 1–10 / 1–20 (mix `count` doors with n ≤ 6 and `text` numerals); letters A–F / A–M / A–Z; animals, shapes, colors, fruits: at least 8 items each with en+es names.
+  Wrong doors must be distinct from the answer and from each other.
+- Question prompts name the target: "Zayn, run to the door with 3 apples!" / "Zayn, ¡corre a la puerta con 3 manzanas!" — banner.main holds the short form (≤ 34 chars, e.g. "ZAYN: 3 APPLES!"), `say` holds the full sentence.
+- `test/recipe.test.js` (plain Node, `node test/recipe.test.js`, exits non-zero on failure) checks the rules above for several seeds and player mixes.
+
+## Renderer (Agent RENDER) — global `RunPlayRender`
+All drawing on one canvas, logical size 1920×1080, scaled to fit the window (letterboxed, ink background).
+Must hold a steady frame rate on a weak TV chip: no shadows/blur filters, no per-frame gradients creation in loops, no `getImageData`.
+
+```
+RunPlayRender.init(canvas)                  // sizes canvas, listens for resize
+RunPlayRender.drawIdle({ parentUrl: 'http://192.168.1.5:8080/parent/', phoneConnected: false, needsTap: true })
+     // home screen: logo, "On your phone, open:" + the URL in very large type, "Press OK on the remote to turn sound on" when needsTap
+RunPlayRender.drawReady({ title, env, players: [Player], count: 3 | 2 | 1 | 'GO' })
+RunPlayRender.drawPlay(frame)
+RunPlayRender.drawResults({ title, players: [ { name, color, kind, stars, oops } ] })
+
+frame = {
+  env: 'school' | 'playground' | 'house',
+  timeMs: 12345,                 // wall-clock ms for limb animation
+  scroll: 87.5,                  // ever-increasing distance; drives floor stripes and side props moving toward the camera
+  paused: false,
+  players: [ {                   // 1..3, drawn from behind, in the lower third
+    id, name, color, kind: 'kid' | 'grownup',
+    x: -1..1,                    // horizontal position: -1 left lane, 0 centre, 1 right lane (floats while moving)
+    pose: 'run' | 'jump' | 'duck' | 'left' | 'right' | 'oops' | 'cheer',
+    poseT: 0..1,                 // progress through the pose (jump arc etc.)
+    stars: 7, level: 2,
+    highlight: false,            // dashed ring under the player being called
+    mark: null | 'ok' | 'oops'   // small tick / "Oops!" bubble by the name tag
+  } ],
+  obstacle: null | { kind: 'hurdle' | 'bar' | 'block-left' | 'block-right', z: 0..1, x: null | -1..1, muted: false },
+     // z: 1 = at the horizon, 0 = at the runners' feet. hurdle = low (jump), bar = high (duck),
+     // block-left = something filling the left half (so runners lean right), block-right the opposite.
+     // x null = spans the corridor; a number = only in that lane. muted = greyed (trick call).
+  doors: null | { z: 0..1, items: [Door, Door(, Door)], reveal: null | 1 },   // reveal: index to glow as the right answer
+  banner: null | { top: '', main: '', sub: '', muted: false, color: '#6C4DF6' },
+  hud: { progress: 0..1, label: 'LEVEL 2', hearts: 3, heartsLost: 0 }
+}
+```
+Per-player score pills along the bottom (name, star count, three level dots). Grown-ups look clearly older and a bit comic.
+`tv/render-demo.html` cycles through every screen, env, pose, obstacle and door kind with fake frames (no server needed) so it can be checked alone.
+
+## Game (Agent GAME) — `tv/index.html`, `tv/game.js`
+- Full-window canvas, no scrollbars, cursor hidden. On load: `RunPlayRender.init`, fetch `/api/info`, open `EventSource('/api/events?role=tv')`, show idle.
+- Browsers block sound until a key/click: on the first keydown/click (TV remote OK = Enter, keyCode 13) unlock audio by playing a short silent/quiet clip, then idle shows `needsTap:false`.
+- On `run`: store recipe, preload audio for every `say` entry (`new Audio('/api/say?lang=..&text=..')`, `preload='auto'`), show Ready with a 3-2-1-GO countdown (about 1 s each), then play.
+- Play loop with `requestAnimationFrame`, clock = accumulated un-paused time. Build a `frame` each tick:
+  - `scroll` advances at a speed set by the average level; runners sit at x = −0.5/+0.5 for two players, −0.7/0/+0.7 for three, 0 for one.
+  - For the active event (from `t` to `hitT + 1200`): show banner; obstacle or doors travel z 1 → 0 between `t` and `hitT`.
+    Move → obstacle: jump = `hurdle`, duck = `bar`, left = `block-right` (runners lean left), right = `block-left`; x null for `all`, else the target's lane. `muted` for trick calls.
+    Targeted `play` players perform the pose around `hitT` (start 350 ms before, last ~700 ms) — unless it is a trick call, when they keep running and get `mark:'ok'`.
+    Players in `funnyOops` do the wrong thing: on a trick call they perform the move anyway; otherwise they do a different move or go to a wrong door, then `pose:'oops'`, `mark:'oops'`.
+    Question → doors: from 1200 ms before `hitT` set `reveal` to the answer and slide targeted players' x to that door (doors sit at x −1/0/1, or −0.5/+0.5 for two doors), then back afterwards.
+  - Audio: at `t` play the event's `say` clips one after another.
+- Scoring: at `hitT`, each targeted player (all players for `all`) gets +1 star, except players in `funnyOops`, who get +1 oops.
+  A `judge` message for a player during the active event (or within 3 s after its `hitT`) turns that player's star for the event into an oops (once per event). Each oops costs the team one heart (min 0); hearts only affect the HUD.
+- `control`: pause/resume freeze the clock and audio; stop → results. End of run → results for 20 s → idle.
+- Send `status` as specified. Reconnect the EventSource if it drops (the browser does this by itself; just do not break).
+- Remote keys: Enter = unlock audio / replay last recipe from idle; if no recipe has ever arrived, Enter on idle after audio is unlocked starts `RunPlayRecipe.build(RunPlayRecipe.defaultSettings())` as a demo run. Key `P` or Space pauses (for laptop testing).
+
+## Phone page (Agent PARENT) — `parent/index.html`, `parent/app.js`, `parent/app.css`
+Mobile-first single page for iPhone Safari (also fine on a laptop), big tap targets, cream background, bottom tab bar: **Run · Family · Now playing**.
+- State in `localStorage` (`runplay.family`, `runplay.lastSettings`); first load uses `RunPlayRecipe.defaultSettings()`.
+- Top status chip: "TV connected" / "Waiting for TV…" from `presence` messages (`EventSource('/api/events?role=parent')`).
+- **Family**: list of players (max 3 selectable per run, up to 6 stored). Add / edit / remove a member: name, kid or grown-up, colour swatches,
+  language (English / Español / Both), level (Easy / Medium / Hard), for grown-ups mode (Funny runner / Playing along), and lessons as add/remove chips from `RunPlayContent.LESSONS`.
+- **Run**: who's playing (toggle chips, 1–3), environment cards from `RunPlayContent.ENVS`, length 1 / 2 / 3 min, moves (Jump, Duck, Dodge toggles),
+  a one-line-per-player summary of lessons + level, and a big **Send to TV** button → build recipe with a fresh seed → `POST /api/send {to:'tv', msg:{type:'run', recipe}}` → switch to Now playing.
+  Show a clear error if the POST fails or `delivered` is 0 ("TV is not connected — open the TV page first").
+- **Now playing**: title, progress bar and time from `status`, current banner text, Pause/Resume and Stop buttons,
+  and one big button per player "<name> got it wrong" that sends `judge`. Show live stars/oops per player; show final results when state is `results`.

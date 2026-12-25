@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RunPlay — Pairing flow</title>
+<meta name="viewport" content="width=1600">
+<style>
+  :root{
+    --purple:#6C4DF6; --yellow:#FFC93C; --coral:#FF6B6B; --mint:#2ED3A6;
+    --sky:#4FB7FF; --ink:#1F2140; --cream:#FFF8EC;
+  }
+  *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  html,body{margin:0;padding:0}
+  body{
+    background:#E6DECD;color:var(--ink);
+    font-family:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;
+    font-size:20px;line-height:1.35;
+    display:flex;flex-direction:column;align-items:center;gap:32px;padding:32px 0;
+  }
+  .sheet{
+    width:1600px;height:900px;flex:none;background:var(--cream);
+    padding:38px 48px 36px;overflow:hidden;position:relative;
+    display:flex;flex-direction:column;gap:20px;
+    break-after:page;page-break-after:always;
+  }
+  svg{display:block}
+  svg text{font-family:inherit;font-weight:800;fill:var(--ink)}
+  .o{stroke:var(--ink);stroke-width:4;stroke-linejoin:round;stroke-linecap:round}
+  .o3{stroke:var(--ink);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+
+  /* header */
+  .head{display:flex;align-items:center;gap:20px;flex:none}
+  .head h1{margin:0;font-size:46px;line-height:1.05;font-weight:900;letter-spacing:-.5px}
+  .head p{margin:6px 0 0;font-size:22px;font-weight:600;opacity:.8}
+  .head .grow{flex:1}
+  .brand{
+    font-size:20px;font-weight:900;background:var(--purple);color:#fff;
+    border:4px solid var(--ink);border-radius:999px;padding:6px 18px;white-space:nowrap;
+  }
+  .tag{
+    font-size:20px;font-weight:800;background:#fff;color:var(--ink);
+    border:4px dashed var(--coral);border-radius:16px;padding:8px 16px;white-space:nowrap;
+  }
+  .tag b{color:var(--coral);font-weight:900}
+
+  /* page 1 storyboard */
+  .steps{display:grid;grid-template-columns:repeat(5,1fr);gap:22px;flex:1;min-height:0;padding-top:18px}
+  .step{
+    position:relative;background:#fff;border:5px solid var(--ink);border-radius:30px;
+    padding:30px 15px 16px;display:flex;flex-direction:column;
+    box-shadow:0 8px 0 var(--ink);
+  }
+  .num{
+    position:absolute;top:-22px;left:16px;width:52px;height:52px;border-radius:50%;
+    border:5px solid var(--ink);display:flex;align-items:center;justify-content:center;
+    font-size:28px;font-weight:900;background:var(--yellow);
+  }
+  .step:nth-child(2) .num{background:var(--sky)}
+  .step:nth-child(3) .num{background:var(--mint)}
+  .step:nth-child(4) .num{background:var(--coral)}
+  .step:nth-child(5) .num{background:var(--purple);color:#fff}
+  .step:not(:last-child)::after{
+    content:"";position:absolute;right:-22px;top:44%;width:0;height:0;z-index:2;
+    border-top:13px solid transparent;border-bottom:13px solid transparent;border-left:16px solid var(--ink);
+  }
+  .step h2{margin:0 0 8px;font-size:25px;line-height:1.15;font-weight:900;min-height:58px;display:flex;align-items:center}
+  .step .art{background:var(--cream);border-radius:18px;padding:10px 6px;margin-bottom:12px}
+  .step .art svg{width:100%;height:auto}
+  .step p{margin:0;font-size:22px;line-height:1.3;font-weight:600}
+  .foot{
+    flex:none;display:flex;align-items:center;gap:16px;
+    background:var(--yellow);border:5px solid var(--ink);border-radius:24px;padding:10px 22px;
+    font-size:22px;font-weight:800;
+  }
+  .foot span.sep{width:10px;height:10px;border-radius:50%;background:var(--ink);flex:none}
+
+  /* page 2 */
+  .flow{flex:none;background:#fff;border:5px solid var(--ink);border-radius:30px;padding:14px 20px;box-shadow:0 8px 0 var(--ink)}
+  .flow svg{width:100%;height:auto}
+  .notes{display:grid;grid-template-columns:1.22fr 1fr 1fr 1.22fr;gap:20px;flex:1;min-height:0}
+  .note{background:#fff;border:5px solid var(--ink);border-radius:26px;overflow:hidden;display:flex;flex-direction:column}
+  .note h3{margin:0;padding:9px 18px;font-size:24px;font-weight:900;border-bottom:5px solid var(--ink);display:flex;align-items:center;gap:10px}
+  .note .body{padding:14px 18px 12px;font-size:22px;line-height:1.3;font-weight:600}
+  .note ul{margin:0;padding:0;list-style:none}
+  .note li{position:relative;padding-left:26px;margin-bottom:9px}
+  .note li:last-child{margin-bottom:0}
+  .note li::before{content:"";position:absolute;left:0;top:8px;width:13px;height:13px;border-radius:50%;border:3px solid var(--ink);background:var(--dot,#fff)}
+  .note li b,.note p b{font-weight:900}
+  .note p{margin:0}
+  .n-send h3{background:var(--purple);color:#fff} .n-send{--dot:var(--purple)}
+  .n-back h3{background:var(--mint)} .n-back{--dot:var(--mint)}
+  .n-never h3{background:var(--coral);color:#fff} .n-never{--dot:var(--coral)}
+  .n-why h3{background:var(--yellow)}
+  .later{
+    flex:none;display:flex;align-items:center;gap:20px;
+    background:#EEE9FF;border:5px solid var(--ink);border-radius:24px;padding:10px 20px;
+  }
+  .later .lbl{background:var(--purple);color:#fff;font-weight:900;font-size:22px;border:4px solid var(--ink);border-radius:999px;padding:4px 18px}
+  .later .item{flex:1;font-size:21px;font-weight:600;line-height:1.25;display:flex;align-items:center;gap:12px}
+  .later .item b{font-weight:900}
+  .later .item svg{flex:none}
+
+  @page{size:1600px 900px;margin:0}
+  @media print{
+    html,body{width:1600px;background:var(--cream)}
+    body{display:block;padding:0;gap:0}
+    .sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}
+    .sheet:last-of-type{break-after:auto;page-break-after:auto}
+  }
+</style>
+</head>
+<body>
+
+<!-- shared drawings -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="qr" viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><path fill="#1F2140" d="M0 0h1v1h-1zM1 0h1v1h-1zM2 0h1v1h-1zM3 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM8 0h1v1h-1zM9 0h1v1h-1zM10 0h1v1h-1zM11 0h1v1h-1zM12 0h1v1h-1zM14 0h1v1h-1zM15 0h1v1h-1zM16 0h1v1h-1zM17 0h1v1h-1zM18 0h1v1h-1zM19 0h1v1h-1zM20 0h1v1h-1zM0 1h1v1h-1zM6 1h1v1h-1zM10 1h1v1h-1zM12 1h1v1h-1zM14 1h1v1h-1zM20 1h1v1h-1zM0 2h1v1h-1zM2 2h1v1h-1zM3 2h1v1h-1zM4 2h1v1h-1zM6 2h1v1h-1zM9 2h1v1h-1zM10 2h1v1h-1zM12 2h1v1h-1zM14 2h1v1h-1zM16 2h1v1h-1zM17 2h1v1h-1zM18 2h1v1h-1zM20 2h1v1h-1zM0 3h1v1h-1zM2 3h1v1h-1zM3 3h1v1h-1zM4 3h1v1h-1zM6 3h1v1h-1zM12 3h1v1h-1zM14 3h1v1h-1zM16 3h1v1h-1zM17 3h1v1h-1zM18 3h1v1h-1zM20 3h1v1h-1zM0 4h1v1h-1zM2 4h1v1h-1zM3 4h1v1h-1zM4 4h1v1h-1zM6 4h1v1h-1zM10 4h1v1h-1zM11 4h1v1h-1zM12 4h1v1h-1zM14 4h1v1h-1zM16 4h1v1h-1zM17 4h1v1h-1zM18 4h1v1h-1zM20 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM10 5h1v1h-1zM14 5h1v1h-1zM20 5h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM3 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM8 6h1v1h-1zM11 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM15 6h1v1h-1zM16 6h1v1h-1zM17 6h1v1h-1zM18 6h1v1h-1zM19 6h1v1h-1zM20 6h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM0 8h1v1h-1zM1 8h1v1h-1zM8 8h1v1h-1zM10 8h1v1h-1zM11 8h1v1h-1zM12 8h1v1h-1zM13 8h1v1h-1zM14 8h1v1h-1zM17 8h1v1h-1zM0 9h1v1h-1zM1 9h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM4 9h1v1h-1zM8 9h1v1h-1zM11 9h1v1h-1zM16 9h1v1h-1zM17 9h1v1h-1zM19 9h1v1h-1zM1 10h1v1h-1zM2 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM10 10h1v1h-1zM14 10h1v1h-1zM16 10h1v1h-1zM17 10h1v1h-1zM1 11h1v1h-1zM4 11h1v1h-1zM5 11h1v1h-1zM6 11h1v1h-1zM7 11h1v1h-1zM9 11h1v1h-1zM10 11h1v1h-1zM11 11h1v1h-1zM13 11h1v1h-1zM14 11h1v1h-1zM17 11h1v1h-1zM1 12h1v1h-1zM2 12h1v1h-1zM3 12h1v1h-1zM4 12h1v1h-1zM6 12h1v1h-1zM7 12h1v1h-1zM10 12h1v1h-1zM14 12h1v1h-1zM16 12h1v1h-1zM17 12h1v1h-1zM9 13h1v1h-1zM14 13h1v1h-1zM18 13h1v1h-1zM19 13h1v1h-1zM20 13h1v1h-1zM0 14h1v1h-1zM1 14h1v1h-1zM2 14h1v1h-1zM3 14h1v1h-1zM4 14h1v1h-1zM5 14h1v1h-1zM6 14h1v1h-1zM9 14h1v1h-1zM12 14h1v1h-1zM14 14h1v1h-1zM18 14h1v1h-1zM19 14h1v1h-1zM0 15h1v1h-1zM6 15h1v1h-1zM8 15h1v1h-1zM11 15h1v1h-1zM15 15h1v1h-1zM16 15h1v1h-1zM17 15h1v1h-1zM19 15h1v1h-1zM20 15h1v1h-1zM0 16h1v1h-1zM2 16h1v1h-1zM3 16h1v1h-1zM4 16h1v1h-1zM6 16h1v1h-1zM8 16h1v1h-1zM9 16h1v1h-1zM11 16h1v1h-1zM12 16h1v1h-1zM16 16h1v1h-1zM18 16h1v1h-1zM20 16h1v1h-1zM0 17h1v1h-1zM2 17h1v1h-1zM3 17h1v1h-1zM4 17h1v1h-1zM6 17h1v1h-1zM8 17h1v1h-1zM9 17h1v1h-1zM10 17h1v1h-1zM11 17h1v1h-1zM12 17h1v1h-1zM14 17h1v1h-1zM16 17h1v1h-1zM17 17h1v1h-1zM18 17h1v1h-1zM19 17h1v1h-1zM20 17h1v1h-1zM0 18h1v1h-1zM2 18h1v1h-1zM3 18h1v1h-1zM4 18h1v1h-1zM6 18h1v1h-1zM10 18h1v1h-1zM14 18h1v1h-1zM18 18h1v1h-1zM19 18h1v1h-1zM20 18h1v1h-1zM0 19h1v1h-1zM6 19h1v1h-1zM9 19h1v1h-1zM10 19h1v1h-1zM11 19h1v1h-1zM12 19h1v1h-1zM13 19h1v1h-1zM14 19h1v1h-1zM15 19h1v1h-1zM19 19h1v1h-1zM0 20h1v1h-1zM1 20h1v1h-1zM2 20h1v1h-1zM3 20h1v1h-1zM4 20h1v1h-1zM5 20h1v1h-1zM6 20h1v1h-1zM8 20h1v1h-1zM9 20h1v1h-1zM10 20h1v1h-1zM11 20h1v1h-1zM12 20h1v1h-1zM13 20h1v1h-1zM14 20h1v1h-1zM15 20h1v1h-1z"/></symbol>
+    <symbol id="pip" viewBox="0 0 60 64">
+      <line x1="30" y1="10" x2="30" y2="3" class="o3"/>
+      <circle cx="30" cy="4" r="3.5" fill="#FF6B6B" class="o3"/>
+      <path class="o3" fill="#FFC93C" d="M30 9 L36.5 23.5 L52 25.5 L40.5 36.5 L43.5 52 L30 44.5 L16.500 52 L19.500 36.5 L8 25.5 L23.500 23.500 Z"/>
+      <circle cx="25" cy="30" r="2.6" fill="#1F2140"/>
+      <circle cx="35" cy="30" r="2.6" fill="#1F2140"/>
+      <path d="M25.500 35.500 Q30 40 34.500 35.500" fill="none" class="o3"/>
+    </symbol>
+    <symbol id="tick" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10.500" fill="#2ED3A6" stroke="#1F2140" stroke-width="2.500"/>
+      <path d="M7 12.500 L10.500 16 L17 8.500" fill="none" stroke="#fff" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <!-- small TV, 140 x 106 -->
+    <symbol id="tvframe" viewBox="0 0 140 106">
+      <rect x="58" y="90" width="24" height="10" fill="#1F2140"/>
+      <rect x="36" y="98" width="68" height="7" rx="3.500" fill="#1F2140"/>
+      <rect x="2" y="2" width="136" height="90" rx="11" fill="#1F2140"/>
+    </symbol>
+    <!-- phone body, 104 x 216 -->
+    <symbol id="phoneframe" viewBox="0 0 104 216">
+      <rect x="2" y="2" width="100" height="212" rx="19" fill="#1F2140"/>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ============================ SHEET 1 ============================ -->
+<section class="sheet">
+  <div class="head">
+    <svg width="78" height="84" viewBox="0 0 60 64"><use href="#pip"/></svg>
+    <div class="grow">
+      <h1>Pairing your phone with the TV</h1>
+      <p>Done once per TV. After that, the phone and TV find each other on their own.</p>
+    </div>
+    <span class="brand">RunPlay · pairing flow · 1 of 2</span>
+  </div>
+
+  <div class="steps">
+
+    <!-- 1 -->
+    <div class="step">
+      <div class="num">1</div>
+      <h2>Open RunPlay on&nbsp;the&nbsp;TV</h2>
+      <div class="art">
+        <svg viewBox="0 0 250 280">
+          <!-- big TV -->
+          <rect x="108" y="158" width="34" height="14" fill="#1F2140"/>
+          <rect x="72" y="170" width="106" height="9" rx="4.500" fill="#1F2140"/>
+          <rect x="3" y="4" width="244" height="158" rx="14" fill="#1F2140"/>
+          <rect x="11" y="12" width="228" height="142" rx="7" fill="#6C4DF6"/>
+          <rect x="23" y="26" width="92" height="92" rx="8" fill="#fff"/>
+          <use href="#qr" x="27" y="30" width="84" height="84"/>
+          <text x="127" y="44" font-size="14" style="fill:#fff">Scan with your</text>
+          <text x="127" y="62" font-size="14" style="fill:#fff">phone to set</text>
+          <text x="127" y="80" font-size="14" style="fill:#fff">up a run</text>
+          <g font-size="17" text-anchor="middle">
+            <rect x="127" y="92" width="22" height="27" rx="5" fill="#FFC93C"/><text x="138" y="112">4</text>
+            <rect x="153" y="92" width="22" height="27" rx="5" fill="#FFC93C"/><text x="164" y="112">8</text>
+            <rect x="179" y="92" width="22" height="27" rx="5" fill="#FFC93C"/><text x="190" y="112">2</text>
+            <rect x="205" y="92" width="22" height="27" rx="5" fill="#FFC93C"/><text x="216" y="112">7</text>
+          </g>
+          <text x="23" y="142" font-size="13" style="fill:#fff">RunPlay</text>
+          <use href="#pip" x="204" y="121" width="28" height="30"/>
+          <!-- zoomed code -->
+          <text x="125" y="208" font-size="16" text-anchor="middle">Code on the screen</text>
+          <g font-size="34" text-anchor="middle">
+            <rect class="o" x="27" y="220" width="43" height="52" rx="10" fill="#FFC93C"/><text x="48.500" y="258">4</text>
+            <rect class="o" x="78" y="220" width="43" height="52" rx="10" fill="#FFC93C"/><text x="99.500" y="258">8</text>
+            <rect class="o" x="129" y="220" width="43" height="52" rx="10" fill="#FFC93C"/><text x="150.500" y="258">2</text>
+            <rect class="o" x="180" y="220" width="43" height="52" rx="10" fill="#FFC93C"/><text x="201.500" y="258">7</text>
+          </g>
+        </svg>
+      </div>
+      <p>The TV shows a big QR code and a 4-digit code: &ldquo;Scan with your phone to set up a run.&rdquo;</p>
+    </div>
+
+    <!-- 2 -->
+    <div class="step">
+      <div class="num">2</div>
+      <h2>Scan with the iPhone camera</h2>
+      <div class="art">
+        <svg viewBox="0 0 250 280">
+          <!-- TV -->
+          <use href="#tvframe" x="0" y="8" width="140" height="106"/>
+          <rect x="8" y="16" width="124" height="78" rx="5" fill="#6C4DF6"/>
+          <rect x="18" y="26" width="58" height="58" rx="5" fill="#fff"/>
+          <use href="#qr" x="21" y="29" width="52" height="52"/>
+          <g fill="#FFC93C"><rect x="84" y="56" width="9" height="12" rx="2"/><rect x="95" y="56" width="9" height="12" rx="2"/><rect x="106" y="56" width="9" height="12" rx="2"/><rect x="117" y="56" width="9" height="12" rx="2"/></g>
+          <rect x="84" y="34" width="40" height="5" rx="2.500" fill="#fff"/><rect x="84" y="43" width="30" height="5" rx="2.500" fill="#fff"/>
+          <!-- scan beam -->
+          <path d="M154 120 L76 84 M154 150 L18 84" stroke="#FFC93C" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round" fill="none"/>
+          <!-- phone -->
+          <use href="#phoneframe" x="144" y="56" width="104" height="216"/>
+          <rect x="152" y="64" width="88" height="200" rx="13" fill="#34375F"/>
+          <rect x="182" y="69" width="28" height="7" rx="3.500" fill="#1F2140"/>
+          <rect x="167" y="100" width="58" height="58" rx="5" fill="#fff"/>
+          <use href="#qr" x="170" y="103" width="52" height="52"/>
+          <path d="M160 105 v-12 h12 M220 93 h12 v12 M232 153 v12 h-12 M172 165 h-12 v-12" fill="none" stroke="#FFC93C" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="156" y="180" width="80" height="26" rx="13" fill="#FFC93C" class="o3"/>
+          <text x="196" y="197" font-size="9.500" text-anchor="middle">Open RunPlay</text>
+          <circle cx="196" cy="237" r="14" fill="#fff" stroke="#1F2140" stroke-width="3"/>
+          <!-- chip -->
+          <rect class="o3" x="4" y="168" width="126" height="58" rx="14" fill="#2ED3A6"/>
+          <text x="67" y="192" font-size="15" text-anchor="middle">Nothing</text>
+          <text x="67" y="212" font-size="15" text-anchor="middle">to install</text>
+        </svg>
+      </div>
+      <p>The phone opens the RunPlay page in its browser &mdash; nothing to install. Typing the 4-digit code works too.</p>
+    </div>
+
+    <!-- 3 -->
+    <div class="step">
+      <div class="num">3</div>
+      <h2>Connected</h2>
+      <div class="art">
+        <svg viewBox="0 0 250 280">
+          <use href="#tvframe" x="0" y="8" width="140" height="106"/>
+          <rect x="8" y="16" width="124" height="78" rx="5" fill="#6C4DF6"/>
+          <use href="#tick" x="55" y="24" width="30" height="30"/>
+          <text x="70" y="73" font-size="13" text-anchor="middle" style="fill:#fff">Phone connected</text>
+          <!-- link -->
+          <path d="M70 122 C70 170 110 176 146 176" stroke="#2ED3A6" stroke-width="5" stroke-dasharray="2 10" stroke-linecap="round" fill="none"/>
+          <!-- phone -->
+          <use href="#phoneframe" x="144" y="56" width="104" height="216"/>
+          <rect x="152" y="64" width="88" height="200" rx="13" fill="#fff"/>
+          <rect x="182" y="69" width="28" height="7" rx="3.500" fill="#1F2140"/>
+          <use href="#tvframe" x="174" y="92" width="44" height="34"/>
+          <rect x="177" y="95" width="38" height="24" rx="2" fill="#4FB7FF"/>
+          <text x="196" y="147" font-size="9.500" text-anchor="middle">Living Room TV</text>
+          <rect x="157" y="160" width="78" height="24" rx="12" fill="#D6F8EE" stroke="#2ED3A6" stroke-width="2.500"/>
+          <use href="#tick" x="161" y="164" width="16" height="16"/>
+          <text x="205" y="175.500" font-size="9" text-anchor="middle">connected</text>
+          <rect x="164" y="204" width="64" height="7" rx="3.500" fill="#E7E3F8"/>
+          <rect x="172" y="218" width="48" height="7" rx="3.500" fill="#E7E3F8"/>
+          <!-- chip -->
+          <rect class="o3" x="4" y="200" width="126" height="58" rx="14" fill="#FFC93C"/>
+          <text x="67" y="224" font-size="15" text-anchor="middle">Takes a few</text>
+          <text x="67" y="244" font-size="15" text-anchor="middle">seconds</text>
+        </svg>
+      </div>
+      <p>The TV says &ldquo;Phone connected &#10003;&rdquo;. The phone says &ldquo;Living Room TV &middot; connected&rdquo;.</p>
+    </div>
+
+    <!-- 4 -->
+    <div class="step">
+      <div class="num">4</div>
+      <h2>Remembered</h2>
+      <div class="art">
+        <svg viewBox="0 0 250 280">
+          <use href="#tvframe" x="0" y="8" width="140" height="106"/>
+          <rect x="8" y="16" width="124" height="78" rx="5" fill="#6C4DF6"/>
+          <use href="#pip" x="54" y="20" width="32" height="34"/>
+          <text x="70" y="74" font-size="13" text-anchor="middle" style="fill:#fff">Welcome back!</text>
+          <path d="M70 122 C70 170 110 176 146 176" stroke="#2ED3A6" stroke-width="5" stroke-dasharray="2 10" stroke-linecap="round" fill="none"/>
+          <!-- phone -->
+          <use href="#phoneframe" x="144" y="56" width="104" height="216"/>
+          <rect x="152" y="64" width="88" height="200" rx="13" fill="#fff"/>
+          <rect x="182" y="69" width="28" height="7" rx="3.500" fill="#1F2140"/>
+          <text x="161" y="98" font-size="13">My TVs</text>
+          <rect x="158" y="108" width="76" height="62" rx="10" fill="#FFF8EC" stroke="#1F2140" stroke-width="2.500"/>
+          <text x="196" y="126" font-size="7.800" text-anchor="middle">Living Room TV</text>
+          <circle cx="169" cy="141" r="4.500" fill="#2ED3A6" stroke="#1F2140" stroke-width="1.500"/>
+          <text x="178" y="144.500" font-size="8.500">Connects</text>
+          <text x="178" y="156" font-size="8.500">by itself</text>
+          <rect x="158" y="182" width="76" height="24" rx="12" fill="#fff" stroke="#FF6B6B" stroke-width="2.500"/>
+          <text x="196" y="197.500" font-size="8.500" text-anchor="middle" style="fill:#E04848">Forget this TV</text>
+          <rect x="164" y="224" width="64" height="7" rx="3.500" fill="#E7E3F8"/>
+          <!-- chip -->
+          <rect class="o3" x="4" y="200" width="126" height="58" rx="14" fill="#FF6B6B"/>
+          <text x="67" y="224" font-size="15" text-anchor="middle" style="fill:#fff">No code</text>
+          <text x="67" y="244" font-size="15" text-anchor="middle" style="fill:#fff">next time</text>
+        </svg>
+      </div>
+      <p>Next time, the phone and TV reconnect on their own. A parent can forget a TV in settings.</p>
+    </div>
+
+    <!-- 5 -->
+    <div class="step">
+      <div class="num">5</div>
+      <h2>Build a run, tap Send&nbsp;to&nbsp;TV</h2>
+      <div class="art">
+        <svg viewBox="0 0 250 280">
+          <use href="#tvframe" x="0" y="8" width="140" height="106"/>
+          <rect x="8" y="16" width="124" height="78" rx="5" fill="#FFF8EC"/>
+          <text x="70" y="33" font-size="12" text-anchor="middle">Ready?</text>
+          <rect x="13" y="40" width="40" height="17" rx="8.500" fill="#FF6B6B"/>
+          <text x="33" y="52.500" font-size="10" text-anchor="middle" style="fill:#fff">Aisha</text>
+          <rect x="87" y="40" width="40" height="17" rx="8.500" fill="#4FB7FF"/>
+          <text x="107" y="52.500" font-size="10" text-anchor="middle">Zayn</text>
+          <circle cx="70" cy="74" r="14" fill="#FFC93C" stroke="#1F2140" stroke-width="3"/>
+          <text x="70" y="81" font-size="20" text-anchor="middle">3</text>
+          <!-- send arrow -->
+          <path d="M150 196 C104 196 72 170 70 128" stroke="#6C4DF6" stroke-width="5" stroke-linecap="round" fill="none"/>
+          <path d="M58 140 L70 124 L82 140" stroke="#6C4DF6" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          <!-- phone -->
+          <use href="#phoneframe" x="144" y="56" width="104" height="216"/>
+          <rect x="152" y="64" width="88" height="200" rx="13" fill="#fff"/>
+          <rect x="182" y="69" width="28" height="7" rx="3.500" fill="#1F2140"/>
+          <text x="160" y="98" font-size="11.500">Today's run</text>
+          <rect x="159" y="108" width="74" height="21" rx="10.500" fill="#2ED3A6"/><text x="196" y="122.500" font-size="9.500" text-anchor="middle">Playground</text>
+          <rect x="159" y="134" width="74" height="21" rx="10.500" fill="#FFC93C"/><text x="196" y="148.500" font-size="10.500" text-anchor="middle">Counting</text>
+          <rect x="159" y="160" width="74" height="21" rx="10.500" fill="#4FB7FF"/><text x="196" y="174.500" font-size="10.500" text-anchor="middle">3 minutes</text>
+          <rect x="157" y="206" width="78" height="34" rx="12" fill="#6C4DF6" stroke="#1F2140" stroke-width="3"/>
+          <text x="196" y="227.500" font-size="11.500" text-anchor="middle" style="fill:#fff">Send to TV</text>
+          <!-- chip -->
+          <rect class="o3" x="4" y="214" width="126" height="44" rx="14" fill="#FFC93C"/>
+          <text x="67" y="242" font-size="16" text-anchor="middle">3 · 2 · 1 · Go!</text>
+        </svg>
+      </div>
+      <p>The TV shows the Ready screen with both kids' names and a 3-2-1 countdown.</p>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Nothing to install on the phone</span><span class="sep"></span>
+    <span>Pair once, reconnects by itself</span><span class="sep"></span>
+    <span>The 4-digit code is the backup if the camera scan fails</span>
+  </div>
+</section>
+
+<!-- ============================ SHEET 2 ============================ -->
+<section class="sheet">
+  <div class="head">
+    <svg width="78" height="84" viewBox="0 0 60 64"><use href="#pip"/></svg>
+    <div class="grow">
+      <h1>What travels between phone and TV</h1>
+      <p>Only short text messages. The TV draws the whole run by itself.</p>
+    </div>
+    <span class="tag"><b>Proposed design</b> &mdash; not yet tested on a real Samsung TV</span>
+  </div>
+
+  <div class="flow">
+    <svg viewBox="0 0 1460 190">
+      <!-- boxes -->
+      <rect class="o" x="3" y="20" width="350" height="150" rx="26" fill="#FFE3E3"/>
+      <rect class="o" x="555" y="20" width="350" height="150" rx="26" fill="#EEE9FF"/>
+      <rect class="o" x="1107" y="20" width="350" height="150" rx="26" fill="#DFF2FF"/>
+
+      <!-- phone icon -->
+      <rect x="30" y="42" width="54" height="106" rx="12" fill="#1F2140"/>
+      <rect x="35" y="47" width="44" height="96" rx="8" fill="#fff"/>
+      <rect x="41" y="112" width="32" height="14" rx="5" fill="#6C4DF6"/>
+      <rect x="41" y="62" width="32" height="6" rx="3" fill="#FF6B6B"/><rect x="41" y="74" width="32" height="6" rx="3" fill="#4FB7FF"/><rect x="41" y="86" width="22" height="6" rx="3" fill="#FFC93C"/>
+      <text x="102" y="88" font-size="29">Parent's iPhone</text>
+      <text x="102" y="120" font-size="20" style="font-weight:600">RunPlay web page</text>
+
+      <!-- cloud icon -->
+      <path class="o" fill="#fff" d="M592 128 h62 a22 22 0 0 0 4 -43 a30 30 0 0 0 -57 -8 a26 26 0 0 0 -9 51 z"/>
+      <path d="M606 104 h34 M632 96 l8 8 l-8 8 M640 116 h-34 M614 108 l-8 8" stroke="#6C4DF6" stroke-width="0" fill="none"/>
+      <path d="M604 100 h30 m-7 -7 l7 7 M640 114 h-30 m7 7 l-7 -7" stroke="#6C4DF6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <text x="694" y="88" font-size="29">RunPlay relay</text>
+      <text x="694" y="120" font-size="20" style="font-weight:600">small cloud service</text>
+
+      <!-- tv icon -->
+      <rect x="1166" y="132" width="20" height="10" fill="#1F2140"/><rect x="1150" y="140" width="52" height="7" rx="3.500" fill="#1F2140"/>
+      <rect x="1128" y="52" width="96" height="82" rx="11" fill="#1F2140"/>
+      <rect x="1134" y="58" width="84" height="70" rx="5" fill="#6C4DF6"/>
+      <use href="#pip" x="1158" y="72" width="36" height="38"/>
+      <text x="1244" y="88" font-size="29">Samsung TV</text>
+      <text x="1244" y="120" font-size="20" style="font-weight:600">RunPlay TV app</text>
+
+      <!-- arrows: phone -> relay -> tv (purple, top) -->
+      <g stroke="#6C4DF6" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M368 76 H536 M520 62 L538 76 L520 90"/>
+        <path d="M920 76 H1088 M1072 62 L1090 76 L1072 90"/>
+      </g>
+      <!-- arrows: tv -> relay -> phone (mint, bottom) -->
+      <g stroke="#19B98E" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M540 118 H372 M388 104 L370 118 L388 132"/>
+        <path d="M1092 118 H924 M940 104 L922 118 L940 132"/>
+      </g>
+      <g font-size="20" text-anchor="middle">
+        <text x="454" y="54" style="fill:#5237D6">recipe · controls</text>
+        <text x="1006" y="54" style="fill:#5237D6">recipe · controls</text>
+        <text x="454" y="158" style="fill:#0E8F6C">progress · results</text>
+        <text x="1006" y="158" style="fill:#0E8F6C">progress · results</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="notes">
+    <div class="note n-send">
+      <h3>Phone &rarr; TV</h3>
+      <div class="body"><ul>
+        <li><b>Pairing code</b></li>
+        <li><b>The &ldquo;run recipe&rdquo;</b>: environment, kids' names, lesson, length, and the list of obstacles and questions &mdash; a few kilobytes of text</li>
+        <li><b>Pause / resume / stop</b></li>
+      </ul></div>
+    </div>
+    <div class="note n-back">
+      <h3>TV &rarr; Phone</h3>
+      <div class="body"><ul>
+        <li><b>What's playing now</b> and how far along it is</li>
+        <li><b>Results at the end</b>: stars, jumps counted, active minutes</li>
+      </ul></div>
+    </div>
+    <div class="note n-never">
+      <h3>Never sent</h3>
+      <div class="body"><ul>
+        <li><b>No video</b></li>
+        <li><b>No camera</b></li>
+        <li><b>No microphone</b></li>
+      </ul>
+      <p style="margin-top:10px">The TV draws the run itself from the recipe.</p></div>
+    </div>
+    <div class="note n-why">
+      <h3>Why a relay?</h3>
+      <div class="body"><p>A Samsung TV app and an iPhone browser <b>cannot reliably talk to each other directly</b> over home Wi-Fi. So both connect out to a tiny relay that just passes messages between a paired phone and TV.</p></div>
+    </div>
+  </div>
+
+  <div class="later">
+    <span class="lbl">Later</span>
+    <div class="item">
+      <svg width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#4FB7FF" class="o3"/><circle cx="20" cy="16" r="6" fill="#fff" class="o3"/><path d="M9 32 a11 9 0 0 1 22 0" fill="#fff" class="o3"/></svg>
+      <span><b>Accounts</b> &mdash; runs and kid profiles sync across devices.</span>
+    </div>
+    <div class="item">
+      <svg width="40" height="43" viewBox="0 0 60 64"><use href="#pip"/></svg>
+      <span><b>&ldquo;Ask Pip&rdquo;</b> &mdash; a parent describes a run in words and it is generated automatically.</span>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

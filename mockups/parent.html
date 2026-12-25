@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunPlay — Parent iPhone app mockups</title>
+<style>
+  :root{
+    --purple:#6C4DF6; --yellow:#FFC93C; --coral:#FF6B6B; --mint:#2ED3A6; --sky:#4FB7FF;
+    --ink:#1F2140; --cream:#FFF8EC;
+    --muted:rgba(31,33,64,.58); --line:rgba(31,33,64,.10);
+    --shadow:0 6px 16px rgba(31,33,64,.08);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#2A2B31;color:#E9E9EF;font-family:ui-rounded,"SF Pro Rounded","Nunito",system-ui,sans-serif;padding:40px 24px 80px;-webkit-font-smoothing:antialiased}
+  .page-head{max-width:1400px;margin:0 auto 36px;text-align:center}
+  .page-head h1{font-size:30px;font-weight:800;letter-spacing:-.3px}
+  .page-head p{margin-top:8px;font-size:15px;color:#A9AAB6}
+  .grid{display:flex;flex-wrap:wrap;gap:56px 48px;justify-content:center;max-width:1500px;margin:0 auto}
+  .item{width:414px;flex:0 0 auto}
+  .phone{width:414px;height:868px;padding:12px;background:#0E0E12;border-radius:62px;box-shadow:0 0 0 2px #3C3D46,0 30px 60px rgba(0,0,0,.45)}
+  .screen{position:relative;width:390px;height:844px;border-radius:50px;overflow:hidden;background:var(--cream);color:var(--ink);font-size:15px;line-height:1.3}
+  .caption{margin-top:18px;display:flex;gap:12px;align-items:flex-start;padding:0 8px}
+  .caption .n{flex:0 0 auto;width:34px;height:34px;border-radius:50%;background:var(--purple);color:#fff;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center}
+  .caption b{display:block;font-size:17px;font-weight:800;color:#fff}
+  .caption span{display:block;font-size:13.5px;color:#A9AAB6;margin-top:3px;line-height:1.4}
+  .caption .later{display:inline-block;background:var(--yellow);color:var(--ink);font-size:11px;font-weight:800;border-radius:6px;padding:2px 7px;margin-left:8px;vertical-align:2px;letter-spacing:.5px}
+
+  /* iOS chrome */
+  .status{height:54px;display:flex;align-items:center;justify-content:space-between;padding:14px 30px 0 36px;font-weight:700;font-size:16px;position:relative}
+  .status .island{position:absolute;left:50%;top:11px;width:120px;height:34px;margin-left:-60px;border-radius:20px;background:#0E0E12}
+  .status svg{display:block}
+  .home{position:absolute;left:50%;bottom:8px;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:var(--ink);opacity:.9;z-index:5}
+  .tabbar{position:absolute;left:0;right:0;bottom:0;height:84px;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:space-around;padding:9px 24px 0}
+  .tab{width:86px;text-align:center;font-size:11.5px;font-weight:700;color:rgba(31,33,64,.42)}
+  .tab svg{display:block;margin:0 auto 3px}
+  .tab.on{color:var(--purple)}
+  .body{padding:4px 20px 0}
+  .navbar{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:16px;font-weight:700}
+  .navbar .t{font-size:17px;font-weight:800}
+  .navbar .a{color:var(--purple)}
+
+  /* shared pieces */
+  h2.title{font-size:28px;font-weight:800;letter-spacing:-.4px;line-height:34px}
+  .sub{color:var(--muted);font-size:14.5px;margin-top:4px}
+  .head{display:flex;align-items:center;justify-content:space-between;height:44px}
+  .tvchip{display:inline-flex;align-items:center;gap:6px;background:#fff;border-radius:999px;padding:7px 11px;font-size:12.5px;font-weight:700;box-shadow:var(--shadow);white-space:nowrap}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--mint);flex:0 0 auto}
+  .label{font-size:12.5px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--muted);line-height:18px;margin:16px 0 8px}
+  .card{background:#fff;border-radius:22px;box-shadow:var(--shadow)}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;height:56px;border-radius:20px;background:var(--purple);color:#fff;font-size:18px;font-weight:800;box-shadow:0 8px 18px rgba(108,77,246,.35)}
+  .btn.ghost{background:#fff;color:var(--purple);box-shadow:var(--shadow)}
+  .av{border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .av.a{background:#FFE3E0;color:var(--coral)} .av.z{background:#DDF1FF;color:var(--sky)}
+  .av svg{width:82%;height:82%;display:block}
+  .check{width:20px;height:20px;border-radius:50%;background:var(--purple);color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+
+  /* 1 connect */
+  .brand{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:800;height:44px}
+  .finder{position:relative;height:236px;margin-top:16px;border-radius:26px;background:linear-gradient(160deg,#34365A,#1F2140);overflow:hidden}
+  .finder .tv{position:absolute;left:50%;top:50%;width:150px;height:150px;margin:-75px 0 0 -75px;border-radius:12px;background:rgba(255,255,255,.10);display:flex;align-items:center;justify-content:center}
+  .finder .c{position:absolute;width:34px;height:34px;border:5px solid var(--yellow)}
+  .finder .c1{left:86px;top:26px;border-right:0;border-bottom:0;border-radius:14px 0 0 0}
+  .finder .c2{right:86px;top:26px;border-left:0;border-bottom:0;border-radius:0 14px 0 0}
+  .finder .c3{left:86px;bottom:26px;border-right:0;border-top:0;border-radius:0 0 0 14px}
+  .finder .c4{right:86px;bottom:26px;border-left:0;border-top:0;border-radius:0 0 14px 0}
+  .finder .hint{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11.5px;color:rgba(255,255,255,.6);font-weight:600}
+  .or{display:flex;align-items:center;gap:12px;margin:18px 0 12px;font-size:14px;font-weight:700;color:var(--muted)}
+  .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+  .codes{display:flex;gap:12px;justify-content:center}
+  .codes div{width:62px;height:68px;border-radius:18px;background:#fff;box-shadow:var(--shadow);font-size:30px;font-weight:800;display:flex;align-items:center;justify-content:center;border:2.5px solid transparent}
+  .codes .cur{border-color:var(--purple)}
+  .codes .cur i{width:2.5px;height:30px;background:var(--purple);border-radius:2px}
+  .success{margin-top:20px;border:2px dashed rgba(46,211,166,.6);border-radius:22px;padding:11px 14px 14px;background:rgba(46,211,166,.08)}
+  .success small{display:block;font-size:11.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:#12956F;margin-bottom:8px}
+  .okchip{display:flex;align-items:center;gap:10px;background:#fff;border-radius:16px;padding:10px 12px;font-weight:800;font-size:15.5px;box-shadow:var(--shadow)}
+  .okchip .tick{width:26px;height:26px;border-radius:50%;background:var(--mint);color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;flex:0 0 auto}
+  .okchip em{font-style:normal;color:#12956F}
+
+  /* 2 kids */
+  .kid{display:flex;align-items:center;gap:14px;padding:14px;margin-top:12px}
+  .kid .nm{font-size:20px;font-weight:800}
+  .kid .meta{font-size:13.5px;color:var(--muted);margin-top:2px}
+  .kid .chev{margin-left:auto;color:rgba(31,33,64,.3);font-size:24px;font-weight:700}
+  .pill{display:inline-block;font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 9px;margin-top:6px}
+  .add{margin-top:14px;height:64px;border-radius:22px;border:2.5px dashed rgba(108,77,246,.45);color:var(--purple);font-weight:800;font-size:17px;display:flex;align-items:center;justify-content:center;gap:10px}
+  .add b{width:30px;height:30px;border-radius:50%;background:var(--purple);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;line-height:1}
+  .tip{display:flex;gap:12px;align-items:center;margin-top:18px;padding:14px;background:#F1EDFF;border-radius:20px;font-size:13.5px;line-height:1.4}
+
+  /* 3 edit kid */
+  .field{background:#fff;border-radius:18px;box-shadow:var(--shadow);height:54px;display:flex;align-items:center;padding:0 16px;font-size:17px;font-weight:700}
+  .flabel{font-size:13.5px;font-weight:800;margin:16px 0 7px}
+  .flabel small{font-weight:600;color:var(--muted);font-size:12.5px}
+  .row{display:flex;gap:10px;align-items:center}
+  .hear{height:54px;padding:0 15px;border-radius:18px;background:#F1EDFF;color:var(--purple);font-weight:800;font-size:14.5px;display:flex;align-items:center;gap:7px;white-space:nowrap;flex:0 0 auto}
+  .stepper{display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+  .stepper b{width:40px;height:40px;border-radius:14px;background:#F1EDFF;color:var(--purple);font-size:24px;display:flex;align-items:center;justify-content:center;line-height:1}
+  .stepper span{font-size:19px;font-weight:800}
+  .sw{display:flex;gap:14px}
+  .sw i{width:46px;height:46px;border-radius:50%;display:block}
+  .sw i.sel{box-shadow:0 0 0 4px var(--cream),0 0 0 7px var(--ink)}
+  .unit{margin-left:auto;color:var(--muted);font-size:14px;font-weight:700}
+
+  /* 4 build */
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .kchip{flex:1;display:flex;align-items:center;gap:8px;height:48px;padding:0 10px 0 6px;border-radius:999px;background:#fff;box-shadow:var(--shadow);font-weight:800;font-size:15.5px;border:2.5px solid transparent}
+  .kchip .check{margin-left:auto}
+  .envs{display:flex;gap:10px}
+  .env{flex:1;height:80px;border-radius:20px;background:#fff;box-shadow:var(--shadow);overflow:hidden;position:relative;border:3px solid transparent}
+  .env .pic{height:44px;font-size:26px;display:flex;align-items:center;justify-content:center;font-size:30px}
+  .env .nm{font-size:12.5px;font-weight:800;text-align:center;line-height:30px}
+  .env.sel{border-color:var(--purple)}
+  .env .check{position:absolute;right:6px;top:6px}
+  .lessons{display:flex;gap:10px}
+  .lesson{flex:1;height:60px;border-radius:18px;background:#fff;box-shadow:var(--shadow);display:flex;align-items:center;gap:9px;padding:0 10px;border:3px solid transparent;font-size:13.5px;font-weight:800;line-height:1.2}
+  .lesson .ic{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:800;flex:0 0 auto}
+  .lesson small{display:block;font-weight:600;color:var(--muted);font-size:11.5px}
+  .lesson.sel{border-color:var(--purple)}
+  .seg{display:flex;height:44px;background:rgba(31,33,64,.07);border-radius:15px;padding:4px}
+  .seg div{flex:1;border-radius:11px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14.5px;color:var(--muted);gap:6px}
+  .seg .on{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(31,33,64,.12)}
+  .ochip{height:38px;padding:0 13px;border-radius:999px;display:flex;align-items:center;gap:6px;font-weight:800;font-size:13.5px;background:var(--purple);color:#fff}
+  .ochip.off{background:#fff;color:var(--muted);box-shadow:inset 0 0 0 2px var(--line)}
+  .summary{text-align:center;font-size:12.5px;font-weight:700;color:var(--muted);margin:14px 0 8px}
+
+  /* 5 now playing */
+  .np{background:var(--purple);color:#fff;border-radius:26px;padding:16px 18px 18px;margin-top:10px;box-shadow:0 10px 22px rgba(108,77,246,.35)}
+  .np .live{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;background:rgba(255,255,255,.18);border-radius:999px;padding:4px 10px}
+  .np h3{font-size:22px;font-weight:800;margin-top:10px;letter-spacing:-.2px}
+  .np .who{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13.5px;font-weight:700;opacity:.95}
+  .np .who .av{box-shadow:0 0 0 2px #fff}
+  .bar{height:10px;border-radius:5px;background:rgba(255,255,255,.25);margin-top:16px;position:relative}
+  .bar i{position:absolute;left:0;top:0;bottom:0;width:40%;border-radius:5px;background:var(--yellow)}
+  .bar b{position:absolute;left:40%;top:-5px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+  .times{display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-top:9px;opacity:.9}
+  .ctrl{display:flex;justify-content:center;align-items:flex-start;gap:40px;margin-top:20px}
+  .ctrl div{text-align:center;font-size:13px;font-weight:800}
+  .ctrl .big{width:92px;height:92px;border-radius:50%;background:var(--yellow);display:flex;align-items:center;justify-content:center;gap:10px;margin:0 auto 7px;box-shadow:0 8px 18px rgba(255,201,60,.5)}
+  .ctrl .big i{width:12px;height:36px;border-radius:5px;background:var(--ink)}
+  .ctrl .stop{width:92px;height:92px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto 7px;box-shadow:var(--shadow);border:3px solid var(--coral)}
+  .ctrl .stop i{width:30px;height:30px;border-radius:8px;background:var(--coral)}
+  .ctrl small{display:block;font-weight:600;color:var(--muted);font-size:11.5px}
+  .next{display:flex;align-items:center;gap:12px;padding:9px 12px;margin-top:8px;border-radius:18px}
+  .next .ic{width:38px;height:38px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:18px;flex:0 0 auto}
+  .next b{display:block;font-size:14.5px;font-weight:800}
+  .next small{display:block;font-size:12px;color:var(--muted);font-weight:600}
+  .next .t{margin-left:auto;font-size:12.5px;font-weight:800;color:var(--muted);white-space:nowrap}
+
+  /* 6 activity */
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .stat{padding:13px 14px;height:98px}
+  .stat .k{font-size:12.5px;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .stat .v{font-size:32px;font-weight:800;letter-spacing:-.5px;margin-top:4px;line-height:36px}
+  .stat .v small{font-size:14px;font-weight:700;color:var(--muted);letter-spacing:0}
+  .stat .f{font-size:11.5px;color:var(--muted);font-weight:600;margin-top:2px}
+  .est{font-size:10px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;background:var(--yellow);border-radius:6px;padding:2px 6px;color:var(--ink)}
+  .chart{margin-top:12px;padding:14px 16px 12px}
+  .chart .ct{display:flex;justify-content:space-between;font-size:14px;font-weight:800}
+  .chart .ct span{font-weight:600;color:var(--muted);font-size:12.5px}
+  .bars{display:flex;align-items:flex-end;gap:10px;height:128px;margin-top:10px;border-bottom:2px solid var(--line)}
+  .bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;font-size:11.5px;font-weight:800;gap:4px}
+  .bars i{display:block;width:100%;border-radius:8px 8px 0 0;background:var(--coral)}
+  .bars .z i{background:rgba(31,33,64,.12)}
+  .bars .z{color:var(--muted)}
+  .days{display:flex;gap:10px;margin-top:6px}
+  .days span{flex:1;text-align:center;font-size:11.5px;font-weight:700;color:var(--muted)}
+  .days .today{color:var(--ink);font-weight:800}
+  .foot{font-size:11.5px;color:var(--muted);line-height:1.4;margin-top:10px;text-align:center;padding:0 6px}
+
+  /* 7 ask pip */
+  .ribbon{position:absolute;right:-48px;top:96px;width:190px;transform:rotate(38deg);background:var(--yellow);color:var(--ink);text-align:center;font-weight:800;font-size:13px;letter-spacing:1.5px;padding:6px 0;z-index:6;box-shadow:0 3px 8px rgba(0,0,0,.2)}
+  .prompt{background:#fff;border-radius:22px;box-shadow:var(--shadow);padding:14px 16px;margin-top:14px;border:2.5px solid var(--purple)}
+  .prompt p{font-size:17px;font-weight:700;line-height:1.35;min-height:70px}
+  .prompt p i{display:inline-block;width:2.5px;height:20px;background:var(--purple);vertical-align:-3px;margin-left:2px}
+  .prompt .pf{display:flex;align-items:center;justify-content:space-between;margin-top:8px;font-size:12px;color:var(--muted);font-weight:700}
+  .prompt .go{background:var(--purple);color:#fff;font-size:14px;font-weight:800;border-radius:14px;padding:9px 14px}
+  .gen{margin-top:10px;overflow:hidden}
+  .gen .hero{height:92px;background:linear-gradient(135deg,#2ED3A6,#4FB7FF);position:relative;display:flex;align-items:center;justify-content:center;gap:10px;font-size:40px}
+  .gen .hero span{position:absolute;left:12px;top:10px;font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;background:rgba(255,255,255,.9);border-radius:999px;padding:3px 9px;color:var(--ink)}
+  .gen .in{padding:13px 16px 16px}
+  .gen h3{font-size:19px;font-weight:800}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .tags span{font-size:12px;font-weight:800;background:#F1EDFF;color:var(--purple);border-radius:999px;padding:4px 10px}
+  .gen ul{list-style:none;margin:11px 0 13px;font-size:13px;line-height:1.5;color:var(--ink)}
+  .gen li:before{content:"★ ";color:var(--yellow)}
+  .gen .btn{height:50px;font-size:16.5px;border-radius:17px}
+
+  /* library */
+  .tabbar{padding:9px 8px 0}
+  .tab{width:84px}
+  .lib{display:flex;align-items:center;gap:11px;height:58px;padding:0 10px;margin-top:7px;border-radius:19px;background:#fff;box-shadow:var(--shadow);border:2.5px solid transparent}
+  .lib .ic{width:40px;height:40px;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;flex:0 0 auto;background:rgba(31,33,64,.06)}
+  .lib b{display:block;font-size:15.5px;font-weight:800;line-height:19px}
+  .lib small{display:block;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+  .lib .r{margin-left:auto;display:flex;align-items:center;gap:7px;flex:0 0 auto}
+  .lib.in{border-color:var(--mint);background:#F1FCF8}
+  .lib.in .ic{background:#D6F6EC}
+  .inpill{font-size:11.5px;font-weight:800;color:#0F7F5F;background:#D6F6EC;border-radius:999px;padding:5px 9px;white-space:nowrap}
+  .rm{width:30px;height:30px;border-radius:50%;background:#fff;border:2px solid var(--coral);color:#D9423F;font-size:20px;font-weight:800;line-height:1;display:flex;align-items:center;justify-content:center}
+  .addb{height:34px;padding:0 14px;border-radius:999px;background:var(--purple);color:#fff;font-size:13.5px;font-weight:800;display:flex;align-items:center;white-space:nowrap}
+  .lib.own{background:transparent;box-shadow:none;border:2.5px dashed rgba(31,33,64,.25)}
+  .latertag{font-size:10.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;background:var(--yellow);border-radius:6px;padding:3px 7px;color:var(--ink)}
+  .label .cnt{float:right;text-transform:none;letter-spacing:0;font-weight:700}
+  .langline{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--muted);margin-top:9px}
+  .langline b{color:var(--ink);font-weight:800}
+  .lang{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.4px;background:#F1EDFF;color:var(--purple);border-radius:7px;padding:3px 7px;vertical-align:3px;margin-left:6px}
+  /* lesson detail */
+  .ichips{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .ichip{height:38px;padding:0 9px 0 10px;border-radius:999px;background:#fff;box-shadow:var(--shadow);display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:800;white-space:nowrap}
+  .ichip u{text-decoration:none;font-size:17px}
+  .ichip em{font-style:normal;font-weight:700;color:var(--purple)}
+  .ichip i,.tchip i{font-style:normal;width:18px;height:18px;border-radius:50%;background:rgba(31,33,64,.10);color:var(--ink);font-size:13px;line-height:18px;text-align:center;font-weight:800;flex:0 0 auto}
+  .ichip i{margin-left:auto}
+  .ichip.plus{background:transparent;box-shadow:none;border:2.5px dashed rgba(108,77,246,.5);color:var(--purple);justify-content:center}
+  .range{display:flex;align-items:center;gap:10px;padding:10px 12px;font-size:14.5px;font-weight:800}
+  .range .ic{width:38px;height:38px;border-radius:13px;background:#FFF0C9;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;flex:0 0 auto}
+  .range small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+  .mini{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:15px;font-weight:800}
+  .mini b{width:30px;height:30px;border-radius:10px;background:#F1EDFF;color:var(--purple);display:flex;align-items:center;justify-content:center;font-size:19px;line-height:1}
+  .mini span{min-width:22px;text-align:center}
+  .mini em{font-style:normal;font-weight:600;color:var(--muted);font-size:13px;margin:0 2px}
+  /* build: what to teach */
+  .teach{display:flex;align-items:center;gap:7px;height:32px}
+  .teach+.teach{margin-top:6px}
+  .tchip{height:32px;padding:0 7px 0 11px;border-radius:999px;display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:800;background:#fff;box-shadow:var(--shadow);white-space:nowrap}
+  .tchip.plus{background:transparent;box-shadow:none;border:2px dashed rgba(108,77,246,.5);color:var(--purple);padding:0 11px}
+  .prac{display:flex;align-items:center;gap:8px;margin-top:10px;padding:11px 14px;font-size:13px;font-weight:700;border-radius:18px}
+  .prac span{color:var(--muted);font-weight:700}
+  .prac b{font-weight:800}
+  .kid .learn{font-size:12.5px;font-weight:700;margin-top:3px}
+  .kid .learn span{color:var(--muted);font-weight:600}
+
+  /* family + difficulty */
+  .av.gp{background:#DDF7EF;color:var(--mint)} .av.gm{background:#E9E4FF;color:#9B86FF}
+  .kid.sm{padding:10px 12px;margin-top:8px;gap:12px}
+  .kid.sm .nm{font-size:17.5px}
+  .kid.sm .meta{font-size:12.5px;margin-top:1px}
+  .kid.sm .learn{font-size:12px;margin-top:2px;white-space:nowrap}
+  .lvl{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.4px;background:#FFF0C9;color:#8A6400;border-radius:7px;padding:3px 7px;vertical-align:3px;margin-left:5px}
+  .funny{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.4px;background:var(--yellow);color:var(--ink);border-radius:7px;padding:3px 7px;vertical-align:2px;margin-left:6px}
+  .nick{font-weight:700;color:var(--muted);font-size:14px}
+  .gchip{flex:1;display:flex;align-items:center;gap:7px;height:36px;padding:0 8px 0 4px;border-radius:13px;background:#fff;font-weight:800;font-size:13.5px;border:2px solid var(--ink)}
+  .gchip small{font-size:10.5px;font-weight:700;color:var(--muted)}
+  .gchip .check{margin-left:auto;width:18px;height:18px;font-size:11px;background:var(--ink)}
+  .gchip.off{background:transparent;border:2px dashed rgba(31,33,64,.28);color:var(--muted)}
+  .gchip.off .av{opacity:.55}
+  .gchip.off .check{background:transparent;color:var(--muted);box-shadow:inset 0 0 0 2px rgba(31,33,64,.25);font-size:13px}
+  .tblock+.tblock{margin-top:8px}
+  .tlevel{display:flex;align-items:center;gap:8px;margin:4px 0 0 37px;font-size:11.5px;font-weight:800;color:var(--muted)}
+  .tlevel .seg{flex:1;height:26px;border-radius:9px;padding:3px}
+  .tlevel .seg div{font-size:11.5px;border-radius:7px}
+  .oscroll{display:flex;gap:8px;margin-right:-20px;overflow:hidden}
+  .oscroll .ochip{flex:0 0 auto;height:36px}
+  .diff{padding:4px 12px}
+  .drow{display:flex;align-items:center;gap:10px;height:40px;font-size:12.5px;font-weight:600;color:var(--muted)}
+  .drow+.drow{border-top:1px solid var(--line)}
+  .drow b{font-size:14px;font-weight:800;color:var(--ink);width:60px;flex:0 0 auto}
+  .drow i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(31,33,64,.25);flex:0 0 auto;font-style:normal;color:#fff;font-size:12px;font-weight:800;text-align:center;line-height:20px}
+  .drow.on i{background:var(--purple);box-shadow:none}
+  .drow.on{color:var(--ink)}
+
+  /* grown-up modes */
+  .gcard{padding:10px 12px 11px;margin-top:8px}
+  .gcard .top{display:flex;align-items:center;gap:12px}
+  .gcard .nm{font-size:17.5px;font-weight:800}
+  .gcard .meta{font-size:12.5px;color:var(--muted);margin-top:1px}
+  .gcard .chev{margin-left:auto;color:rgba(31,33,64,.3);font-size:24px;font-weight:700}
+  .gcard .seg{height:32px;border-radius:11px;padding:3px;margin-top:9px}
+  .gcard .seg div{font-size:12.5px;border-radius:8px}
+  .gcard .seg .on{background:var(--purple);color:#fff}
+  .gcard .mode{font-size:12px;font-weight:600;color:var(--muted);margin-top:6px;line-height:1.35}
+  .teach.one{height:32px;gap:5px}
+  .teach.one .tchip{font-size:12px;padding:0 6px 0 9px;gap:5px}
+  .teach.one .tchip.plus{width:28px;height:28px;padding:0;justify-content:center;font-size:15px}
+  .lv{margin-left:auto;height:28px;padding:0 9px;border-radius:10px;display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:800;flex:0 0 auto}
+  .lv u{display:flex;align-items:flex-end;gap:2px;text-decoration:none;height:12px}
+  .lv u s{display:block;width:3px;border-radius:1.5px;background:currentColor;opacity:.25}
+  .lv u s:nth-child(1){height:5px}.lv u s:nth-child(2){height:8.5px}.lv u s:nth-child(3){height:12px}
+  .lv.l1 s:nth-child(-n+1),.lv.l2 s:nth-child(-n+2),.lv.l3 s{opacity:1}
+  .lv.l1{background:#D6F6EC;color:#0F7F5F}.lv.l2{background:#FFF0C9;color:#8A6400}.lv.l3{background:#FFE3E0;color:#C23633}
+
+  /* pricing */
+  .lib{height:54px;margin-top:6px}
+  .free,.plus-t{display:inline-block;font-size:10px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:2px}
+  .free{background:var(--mint);color:#063F2F}
+  .plus-t{background:var(--purple);color:#fff}
+  .lib.lock .ic{opacity:.75}
+  .unlock{height:34px;padding:0 12px;border-radius:999px;background:#fff;color:var(--purple);box-shadow:inset 0 0 0 2px var(--purple);font-size:13px;font-weight:800;display:flex;align-items:center;gap:5px;white-space:nowrap}
+  .plusban{display:flex;align-items:center;gap:10px;margin-top:9px;padding:9px 10px 9px 14px;border-radius:18px;background:#F1EDFF;font-size:12.5px;line-height:1.3;font-weight:600}
+  .plusban b{font-weight:800;color:var(--purple)}
+  .plusban span{flex:0 0 auto;margin-left:auto;height:32px;padding:0 12px;border-radius:999px;background:var(--purple);color:#fff;font-size:12.5px;font-weight:800;display:flex;align-items:center;white-space:nowrap}
+</style>
+</head>
+<body>
+
+<!-- shared SVG symbols: original blob/bean characters + Pip the star -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="aisha" viewBox="0 0 64 64">
+      <circle cx="17" cy="15" r="7" fill="currentColor"/><circle cx="47" cy="15" r="7" fill="currentColor"/>
+      <path d="M32 10c12 0 21 9 21 23 0 14-9 23-21 23S11 47 11 33c0-14 9-23 21-23z" fill="currentColor"/>
+      <circle cx="24.5" cy="31" r="5.5" fill="#fff"/><circle cx="39.5" cy="31" r="5.5" fill="#fff"/>
+      <circle cx="25.5" cy="32" r="2.6" fill="#1F2140"/><circle cx="40.5" cy="32" r="2.6" fill="#1F2140"/>
+      <path d="M26 42q6 6 12 0" fill="none" stroke="#1F2140" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="18.5" cy="40" r="3" fill="#fff" opacity=".35"/><circle cx="45.5" cy="40" r="3" fill="#fff" opacity=".35"/>
+    </symbol>
+    <symbol id="zayn" viewBox="0 0 64 64">
+      <path d="M30 13c-3-7 3-11 8-9-2 2-3 5-2 9z" fill="currentColor"/>
+      <path d="M32 11c13 0 20 8 20 21 0 15-7 24-20 24S12 47 12 32c0-13 7-21 20-21z" fill="currentColor"/>
+      <circle cx="24.5" cy="30" r="5.5" fill="#fff"/><circle cx="39.5" cy="30" r="5.5" fill="#fff"/>
+      <circle cx="24" cy="31" r="2.6" fill="#1F2140"/><circle cx="39" cy="31" r="2.6" fill="#1F2140"/>
+      <path d="M25 41q7 7 14 0z" fill="#1F2140"/>
+      <circle cx="18.5" cy="39" r="3" fill="#fff" opacity=".35"/><circle cx="45.5" cy="39" r="3" fill="#fff" opacity=".35"/>
+    </symbol>
+    <symbol id="grandpa" viewBox="0 0 64 64">
+      <circle cx="12" cy="27" r="7" fill="#E3E6EE"/><circle cx="52" cy="27" r="7" fill="#E3E6EE"/>
+      <path d="M32 11c13 0 20 8 20 21 0 15-7 24-20 24S12 47 12 32c0-13 7-21 20-21z" fill="currentColor"/>
+      <path d="M18 21.5q6-3.5 11 0M35 21.5q5-3.5 11 0" fill="none" stroke="#E3E6EE" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="24" cy="31" r="6.5" fill="#fff" stroke="#1F2140" stroke-width="2.2"/><circle cx="40" cy="31" r="6.5" fill="#fff" stroke="#1F2140" stroke-width="2.2"/>
+      <path d="M30.5 30.5h3" stroke="#1F2140" stroke-width="2.2"/>
+      <circle cx="24.5" cy="31.5" r="2.4" fill="#1F2140"/><circle cx="39.5" cy="31.5" r="2.4" fill="#1F2140"/>
+      <path d="M32 41c-3-4-9-4-13 1 4 5 10 5 13 1 3 4 9 4 13-1-4-5-10-5-13-1z" fill="#F4F5F9" stroke="#C9CDD9" stroke-width="1"/>
+    </symbol>
+    <symbol id="grandma" viewBox="0 0 64 64">
+      <circle cx="32" cy="9" r="8" fill="#E3E6EE"/>
+      <path d="M32 12c12 0 21 9 21 22 0 13-9 22-21 22S11 47 11 34c0-13 9-22 21-22z" fill="currentColor"/>
+      <path d="M11.5 30C12 18 22 12 32 12s20 6 20.5 18C46 23 39 21 32 23c-7-2-14 0-20.5 7z" fill="#E3E6EE"/>
+      <circle cx="24" cy="34" r="6" fill="#fff" stroke="#1F2140" stroke-width="2.2"/><circle cx="40" cy="34" r="6" fill="#fff" stroke="#1F2140" stroke-width="2.2"/>
+      <path d="M30 33.5h4" stroke="#1F2140" stroke-width="2.2"/>
+      <circle cx="24.5" cy="34.5" r="2.3" fill="#1F2140"/><circle cx="39.5" cy="34.5" r="2.3" fill="#1F2140"/>
+      <path d="M27 45q5 4 10 0" fill="none" stroke="#1F2140" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="17.5" cy="43" r="3" fill="#FF6B6B" opacity=".55"/><circle cx="46.5" cy="43" r="3" fill="#FF6B6B" opacity=".55"/>
+    </symbol>
+    <symbol id="pip" viewBox="0 0 64 64">
+      <line x1="32" y1="9" x2="32" y2="3" stroke="#6C4DF6" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="3.5" r="3" fill="#FF6B6B"/>
+      <polygon points="32,11 38.5,25.5 54.5,27 42.5,37.5 46,53 32,45 18,53 21.5,37.5 9.5,27 25.5,25.5" fill="#FFC93C" stroke="#FFC93C" stroke-width="7" stroke-linejoin="round"/>
+      <circle cx="26.5" cy="31" r="3" fill="#1F2140"/><circle cx="37.5" cy="31" r="3" fill="#1F2140"/>
+      <path d="M27 38q5 5 10 0" fill="none" stroke="#1F2140" stroke-width="2.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-status" viewBox="0 0 70 14">
+      <rect x="0" y="9" width="3" height="4" rx="1"/><rect x="5" y="6" width="3" height="7" rx="1"/><rect x="10" y="3" width="3" height="10" rx="1"/><rect x="15" y="0" width="3" height="13" rx="1"/>
+      <path d="M24 5.2a9.5 9.5 0 0 1 14 0l-1.6 1.7a7.2 7.2 0 0 0-10.8 0zM27 8.3a5.5 5.5 0 0 1 8 0l-1.7 1.7a3.2 3.2 0 0 0-4.6 0zM31 13l-1.9-2a2.7 2.7 0 0 1 3.8 0z"/>
+      <rect x="44.5" y="1" width="21" height="11.5" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="46.2" y="2.7" width="17.6" height="8.1" rx="2"/><rect x="67" y="4.7" width="2" height="4" rx="1" opacity=".4"/>
+    </symbol>
+    <symbol id="t-run" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="currentColor"/><path d="M11.5 8.8v10.4l8-5.2z" fill="#fff"/></symbol>
+    <symbol id="t-lib" viewBox="0 0 28 28"><rect x="3" y="3" width="10" height="10" rx="3" fill="currentColor"/><rect x="15" y="3" width="10" height="10" rx="3" fill="currentColor"/><rect x="3" y="15" width="10" height="10" rx="3" fill="currentColor"/><path d="M20 16v8M16 20h8" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+    <symbol id="t-kids" viewBox="0 0 28 28"><circle cx="9.5" cy="11" r="5" fill="currentColor"/><circle cx="19.5" cy="12.5" r="4" fill="currentColor"/><path d="M1.5 24c0-5 3.5-7.5 8-7.5s8 2.5 8 7.5zM18.5 24c0-2.600-.8-4.600-2.100-6 1-.5 2-.7 3.100-.7 3.800 0 6.5 2.200 6.5 6.700z" fill="currentColor"/></symbol>
+    <symbol id="t-act" viewBox="0 0 28 28"><rect x="3" y="14" width="6" height="11" rx="2.5" fill="currentColor"/><rect x="11" y="4" width="6" height="21" rx="2.5" fill="currentColor"/><rect x="19" y="9" width="6" height="16" rx="2.5" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<div class="page-head">
+  <h1>RunPlay — Parent app (iPhone)</h1>
+  <p>Static design mockups · 9 screens · 390 × 844 · placeholder family: Pip (host), Aisha (5), Zayn (4), Grandpa “Abuelo”, Grandma “Nana”</p>
+</div>
+
+<div class="grid">
+
+<!-- ============ CONNECT ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="brand"><svg width="34" height="34"><use href="#pip"/></svg>RunPlay</div>
+      <h2 class="title" style="margin-top:6px">Scan the code on your TV</h2>
+      <p class="sub">Open RunPlay on your TV. A code appears on the screen.</p>
+      <div class="finder">
+        <div class="tv">
+          <svg width="96" height="96" viewBox="0 0 96 96" fill="#fff" opacity=".55">
+            <path d="M6 6h26v26H6zM14 14v10h10V14zM64 6h26v26H64zM72 14v10h10V14zM6 64h26v26H6zM14 72v10h10V72z" fill-rule="evenodd"/>
+            <path d="M40 6h8v8h-8zM52 14h8v8h-8zM40 24h8v8h-8zM6 40h8v8H6zM20 40h12v8H20zM40 40h16v8H40zM64 40h8v8h-8zM80 40h10v8H80zM40 56h8v16h-8zM56 56h10v8H56zM74 56h16v8H74zM56 72h8v18h-8zM72 72h8v8h-8zM82 80h8v10h-8zM40 80h8v10h-8z"/>
+          </svg>
+        </div>
+        <i class="c c1"></i><i class="c c2"></i><i class="c c3"></i><i class="c c4"></i>
+        <div class="hint">Camera viewfinder</div>
+      </div>
+      <div class="or">or enter the 4-digit code</div>
+      <div class="codes"><div>4</div><div>8</div><div>2</div><div class="cur"><i></i></div></div>
+      <div class="success">
+        <small>Success state</small>
+        <div class="okchip"><span class="tick">✓</span><span>Living Room TV · <em>connected</em></span></div>
+      </div>
+      <div class="btn" style="margin-top:18px">Continue</div>
+      <p class="foot">Both the phone and the TV need to be online.</p>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">1</div><div><b>Connect to TV</b><span>Scan the QR shown on the TV or type the 4-digit code. The green chip is the success state.</span></div></div>
+</div>
+
+<!-- ============ FAMILY ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="head"><h2 class="title">Family</h2><span class="tvchip"><i class="dot"></i>Living Room TV</span></div>
+
+      <div class="label" style="margin-top:8px">Kids</div>
+      <div class="card kid sm">
+        <div class="av a" style="width:54px;height:54px"><svg><use href="#aisha"/></svg></div>
+        <div><div class="nm">Aisha<span class="lang">EN + ES</span><span class="lvl">Medium</span></div><div class="meta">Age 5 · 4 runs this week</div><div class="learn"><span>Learns:</span> Numbers, Letters, Animals</div></div>
+        <div class="chev">›</div>
+      </div>
+      <div class="card kid sm">
+        <div class="av z" style="width:54px;height:54px"><svg><use href="#zayn"/></svg></div>
+        <div><div class="nm">Zayn<span class="lang">EN</span><span class="lvl">Easy</span></div><div class="meta">Age 4 · 3 runs this week</div><div class="learn"><span>Learns:</span> Numbers, Colours</div></div>
+        <div class="chev">›</div>
+      </div>
+
+      <div class="label" style="margin-top:14px">Grown-ups who join in</div>
+      <div class="card gcard">
+        <div class="top"><div class="av gp" style="width:46px;height:46px"><svg><use href="#grandpa"/></svg></div><div><div class="nm">Grandpa <span class="nick">“Abuelo”</span></div><div class="meta">Español · Hard · joined 2 runs this week</div></div><div class="chev">›</div></div>
+        <div class="seg"><div>Funny runner</div><div class="on">Playing along</div></div>
+        <div class="mode">A real person joins: own call-outs, difficulty and stars.</div>
+      </div>
+      <div class="card gcard">
+        <div class="top"><div class="av gm" style="width:46px;height:46px"><svg><use href="#grandma"/></svg></div><div><div class="nm">Grandma <span class="nick">“Nana”</span></div><div class="meta">Pip calls her by name too</div></div><div class="chev">›</div></div>
+        <div class="seg"><div class="on">Funny runner</div><div>Playing along</div></div>
+        <div class="mode">A character Pip teases. Nobody has to be in the room.</div>
+      </div>
+
+      <div class="add" style="height:56px"><b>+</b>Add family member</div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg width="28" height="28"><use href="#t-run"/></svg>Run</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-lib"/></svg>Library</div>
+      <div class="tab on"><svg width="28" height="28"><use href="#t-kids"/></svg>Family</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-act"/></svg>Activity</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">2</div><div><b>Family</b><span>Kids with their language, level and lessons, plus grandparents, each set to “Funny runner” (a character Pip teases) or “Playing along” (a real player with call-outs, difficulty and stars).</span></div></div>
+</div>
+
+<!-- ============ ADD / EDIT KID ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="navbar"><span class="a">Cancel</span><span class="t">Edit kid</span><span class="a">Save</span></div>
+    <div class="body">
+      <div class="av a" style="width:84px;height:84px;margin:2px auto 0"><svg><use href="#aisha"/></svg></div>
+
+      <div class="flabel">Name</div>
+      <div class="row">
+        <div class="field" style="flex:1">Aisha</div>
+        <div class="hear">🔊 Hear the name</div>
+      </div>
+      <p class="sub" style="font-size:12.5px;margin-top:6px">Plays how Pip will say it on the TV.</p>
+
+      <div class="flabel">Pip speaks</div>
+      <div class="seg"><div>English</div><div>Español</div><div class="on">Both</div></div>
+      <p class="sub" style="font-size:12.5px;margin-top:6px">Both: Pip says each call-out in English, then Spanish.</p>
+
+      <div class="flabel">Age</div>
+      <div class="field stepper"><b>−</b><span>5 years</span><b>+</b></div>
+
+      <div class="flabel">Avatar colour</div>
+      <div class="sw" style="padding:4px 4px 6px">
+        <i class="sel" style="background:#FF6B6B"></i><i style="background:#4FB7FF"></i><i style="background:#2ED3A6"></i><i style="background:#FFC93C"></i><i style="background:#6C4DF6"></i>
+      </div>
+
+      <div class="flabel">Weight <small>· Optional — used only to estimate calories</small></div>
+      <div class="field"><span>18</span><span class="unit">kg</span></div>
+      <p class="sub" style="font-size:12.5px;margin-top:6px">Stays on this phone. Leave blank to skip calorie estimates.</p>
+
+      <div style="text-align:center;color:#D9423F;font-weight:800;font-size:15px;margin-top:20px">Remove kid</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">3</div><div><b>Add / edit kid</b><span>Name with “Hear the name” preview, the language Pip speaks (English / Español / Both), age stepper, avatar colour, and an optional weight used only for calorie estimates.</span></div></div>
+</div>
+
+<!-- ============ LIBRARY ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="head"><h2 class="title">Library</h2><span style="font-size:13.5px;font-weight:700;color:var(--muted)">What to teach</span></div>
+
+      <div class="seg" style="height:52px;margin-top:6px;border-radius:18px">
+        <div class="on" style="border-radius:14px"><span class="av a" style="width:32px;height:32px"><svg><use href="#aisha"/></svg></span>Aisha</div>
+        <div style="border-radius:14px"><span class="av z" style="width:32px;height:32px"><svg><use href="#zayn"/></svg></span>Zayn</div>
+      </div>
+      <div class="langline">🌐 Teaching in <b>English + Español</b></div>
+
+      <div class="label" style="margin-top:10px">In Aisha’s library<span class="cnt">3 lessons</span></div>
+      <div class="lib in"><span class="ic" style="font-size:14px">123</span><div><b>Numbers<span class="free">Free</span></b><small>1 to 10</small></div><div class="r"><span class="inpill">✓ In library</span><span class="rm">−</span></div></div>
+      <div class="lib in"><span class="ic" style="font-size:17px">Aa</span><div><b>Letters<span class="free">Free</span></b><small>A to Z</small></div><div class="r"><span class="inpill">✓ In library</span><span class="rm">−</span></div></div>
+      <div class="lib in"><span class="ic">🦁</span><div><b>Animals<span class="free">Free</span></b><small>8 animals · cat / gato</small></div><div class="r"><span class="inpill">✓ In library</span><span class="rm">−</span></div></div>
+
+      <div class="label" style="margin-top:12px">More to add</div>
+      <div class="lib lock"><span class="ic">🔺</span><div><b>Shapes<span class="plus-t">Plus</span></b><small>circle, square, triangle…</small></div><div class="r"><span class="unlock">🔒 Unlock</span></div></div>
+      <div class="lib lock"><span class="ic">🎨</span><div><b>Colours<span class="plus-t">Plus</span></b><small>8 colours</small></div><div class="r"><span class="unlock">🔒 Unlock</span></div></div>
+      <div class="lib lock"><span class="ic">🍎</span><div><b>Fruits &amp; food<span class="plus-t">Plus</span></b><small>10 foods</small></div><div class="r"><span class="unlock">🔒 Unlock</span></div></div>
+      <div class="lib own"><span class="ic" style="background:transparent">✏️</span><div><b>Make your own list</b><small>e.g. family names</small></div><div class="r"><span class="latertag">Later</span></div></div>
+      <div class="plusban"><div><b>RunPlay Plus</b> — every lesson, every language. Try it free</div><span>See plans</span></div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg width="28" height="28"><use href="#t-run"/></svg>Run</div>
+      <div class="tab on"><svg width="28" height="28"><use href="#t-lib"/></svg>Library</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-kids"/></svg>Family</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-act"/></svg>Activity</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">4</div><div><b>Library</b><span>Each kid’s own lesson library and language. Free lessons are added (green, with a remove button); the rest are locked behind one “Plus” subscription.</span></div></div>
+</div>
+
+<!-- ============ LESSON DETAIL ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="navbar"><span class="a">‹ Library</span><span class="t">Aisha’s Animals</span><span class="a">Done</span></div>
+    <div class="body">
+      <div style="display:flex;align-items:center;gap:12px;margin-top:4px">
+        <span style="width:54px;height:54px;border-radius:18px;background:#D6F6EC;display:flex;align-items:center;justify-content:center;font-size:28px;flex:0 0 auto">🦁</span>
+        <div><h2 class="title" style="font-size:25px;line-height:30px">Animals</h2><p style="margin-top:3px"><span class="inpill" style="padding:3px 8px">✓ In Aisha’s library</span><span class="lang" style="vertical-align:0">EN + ES</span></p></div>
+      </div>
+
+      <div class="label" style="margin-top:14px">Included<span class="cnt">8 animals</span></div>
+      <div class="ichips">
+        <div class="ichip"><u>🐱</u>cat · <em>gato</em><i>×</i></div>
+        <div class="ichip"><u>🐶</u>dog · <em>perro</em><i>×</i></div>
+        <div class="ichip"><u>🐮</u>cow · <em>vaca</em><i>×</i></div>
+        <div class="ichip"><u>🦁</u>lion · <em>león</em><i>×</i></div>
+        <div class="ichip"><u>🦆</u>duck · <em>pato</em><i>×</i></div>
+        <div class="ichip"><u>🐻</u>bear · <em>oso</em><i>×</i></div>
+        <div class="ichip"><u>🐟</u>fish · <em>pez</em><i>×</i></div>
+        <div class="ichip"><u>🐦</u>bird · <em>pájaro</em><i>×</i></div>
+        <div class="ichip plus">+ Add animal</div>
+      </div>
+
+      <div class="label">How many per run</div>
+      <div class="seg"><div>3</div><div class="on">5</div><div>8</div></div>
+
+      <div class="label">Difficulty for Aisha</div>
+      <div class="card diff">
+        <div class="drow"><i></i><b>Easy</b>2 doors, slower, no trick calls</div>
+        <div class="drow on"><i>✓</i><b>Medium</b>3 doors, a few trick calls</div>
+        <div class="drow"><i></i><b>Hard</b>3 doors, faster, two answers in a row</div>
+      </div>
+
+      <p class="foot" style="margin-top:12px">Pip asks only about what’s in the list.</p>
+      <div style="text-align:center;color:#D9423F;font-weight:800;font-size:15px;margin-top:12px">Remove from Aisha’s library</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">5</div><div><b>Lesson detail</b><span>Animals for Aisha, in both languages: add or remove single items, set how many Pip asks per run, pick one of three difficulty levels, or remove the whole lesson.</span></div></div>
+</div>
+
+<!-- ============ BUILD A RUN ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="head"><h2 class="title">Build a run</h2><span class="tvchip"><i class="dot"></i>Living Room TV</span></div>
+
+      <div class="label" style="margin-top:4px">Who’s playing</div>
+      <div class="row">
+        <div class="kchip" style="border-color:var(--coral)"><div class="av a" style="width:36px;height:36px"><svg><use href="#aisha"/></svg></div>Aisha<span class="check" style="background:var(--coral)">✓</span></div>
+        <div class="kchip" style="border-color:var(--sky)"><div class="av z" style="width:36px;height:36px"><svg><use href="#zayn"/></svg></div>Zayn<span class="check" style="background:var(--sky)">✓</span></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div class="gchip"><div class="av gp" style="width:26px;height:26px"><svg><use href="#grandpa"/></svg></div>Grandpa <small>playing</small><span class="check">✓</span></div>
+        <div class="gchip off"><div class="av gm" style="width:26px;height:26px"><svg><use href="#grandma"/></svg></div>Grandma<span class="check">+</span></div>
+      </div>
+
+      <div class="label" style="margin-top:11px;margin-bottom:6px">Environment</div>
+      <div class="envs">
+        <div class="env"><div class="pic" style="background:#E9E4FF">🏫</div><div class="nm">School corridor</div></div>
+        <div class="env sel"><div class="pic" style="background:#D6F6EC">🛝</div><div class="nm">Playground</div><span class="check">✓</span></div>
+        <div class="env"><div class="pic" style="background:#FFF0C9">🏠</div><div class="nm">House</div></div>
+      </div>
+
+      <div class="label" style="margin-top:11px;margin-bottom:6px">What to teach</div>
+      <div class="teach one"><div class="av a" style="width:28px;height:28px"><svg><use href="#aisha"/></svg></div><div class="tchip">Letters A–F<i>×</i></div><div class="tchip">Animals<i>×</i></div><div class="tchip plus">+</div><span class="lv l2"><u><s></s><s></s><s></s></u>Medium</span></div>
+      <div class="teach one"><div class="av z" style="width:28px;height:28px"><svg><use href="#zayn"/></svg></div><div class="tchip">Numbers 1–5<i>×</i></div><div class="tchip plus">+</div><span class="lv l1"><u><s></s><s></s><s></s></u>Easy</span></div>
+      <div class="teach one"><div class="av gp" style="width:28px;height:28px"><svg><use href="#grandpa"/></svg></div><div class="tchip">Animals · Español<i>×</i></div><div class="tchip plus">+</div><span class="lv l3"><u><s></s><s></s><s></s></u>Hard</span></div>
+
+      <div class="label" style="margin-top:11px;margin-bottom:6px">Length</div>
+      <div class="seg" style="height:40px"><div>2 min</div><div class="on">3 min</div><div>5 min</div></div>
+
+      <div class="label" style="margin-top:11px;margin-bottom:6px">Obstacles</div>
+      <div class="oscroll">
+        <div class="ochip">✓ Jump</div><div class="ochip">✓ Duck</div><div class="ochip">✓ Colour pads</div><div class="ochip off">Dodge</div><div class="ochip off">Mirror me</div>
+      </div>
+
+      <div class="summary" style="margin:9px 0 6px">Playground · 3 min · 3 players · 4 lessons</div>
+      <div class="btn"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8"/></svg>Send to TV</div>
+    </div>
+    <div class="tabbar">
+      <div class="tab on"><svg width="28" height="28"><use href="#t-run"/></svg>Run</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-lib"/></svg>Library</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-kids"/></svg>Family</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-act"/></svg>Activity</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">6</div><div><b>Build a run</b><span>The main screen: who’s playing (kids plus grandparents), environment, one row per player for what to teach and at which level, length, obstacles, then “Send to TV”.</span></div></div>
+</div>
+
+<!-- ============ NOW PLAYING ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="head"><h2 class="title">Now playing</h2><span class="tvchip"><i class="dot"></i>Living Room TV</span></div>
+
+      <div class="np">
+        <span class="live"><i class="dot" style="background:var(--yellow)"></i>Playing on TV</span>
+        <h3>Playground Run</h3>
+        <div class="who">
+          <div class="av a" style="width:28px;height:28px"><svg><use href="#aisha"/></svg></div>
+          <div class="av z" style="width:28px;height:28px;margin-left:-14px"><svg><use href="#zayn"/></svg></div>
+          <div class="av gp" style="width:28px;height:28px;margin-left:-14px"><svg><use href="#grandpa"/></svg></div>
+          Aisha, Zayn &amp; Grandpa
+        </div>
+        <div class="bar"><i></i><b></b></div>
+        <div class="times"><span>1:12</span><span>3:00</span></div>
+      </div>
+
+      <div class="ctrl">
+        <div><div class="big"><i></i><i></i></div>Pause<small>tap again to resume</small></div>
+        <div><div class="stop"><i></i></div>Stop<small>end the run</small></div>
+      </div>
+
+      <div class="label">Next up</div>
+      <div class="card next"><span class="ic" style="background:#DDF1FF">🚪</span><div><b>“Zayn, which door has 3?”</b><small>Zayn · Numbers 1–5</small></div><span class="t">in 0:08</span></div>
+      <div class="card next"><span class="ic" style="background:#FFE3E0;font-weight:800">B</span><div><b>“Aisha, step to the letter B!”</b><small>Aisha · Letters A–F</small></div><span class="t">in 0:20</span></div>
+      <div class="card next"><span class="ic" style="background:#FFF0C9">⬆️</span><div><b>“Aisha, jump! ¡Salta!”</b><small>Aisha · Jump · English + Español</small></div><span class="t">in 0:34</span></div>
+      <div class="card next"><span class="ic" style="background:#DDF7EF">⬇️</span><div><b>“Grandpa, duck!”</b><small>Trick call — Pip didn’t say!</small></div><span class="t">in 0:47</span></div>
+    </div>
+    <div class="tabbar">
+      <div class="tab on"><svg width="28" height="28"><use href="#t-run"/></svg>Run</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-lib"/></svg>Library</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-kids"/></svg>Family</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-act"/></svg>Activity</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">7</div><div><b>Now playing</b><span>The phone becomes a remote while the TV runs: progress, pause/resume, stop, and the next call-outs: per-kid lessons, both languages, a trick call for Grandpa.</span></div></div>
+</div>
+
+<!-- ============ ACTIVITY ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="body">
+      <div class="head"><h2 class="title">Activity</h2><span style="font-size:13.5px;font-weight:700;color:var(--muted)">This week ▾</span></div>
+
+      <div class="seg" style="height:52px;margin-top:8px;border-radius:18px">
+        <div class="on" style="border-radius:14px"><span class="av a" style="width:32px;height:32px"><svg><use href="#aisha"/></svg></span>Aisha</div>
+        <div style="border-radius:14px"><span class="av z" style="width:32px;height:32px"><svg><use href="#zayn"/></svg></span>Zayn</div>
+        <div style="border-radius:14px"><span class="av gp" style="width:32px;height:32px"><svg><use href="#grandpa"/></svg></span>Grandpa</div>
+      </div>
+
+      <div class="stats">
+        <div class="card stat"><div class="k">Active minutes</div><div class="v">42 <small>min</small></div><div class="f">+9 vs last week</div></div>
+        <div class="card stat"><div class="k">Sessions this week</div><div class="v">9</div><div class="f">on 6 of 7 days</div></div>
+        <div class="card stat"><div class="k">Stars</div><div class="v"><span style="color:var(--yellow)">★</span> 37</div><div class="f">23 answers · 14 moves</div></div>
+        <div class="card stat"><div class="k">Estimated calories</div><div class="v">~95 <small>kcal</small></div><div class="f"><span class="est">Estimate</span> rough guide</div></div>
+      </div>
+
+      <div class="card prac"><span>Practised this week:</span><b>Letters 14 · Animals 9</b></div>
+
+      <div class="card chart">
+        <div class="ct">Active minutes per day<span>avg 6 min</span></div>
+        <div class="bars">
+          <div>6<i style="height:55px"></i></div>
+          <div>9<i style="height:82px"></i></div>
+          <div class="z">0<i style="height:4px"></i></div>
+          <div>5<i style="height:46px"></i></div>
+          <div>8<i style="height:73px"></i></div>
+          <div>11<i style="height:100px"></i></div>
+          <div>3<i style="height:27px"></i></div>
+        </div>
+        <div class="days"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span class="today">Sun</span></div>
+      </div>
+
+      <p class="foot">Calories are an estimate from age, weight and active minutes — not a measurement.</p>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><svg width="28" height="28"><use href="#t-run"/></svg>Run</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-lib"/></svg>Library</div>
+      <div class="tab"><svg width="28" height="28"><use href="#t-kids"/></svg>Family</div>
+      <div class="tab on"><svg width="28" height="28"><use href="#t-act"/></svg>Activity</div>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">8</div><div><b>Activity</b><span>Per-player weekly summary with a switcher (Aisha / Zayn / Grandpa), what was practised, a 7-day chart, and calories clearly marked as an estimate.</span></div></div>
+</div>
+
+<!-- ============ ASK PIP (LATER) ============ -->
+<div class="item">
+  <div class="phone"><div class="screen">
+    <div class="ribbon">LATER</div>
+    <div class="status"><span>9:41</span><div class="island"></div><svg width="70" height="14" fill="currentColor"><use href="#i-status"/></svg></div>
+    <div class="navbar"><span class="a">‹ Run</span><span class="t"></span><span></span></div>
+    <div class="body">
+      <div style="display:flex;align-items:center;gap:12px">
+        <svg width="52" height="52" style="flex:0 0 auto"><use href="#pip"/></svg>
+        <div><h2 class="title">Ask Pip</h2><p class="sub" style="margin-top:0">Describe a run and Pip builds it.</p></div>
+      </div>
+
+      <div class="prompt">
+        <p>A 3 minute dinosaur run that practises counting to 5<i></i></p>
+        <div class="pf"><span>🎤 or say it out loud</span><span class="go">Create run</span></div>
+      </div>
+
+      <div class="label">Pip made this</div>
+      <div class="card gen">
+        <div class="hero"><span>Generated run</span>🦕🌋🥚</div>
+        <div class="in">
+          <h3>Dinosaur Run · Counting to 5</h3>
+          <div class="tags"><span>3 min</span><span>Jump</span><span>Duck</span><span>Dodge</span><span>Aisha, Zayn &amp; Grandpa</span><span>English + Español</span></div>
+          <ul>
+            <li>“How many dino eggs can you see?”</li>
+            <li>“Zayn, jump over the tail!”</li>
+            <li>“Aisha, duck under the pterodactyl!”</li>
+          </ul>
+          <div class="btn">Send to TV</div>
+        </div>
+      </div>
+      <p class="foot">Coming later — you check every run before it reaches the TV.</p>
+    </div>
+    <div class="home"></div>
+  </div></div>
+  <div class="caption"><div class="n">9</div><div><b>Ask Pip <span class="later">LATER</span></b><span>Future feature preview: the parent describes a run in plain words and gets a ready-made run card to send.</span></div></div>
+</div>
+
+</div>
+</body>
+</html>
