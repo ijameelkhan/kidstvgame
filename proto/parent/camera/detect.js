@@ -20,11 +20,27 @@
      shoulders at the TV. Then a player's own left is towards the SMALLER raw x, so both the left/right
      mapping and the player order flip. Nothing else changes.
 
+   CAMERA AT THE SIDE
+     Option view:'side' (or setView). Jump and duck work as usual; left/right are NOT detected (a lean
+     towards or away from the camera cannot be seen). Player order is nearest-to-camera first, judged
+     by apparent size.
+
+   WHAT THE BODY MUST SHOW
+     Only head and shoulders are required. Jump and duck come from the shoulders and head going up or
+     down against that person's standing height; lean from the shoulder midpoint moving sideways. Hips,
+     when seen, add a second lean signal (tilt) and give the size reference; knees only feed the framing
+     hint. Living rooms are small: a player cut off at the waist still works.
+
+   SIZE REFERENCE ("unit")
+     All distances are divided by one length per player, fixed at calibration: the torso length
+     (shoulder line to hip line) when the hips are seen, otherwise SHOULDER_TO_TORSO x shoulder width,
+     otherwise (side view, no hips) HEAD_TO_TORSO x the head-to-shoulder height.
+
    LANDMARK LABELS
-     Jump, duck, left, right, calibration and tracking use only the MIDPOINTS of the two shoulders, the
-     two hips and the two knees, so it does not matter which shoulder the model calls "left" (from behind
-     the labels can be swapped or flicker). The only use of left-vs-right labels is the "facingAway" hint
-     (shoulders the wrong way round), which is informational and switched off when cameraBehind is set. */
+     Everything uses only the MIDPOINTS of (and the distance between) the two shoulders, hips and knees,
+     so it does not matter which shoulder the model calls "left" (from behind the labels can be swapped
+     or flicker). The only use of left-vs-right labels is the "facingAway" hint (shoulders the wrong way
+     round), which is informational and only given for a camera in front. */
 var RunPlayDetect = (function () {
   'use strict';
 
@@ -34,20 +50,35 @@ var RunPlayDetect = (function () {
   // ---------------------------------------------------------------------------------------------
   var T = {
     // --- which landmarks count as seen ---
-    MIN_SHOULDER_VISIBILITY: 0.5,   // both shoulders must be at least this visible
-    MIN_HIP_VISIBILITY: 0.2,        // hips may be half hidden (ducking low, table edge)
-    MIN_KNEE_VISIBILITY: 0.5,       // knees are optional; used for ducks only when clearly seen
-    MIN_TORSO: 0.03,                // torso shorter than 3% of the frame height: too far away, ignore
+    MIN_SHOULDER_VISIBILITY: 0.5,   // both shoulders must be at least this visible (side view: at least one)
+    MIN_HEAD_VISIBILITY: 0.3,       // nose / ears used for the head height when at least this visible
+    MIN_HIP_VISIBILITY: 0.5,        // hips are optional; used only when this visible and inside the picture
+    MIN_KNEE_VISIBILITY: 0.5,       // knees are optional; "head to knees" framing needs them this visible and in the picture
+    MIN_SIZE: 0.03,                 // body unit smaller than 3% of the frame height: too far away, ignore
+    BACKGROUND_SIZE_RATIO: 0.35,    // a figure this much smaller than the biggest person is background (the TV, a poster)
+    SHOULDER_TO_TORSO: 1.5,         // torso length is about this many shoulder widths (used when hips are not seen)
+    HEAD_TO_TORSO: 3.5,             // ... or this many head-to-shoulder heights; the larger of the two is used, because the
+                                    //     shoulders look narrow when a person turns and the head sits low when they bow
+    TOO_CLOSE_SHOULDER_WIDTH: 0.45, // shoulders wider than this share of the frame height: standing too close to calibrate
+    TOO_CLOSE_SHOULDER_Y: 0.72,     // shoulders lower than this in the picture while standing: no room to see a duck
+    DUPLICATE_DIST: 0.25,           // two poses whose shoulder centres are this close (units) are the same person seen twice
+    HIPS_SEEN_SHARE: 0.7,           // hips / knees must be seen in this share of the calibration frames to be relied on
 
     // --- calibration ("stand still for 2 seconds") ---
-    CALIB_MS: 2000,                 // how long everybody has to stand still
+    CALIB_MS: 2000,                 // how long a player has to stand still
     CALIB_MIN_FRAMES: 10,           // and at least this many frames in that time
-    CALIB_STILL_TOL: 0.18,          // moving more than this (torso lengths) restarts the 2 seconds
+    CALIB_STILL_TOL: 0.18,          // moving more than this (units) restarts the 2 seconds
 
-    // --- keeping the same person in the same slot ---
-    MATCH_MAX: 1.3,                 // a pose this far (torso lengths) from where a player was is someone else
-    MATCH_GROW_PER_S: 1.5,          // allowed distance grows this much per second while the player is lost
-    LOST_FREE_MS: 2500,             // lost this long: take the nearest unclaimed person, however far
+    // --- following people from frame to frame ---
+    MATCH_MAX: 1.3,                 // a pose this far (units) from where a person was is someone else
+    MATCH_GROW_PER_S: 1.5,          // allowed distance grows this much per second while the person is not seen
+    MATCH_SIZE_RATIO: 2.0,          // ... and a pose more than this many times bigger or smaller is someone else
+    TRACK_KEEP_MS: 600,             // a person not seen for this long is treated as gone; whoever shows up next is a new arrival
+    HOLD_GRACE_MS: 4000,            // a player who left keeps their place this long; a new arrival close by and the same size is them
+    REACQUIRE_MAX: 1.5,             // "close by" = within this many units of where they were last seen
+    REACQUIRE_SIZE_RATIO: 1.5,      // "the same size" = within this factor
+    LOST_FREE_MS: 2500,             // automatic mode only: lost this long, take the nearest new arrival, however far
+    CROSS_DIST: 0.5,                // two people whose shoulder centres come this close (units) may have swapped: "unsure"
     GAP_RESET_MS: 400,              // not seen for this long: forget speed/smoothing when they come back
     SETTLE_MS: 250,                 // and ignore moves for this long after they come back
     LOST_REBASE_MS: 1000,           // not seen for this long: they may have moved, so on return ...
@@ -55,24 +86,23 @@ var RunPlayDetect = (function () {
     SMOOTH_MS: 50,                  // smoothing time constant for landmark jitter
     HISTORY_MS: 3000,               // how much per-player history is kept
 
-    // --- jump: shoulders AND hips go up fast ---
+    // --- jump: shoulders AND head go up fast ---
     JUMP_RISE: 0.16,                // shoulders at least this far above standing height
-    JUMP_HIP_RISE: 0.12,            // hips too (rules out a shrug or raised arms)
-    JUMP_MIN_SPEED: 0.9,            // peak upward speed, torso lengths per second (rules out tiptoes / walking closer)
+    JUMP_HEAD_RISE: 0.12,           // head too (rules out a shrug or raised arms)
+    JUMP_MIN_SPEED: 0.9,            // peak upward speed, units per second (rules out tiptoes / walking closer)
     JUMP_SPEED_LOOKBACK_MS: 350,    // the fast rise must have happened within this time
     SPEED_SPAN_MS: 90,              // speed is measured over about this long
     POST_JUMP_GUARD_MS: 500,        // the landing crouch after a jump is not a duck
+    JUMP_CANCELS_DUCK_MS: 700,      // a "duck" this soon before a jump was the wind-up for the jump: the jump takes it back
 
-    // --- duck: shoulders drop and stay down, with hips down or body folded or knees bent ---
+    // --- duck: shoulders AND head drop and stay down ---
     DUCK_DROP: 0.30,                // shoulders at least this far below standing height
-    DUCK_HIP_DROP: 0.12,            // ... and hips this far down (squat)
-    DUCK_TORSO_SQUASH: 0.82,        // ... or torso looks this much shorter (bending forward)
-    DUCK_THIGH_SQUASH: 0.75,        // ... or hip-to-knee height shrinks to this (knees bent), if knees are seen
-    DUCK_HOLD_MS: 200,              // held this long (the quick dip before a jump is shorter)
+    DUCK_HEAD_DROP: 0.25,           // head too
+    DUCK_HOLD_MS: 320,              // held this long (an adult's wind-up before a jump lasts about 230 ms)
 
     // --- lean / dodge left or right ---
-    LEAN_SHIFT: 0.35,               // whole body steps sideways this far
-    LEAN_TILT: 0.22,                // or shoulders move this far sideways relative to hips (about 12 degrees)
+    LEAN_SHIFT: 0.35,               // shoulders move sideways this far
+    LEAN_TILT: 0.22,                // or shoulders move this far sideways relative to hips (about 12 degrees), when hips are seen
     LEAN_HOLD_MS: 140,              // held this long
 
     // --- re-arming: after a move fires it cannot fire again until the body is back near standing ---
@@ -85,7 +115,9 @@ var RunPlayDetect = (function () {
     BASE_ADAPT_MS: 4000,            // ... then the baseline creeps to the current pose with this time constant
     REBASE_STILL_MS: 2500,          // standing still somewhere else for this long ...
     REBASE_TOL: 0.10,               // (still = everything within this range) ...
-    REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline
+    REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline,
+    REBASE_TORSO_SQUASH: 0.82,      // unless the torso looks this much shorter (crouching / sitting is not standing)
+    REBASE_THIGH_SQUASH: 0.75,      // or the hip-to-knee height has shrunk to this
 
     // --- scoring window (ms). Children move when they HEAR the call, well before the obstacle arrives, so the
     //     window opens at the call-out (event.t, when the banner and voice start), not at the hit time. ---
@@ -93,165 +125,310 @@ var RunPlayDetect = (function () {
     WINDOW_AFTER_MS: 900,           // a move this long after hitT still counts; the verdict is given at hitT + this
     TRICK_FROM_CALL_MS: 500,        // trick call: moving any time from call-out + this until hitT + WINDOW_AFTER_MS is "fell for it"
     MIN_SEEN_FRACTION: 0.5,         // player must be seen in at least this share of the window's frames ...
-    MIN_WINDOW_FRAMES: 3            // ... and in at least this many, otherwise the verdict is "not seen" (never an oops)
+    MIN_WINDOW_FRAMES: 3,           // ... and in at least this many, otherwise the verdict is "not seen" (never an oops)
+    UNSURE_FRACTION: 0.2            // "unsure who this is" for more than this share of the window: "not scored (unsure)"
   };
 
   var MOVES = ['jump', 'duck', 'left', 'right'];
-  var LM = { NOSE: 0, L_SHOULDER: 11, R_SHOULDER: 12, L_HIP: 23, R_HIP: 24, L_KNEE: 25, R_KNEE: 26 };
+  var LM = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SHOULDER: 11, R_SHOULDER: 12, L_HIP: 23, R_HIP: 24, L_KNEE: 25, R_KNEE: 26 };
+  var DEFAULT_ASPECT = 4 / 3;       // frame width / height; x distances are multiplied by this so they compare with y distances
 
   function vis(p) { return (p && typeof p.visibility === 'number') ? p.visibility : 1; }
   function ok(p) { return !!p && isFinite(p.x) && isFinite(p.y); }
-
-  // One pose -> the few numbers everything else uses, or null if the body is not clearly seen.
-  function features(lm) {
-    if (!lm || lm.length < 27) { return null; }
-    var ls = lm[LM.L_SHOULDER], rs = lm[LM.R_SHOULDER], lh = lm[LM.L_HIP], rh = lm[LM.R_HIP];
-    if (!ok(ls) || !ok(rs) || !ok(lh) || !ok(rh)) { return null; }
-    if (vis(ls) < T.MIN_SHOULDER_VISIBILITY || vis(rs) < T.MIN_SHOULDER_VISIBILITY) { return null; }
-    if (vis(lh) < T.MIN_HIP_VISIBILITY || vis(rh) < T.MIN_HIP_VISIBILITY) { return null; }
-    var sx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
-    var hx = (lh.x + rh.x) / 2, hy = (lh.y + rh.y) / 2;
-    var torso = Math.sqrt((sx - hx) * (sx - hx) + (sy - hy) * (sy - hy));
-    if (!(torso >= T.MIN_TORSO)) { return null; }
-    var lk = lm[LM.L_KNEE], rk = lm[LM.R_KNEE];
-    var thigh = null;
-    if (ok(lk) && ok(rk) && vis(lk) >= T.MIN_KNEE_VISIBILITY && vis(rk) >= T.MIN_KNEE_VISIBILITY) {
-      thigh = (lk.y + rk.y) / 2 - hy;
-    }
-    return {
-      cx: (sx + hx) / 2, cy: (sy + hy) / 2,
-      sx: sx, sy: sy, hx: hx, hy: hy,
-      torso: torso,
-      thigh: thigh,
-      shoulderDx: ls.x - rs.x       // > 0 when facing an un-mirrored camera
-    };
+  function median(a) {
+    if (!a.length) { return null; }
+    var s = a.slice().sort(function (x, y) { return x - y; }), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
   }
 
-  function copyFeat(f) {
-    return { cx: f.cx, cy: f.cy, sx: f.sx, sy: f.sy, hx: f.hx, hy: f.hy, torso: f.torso, thigh: f.thigh, shoulderDx: f.shoulderDx };
+  // One pose -> the few numbers everything else uses, or null if head-and-shoulders are not clearly seen.
+  // aspect = frame width / height. side = camera at the side (one shoulder may be hidden behind the body).
+  function features(lm, aspect, side) {
+    if (!lm || lm.length < 13) { return null; }
+    aspect = aspect || DEFAULT_ASPECT;
+    var ls = lm[LM.L_SHOULDER], rs = lm[LM.R_SHOULDER];
+    if (!ok(ls) || !ok(rs)) { return null; }
+    var sv = side ? Math.max(vis(ls), vis(rs)) : Math.min(vis(ls), vis(rs));
+    if (sv < T.MIN_SHOULDER_VISIBILITY) { return null; }
+    var sx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
+    var sw = Math.sqrt((ls.x - rs.x) * (ls.x - rs.x) * aspect * aspect + (ls.y - rs.y) * (ls.y - rs.y));
+
+    var hn = 0, headY = 0, hp = [lm[LM.NOSE], lm[LM.L_EAR], lm[LM.R_EAR]];
+    for (var i = 0; i < hp.length; i++) { if (ok(hp[i]) && vis(hp[i]) >= T.MIN_HEAD_VISIBILITY) { headY += hp[i].y; hn++; } }
+    headY = hn ? headY / hn : null;
+
+    var lh = lm[LM.L_HIP], rh = lm[LM.R_HIP], hx = null, hy = null, torso = null;
+    if (ok(lh) && ok(rh) && vis(lh) >= T.MIN_HIP_VISIBILITY && vis(rh) >= T.MIN_HIP_VISIBILITY && (lh.y + rh.y) / 2 <= 1.05) {
+      hx = (lh.x + rh.x) / 2; hy = (lh.y + rh.y) / 2;
+      torso = Math.sqrt((sx - hx) * (sx - hx) * aspect * aspect + (sy - hy) * (sy - hy));
+    }
+    var lk = lm[LM.L_KNEE], rk = lm[LM.R_KNEE], thigh = null;
+    if (hy !== null && ok(lk) && ok(rk) && vis(lk) >= T.MIN_KNEE_VISIBILITY && vis(rk) >= T.MIN_KNEE_VISIBILITY && (lk.y + rk.y) / 2 <= 1.0) {
+      thigh = (lk.y + rk.y) / 2 - hy;
+    }
+    var upper = Math.max(T.SHOULDER_TO_TORSO * sw, headY !== null ? T.HEAD_TO_TORSO * (sy - headY) : 0);
+    var size = torso !== null ? torso : upper;
+    if (!(size >= T.MIN_SIZE)) { return null; }
+    var close = sw > T.TOO_CLOSE_SHOULDER_WIDTH || sy > T.TOO_CLOSE_SHOULDER_Y;
+    return {
+      cx: sx, cy: sy, sx: sx, sy: sy, sw: sw, headY: headY, hx: hx, hy: hy, torso: torso, thigh: thigh, size: size, upper: upper,
+      close: close,                                     // too close / too low in the picture to start calibrating on
+      framing: close ? 'close' : (thigh !== null ? 'full' : 'upper'),   // 'full' = head to knees; 'upper' = legs not in the picture
+      shoulderDx: ls.x - rs.x                           // > 0 when facing an un-mirrored camera (hint only)
+    };
   }
 
   // ---------------------------------------------------------------------------------------------
   // Tracker: poses in, per-player moves out.
+  //
+  // Two layers. TRACKS follow every person in the picture (players and bystanders) from frame to frame.
+  // SLOTS are the players; each is tied to one track. Bystanders are tracks with no slot: never
+  // calibrated, never scored. Slots get their track either automatically (startCalibration: everyone
+  // stands still, order left to right) or by hand (startManual + assign: the parent taps a person).
   // ---------------------------------------------------------------------------------------------
   function createTracker(options) {
     options = options || {};
     var maxPlayers = options.maxPlayers || 3;
+    var aspect = options.aspect || DEFAULT_ASPECT;
     var mirroredInput = !!options.mirroredInput;
-    var cameraBehind = !!options.cameraBehind;
+    var view = options.view || (options.cameraBehind ? 'back' : 'front');     // 'front' | 'back' | 'side'
     var sign = 1;                                    // +1: player's left is towards larger raw x
-    function setSign() { sign = (mirroredInput ? -1 : 1) * (cameraBehind ? -1 : 1); }
+    function setSign() { sign = (mirroredInput ? -1 : 1) * (view === 'back' ? -1 : 1); }
     setSign();
     var flipOrder = !!options.flipOrder;
 
-    var slots = [];                                  // calibrated players, in player order
+    var tracks = [], nextTrackId = 1;
+    var slots = [];                                  // players, in player order
+    var mode = 'idle';                               // 'idle' | 'auto' | 'manual'
     var calib = { state: 'idle', expected: 0, startT: 0, frames: 0, seen: 0, cands: [] };
+    var events = [];                                 // things worth logging, handed out by update()
+    var now = 0;
 
-    function orderPoses(list) {
-      // Player order: left to right as the players face the TV = largest raw x first.
-      var dir = sign * (flipOrder ? -1 : 1);
-      return list.slice().sort(function (a, b) { return dir * (b.f.cx - a.f.cx); });
+    function note(type, slot, extra) {
+      var e = { t: now, type: type, slot: slot };
+      if (extra) { for (var k in extra) { e[k] = extra[k]; } }
+      events.push(e);
     }
 
+    function orderPoses(list) {
+      var f = flipOrder ? -1 : 1;
+      if (view === 'side') {                         // nearest to the camera first = biggest first
+        return list.slice().sort(function (a, b) { return f * (b.f.size - a.f.size); });
+      }
+      // Left to right as the players face the TV: largest raw x first for a camera in front, smallest for one behind.
+      return list.slice().sort(function (a, b) { return f * sign * (b.f.cx - a.f.cx); });
+    }
+
+    function freshState(sl) {
+      sl.armed = { jump: true, duck: true, left: true, right: true };
+      sl.since = { duck: null, left: null, right: null };
+    }
+    function newSlot(index) {
+      var sl = {
+        index: index,
+        state: 'unassigned',        // 'unassigned' | 'calibrating' | 'ok' | 'unsure' | 'lost'
+        trackId: null,
+        unsureWhy: '',
+        wasUnsure: false,           // state to go back to after being lost and found
+        cal: null,                  // stand-still collector while calibrating by hand
+        base: null,                 // standing pose: { cx, sy, headY, sw, hy, lean, torso, thigh, unit, unitFrom }
+        s: null,                    // smoothed current features
+        lastT: -Infinity,           // last time seen
+        lastC: null, lastSize: null,
+        settleUntil: -Infinity,
+        rebaseAt: null,             // set when the player comes back after a long absence
+        hist: [],
+        lastJumpT: -Infinity, lastDuckT: -Infinity,
+        visible: false, metrics: null, framing: null
+      };
+      freshState(sl);
+      return sl;
+    }
+
+    // ---- automatic: everybody stands still, slots are handed out in order ----
     function startCalibration(expectedCount) {
+      mode = 'auto';
       calib = { state: 'waiting', expected: Math.max(0, Math.min(maxPlayers, expectedCount || 0)), startT: 0, frames: 0, seen: 0, cands: [] };
       slots = [];
     }
-
-    function newSlot(index, base) {
-      return {
-        index: index,
-        base: base,                 // standing pose: { cx, sy, hy, lean, torso, thigh }
-        s: null,                    // smoothed current features
-        lastT: -Infinity,           // last time seen
-        lastC: { x: base.cx, y: (base.sy + base.hy) / 2 },
-        settleUntil: -Infinity,
-        rebaseAt: null,             // set when the player comes back after a long absence
-        hist: [],                   // { t, rise, sy, hy, cx, lean, torso, thigh }
-        armed: { jump: true, duck: true, left: true, right: true },
-        since: { duck: null, left: null, right: null },
-        lastJumpT: -Infinity,
-        visible: false,
-        metrics: null
-      };
+    // ---- by hand: n empty player slots; assign() ties a person to one ----
+    function startManual(n) {
+      mode = 'manual';
+      calib = { state: 'manual', expected: Math.max(1, Math.min(maxPlayers, n || 1)), startT: 0, frames: 0, seen: 0, cands: [] };
+      slots = [];
+      for (var i = 0; i < calib.expected; i++) { slots.push(newSlot(i)); }
+    }
+    function trackById(id) { for (var i = 0; i < tracks.length; i++) { if (tracks[i].id === id) { return tracks[i]; } } return null; }
+    function slotOfTrack(id) { for (var i = 0; i < slots.length; i++) { if (slots[i].trackId === id) { return slots[i]; } } return null; }
+    function clearSlot(sl, why) {
+      var idx = sl.index, fresh = newSlot(idx);
+      slots[idx] = fresh;
+      note('unassigned', idx, { reason: why });
+    }
+    // Tie the person with this track id to player slotIndex. slotIndex null = "not playing".
+    // A person can only be one player and a player only one person, so this moves things as needed.
+    function assign(trackId, slotIndex) {
+      var tr = trackById(trackId);
+      if (!tr) { return false; }
+      if (mode !== 'manual' && !slots.length) { startManual(calib.expected || maxPlayers); }
+      mode = 'manual'; calib.state = 'manual';
+      var old = slotOfTrack(trackId);
+      if (old && old.index === slotIndex) { return confirm(slotIndex) || true; }
+      if (old) { clearSlot(old, slotIndex === null ? 'not playing' : 'moved to another player'); }
+      if (slotIndex === null || slotIndex === undefined) { return true; }
+      if (!slots[slotIndex]) { return false; }
+      if (slots[slotIndex].state !== 'unassigned') { clearSlot(slots[slotIndex], 'someone else was picked'); }
+      var sl = slots[slotIndex];
+      sl.trackId = trackId; sl.state = 'calibrating'; sl.cal = null;
+      sl.lastT = tr.lastT; sl.lastC = { x: tr.c.x, y: tr.c.y }; sl.lastSize = tr.size;
+      note('assigned', slotIndex, { trackId: trackId, by: 'hand' });
+      return true;
+    }
+    // The parent says "yes, this is still them".
+    function confirm(slotIndex) {
+      var sl = slots[slotIndex];
+      if (!sl || sl.state !== 'unsure') { return false; }
+      sl.state = 'ok'; sl.unsureWhy = ''; sl.wasUnsure = false;
+      note('confirmed', slotIndex, { trackId: sl.trackId });
+      return true;
+    }
+    function markUnsure(sl, why) {
+      if (sl.state !== 'ok') { return; }
+      sl.state = 'unsure'; sl.unsureWhy = why;
+      note('unsure', sl.index, { trackId: sl.trackId, reason: why });
     }
 
-    function calibrationStep(t, valid) {
-      var list = orderPoses(valid).slice(0, maxPlayers);
+    // The size reference from one set of features, taken the same way as at calibration.
+    function unitOf(f, from) {
+      if (from === 'torso') { return f.torso; }
+      return Math.max(T.SHOULDER_TO_TORSO * f.sw, (f.headY !== null && f.headY !== undefined) ? T.HEAD_TO_TORSO * (f.sy - f.headY) : 0);
+    }
+
+    // ---- stand-still collector (one person) ----
+    function newCand(f) {
+      return { anchor: { cx: f.cx, sy: f.sy, size: f.size }, n: 0, cx: [], sy: [], headY: [], sw: [], upper: [], hy: [], lean: [], torso: [], thigh: [], dx: [] };
+    }
+    function candStill(c, f) {
+      var tol = T.CALIB_STILL_TOL * c.anchor.size;
+      if (f.close) { return false; }                 // too close to the camera: step back first
+      return Math.abs(f.cx - c.anchor.cx) * aspect <= tol && Math.abs(f.sy - c.anchor.sy) <= tol;
+    }
+    function candAdd(c, f) {
+      c.n++; c.cx.push(f.cx); c.sy.push(f.sy); c.sw.push(f.sw); c.upper.push(f.upper); c.dx.push(f.shoulderDx);
+      if (f.headY !== null) { c.headY.push(f.headY); }
+      if (f.torso !== null) { c.torso.push(f.torso); c.hy.push(f.hy); c.lean.push(f.sx - f.hx); }
+      if (f.thigh !== null) { c.thigh.push(f.thigh); }
+    }
+    function candBase(c) {
+      var hips = c.torso.length >= c.n * T.HIPS_SEEN_SHARE;
+      var head = c.headY.length >= c.n * 0.5;
+      var base = {
+        cx: median(c.cx), sy: median(c.sy), sw: median(c.sw),
+        headY: head ? median(c.headY) : null,
+        hy: hips ? median(c.hy) : null, lean: hips ? median(c.lean) : null, torso: hips ? median(c.torso) : null,
+        thigh: (hips && c.thigh.length >= c.n * T.HIPS_SEEN_SHARE) ? median(c.thigh) : null
+      };
+      base.unitFrom = hips ? 'torso' : 'upper';        // 'upper' = estimated from shoulder width and head height
+      base.unit = hips ? base.torso : median(c.upper);
+      base.framing = base.thigh !== null ? 'full' : 'upper';
+      // shoulders the wrong way round: back to camera or mirrored feed (a hint only; labels are not trusted from behind or the side)
+      base.facingAway = view === 'front' && sign * median(c.dx) * aspect < -0.25 * base.unit;
+      return base;
+    }
+    function becomeReady(sl, base, t) {
+      sl.base = base; sl.state = 'ok'; sl.cal = null; sl.s = null; sl.hist = [];
+      sl.lastT = t; sl.lastC = { x: base.cx, y: base.sy }; sl.lastSize = base.unit;
+      sl.settleUntil = -Infinity; sl.rebaseAt = null;
+      freshState(sl);
+      note('calibrated', sl.index, { trackId: sl.trackId, framing: base.framing, sizeFrom: base.unitFrom });
+    }
+
+    function resetCalib() { calib.state = 'waiting'; calib.cands = []; calib.frames = 0; calib.startT = 0; }
+
+    function groupCalibrationStep(t, valid) {
+      var pool = valid;
+      if (calib.expected && valid.length > calib.expected) {     // more people than players: the biggest (nearest) ones are the players
+        pool = valid.slice().sort(function (a, b) { return b.f.size - a.f.size; }).slice(0, calib.expected);
+      }
+      var list = orderPoses(pool).slice(0, maxPlayers);
+      if (view === 'side' && calib.cands.length === list.length && list.length > 1) {
+        // from the side the order is by size, and people of similar size would keep swapping places while
+        // standing still: keep each person with the candidate they started as (nearest centre)
+        var rest = list.slice(), kept2 = [];
+        for (var c = 0; c < calib.cands.length; c++) {
+          var bi = 0;
+          for (var r = 1; r < rest.length; r++) {
+            if (Math.abs(rest[r].f.cx - calib.cands[c].anchor.cx) < Math.abs(rest[bi].f.cx - calib.cands[c].anchor.cx)) { bi = r; }
+          }
+          kept2.push(rest.splice(bi, 1)[0]);
+        }
+        list = kept2;
+      }
       calib.seen = list.length;
       var wanted = calib.expected || list.length;
-      if (!list.length || list.length !== wanted || (calib.cands.length && calib.cands.length !== list.length)) {
-        calib.state = 'waiting'; calib.cands = []; calib.frames = 0; calib.startT = 0;
-        return;
-      }
-      var i, c, f;
+      if (!list.length || list.length !== wanted || (calib.cands.length && calib.cands.length !== list.length)) { resetCalib(); return; }
+      var i;
       if (!calib.cands.length) {
         calib.startT = t; calib.frames = 0;
-        for (i = 0; i < list.length; i++) {
-          f = list[i].f;
-          calib.cands.push({ anchor: copyFeat(f), n: 0, cx: 0, sy: 0, hy: 0, lean: 0, torso: 0, thigh: 0, thighN: 0, dx: 0 });
-        }
+        for (i = 0; i < list.length; i++) { if (list[i].f.close) { resetCalib(); return; } calib.cands.push(newCand(list[i].f)); }
       }
-      for (i = 0; i < list.length; i++) {
-        f = list[i].f; c = calib.cands[i];
-        var tol = T.CALIB_STILL_TOL * c.anchor.torso;
-        if (Math.abs(f.cx - c.anchor.cx) > tol || Math.abs(f.sy - c.anchor.sy) > tol || Math.abs(f.hy - c.anchor.hy) > tol) {
-          calib.state = 'waiting'; calib.cands = []; calib.frames = 0; calib.startT = 0;   // somebody moved: start again
-          return;
-        }
-      }
-      for (i = 0; i < list.length; i++) {
-        f = list[i].f; c = calib.cands[i];
-        c.n++; c.cx += f.cx; c.sy += f.sy; c.hy += f.hy; c.lean += (f.sx - f.hx); c.torso += f.torso; c.dx += f.shoulderDx;
-        if (f.thigh !== null) { c.thigh += f.thigh; c.thighN++; }
-      }
+      for (i = 0; i < list.length; i++) { if (!candStill(calib.cands[i], list[i].f)) { resetCalib(); return; } }   // somebody moved: start again
+      for (i = 0; i < list.length; i++) { candAdd(calib.cands[i], list[i].f); }
       calib.frames++;
       calib.state = 'collecting';
       if (t - calib.startT >= T.CALIB_MS && calib.frames >= T.CALIB_MIN_FRAMES) {
         slots = [];
         for (i = 0; i < calib.cands.length; i++) {
-          c = calib.cands[i];
-          var base = {
-            cx: c.cx / c.n, sy: c.sy / c.n, hy: c.hy / c.n, lean: c.lean / c.n, torso: c.torso / c.n,
-            thigh: c.thighN >= c.n / 2 ? c.thigh / c.thighN : null,
-            // shoulders the wrong way round: back to camera or mirrored feed (a hint only; labels are not trusted from behind)
-            facingAway: !cameraBehind && sign * (c.dx / c.n) < -0.25 * (c.torso / c.n)
-          };
-          var slot = newSlot(i, base);
-          slot.lastT = t;
-          slots.push(slot);
+          var sl = newSlot(i);
+          sl.trackId = list[i].trackId;
+          slots.push(sl);
+          note('assigned', i, { trackId: sl.trackId, by: 'auto' });
+          becomeReady(sl, candBase(calib.cands[i]), t);
         }
         calib.state = 'done';
       }
     }
 
-    function assign(t, valid) {
-      // Greedy nearest-centre matching, closest pairs first.
+    // ---- layer 1: follow every person ----
+    function followTracks(t, valid) {
       var pairs = [], i, j;
-      for (i = 0; i < slots.length; i++) {
-        var sl = slots[i];
-        var lostMs = isFinite(sl.lastT) ? Math.max(0, t - sl.lastT) : 0;
-        var limit = lostMs >= T.LOST_FREE_MS ? Infinity : T.MATCH_MAX + T.MATCH_GROW_PER_S * lostMs / 1000;
+      for (i = 0; i < tracks.length; i++) {
+        var tr = tracks[i];
+        tr.matched = false; tr.poseIndex = -1; tr.f = null;
+        var limit = T.MATCH_MAX + T.MATCH_GROW_PER_S * Math.max(0, t - tr.lastT) / 1000;
         for (j = 0; j < valid.length; j++) {
           var f = valid[j].f;
-          var dx = f.cx - sl.lastC.x, dy = f.cy - sl.lastC.y;
-          var d = Math.sqrt(dx * dx + dy * dy) / sl.base.torso;
+          var ratio = f.size / tr.size;
+          if (ratio > T.MATCH_SIZE_RATIO || ratio < 1 / T.MATCH_SIZE_RATIO) { continue; }
+          var dx = (f.cx - tr.c.x) * aspect, dy = f.cy - tr.c.y;
+          var d = Math.sqrt(dx * dx + dy * dy) / tr.size;
           if (d <= limit) { pairs.push({ d: d, i: i, j: j }); }
         }
       }
       pairs.sort(function (a, b) { return a.d - b.d; });
-      var slotTaken = {}, poseTaken = {}, out = {};
+      var taken = {};
       for (i = 0; i < pairs.length; i++) {
-        var p = pairs[i];
-        if (slotTaken[p.i] || poseTaken[p.j]) { continue; }
-        slotTaken[p.i] = true; poseTaken[p.j] = true;
-        out[p.i] = valid[p.j];
+        var p = pairs[i], t2 = tracks[p.i];
+        if (t2.matched || taken[p.j]) { continue; }
+        taken[p.j] = true;
+        var v = valid[p.j];
+        t2.matched = true; t2.poseIndex = v.poseIndex; t2.f = v.f;
+        t2.c = { x: v.f.cx, y: v.f.cy }; t2.lastT = t;
+        t2.size += (v.f.size - t2.size) * 0.2;
+        v.trackId = t2.id;
       }
-      return out;
+      for (j = 0; j < valid.length; j++) {
+        if (taken[j]) { continue; }
+        var nv = valid[j];
+        var nt = { id: nextTrackId++, c: { x: nv.f.cx, y: nv.f.cy }, size: nv.f.size, lastT: t, bornT: t, matched: true, poseIndex: nv.poseIndex, f: nv.f };
+        tracks.push(nt);
+        nv.trackId = nt.id;
+      }
+      tracks = tracks.filter(function (x) { return t - x.lastT <= T.TRACK_KEEP_MS; });
     }
 
     function maxSpeed(hist, t) {
-      // Peak upward speed of the shoulders (torso lengths per second) over the recent past.
+      // Peak upward speed of the shoulders (units per second) over the recent past.
       var best = 0, k = 0;
       for (var i = 0; i < hist.length; i++) {
         var a = hist[i];
@@ -267,32 +444,44 @@ var RunPlayDetect = (function () {
       return best;
     }
 
+    function meanOf(list, key) {
+      var n = 0, sum = 0;
+      for (var i = 0; i < list.length; i++) { if (list[i][key] !== null && list[i][key] !== undefined) { sum += list[i][key]; n++; } }
+      return (n && n >= list.length / 2) ? sum / n : null;
+    }
+    // Take the mean of some history as the new standing pose.
+    function setBase(sl, list) {
+      var b = sl.base;
+      var v = meanOf(list, 'sy'); if (v !== null) { b.sy = v; }
+      v = meanOf(list, 'cx'); if (v !== null) { b.cx = v; }
+      v = meanOf(list, 'headY'); if (v !== null && b.headY !== null) { b.headY = v; }
+      v = meanOf(list, 'unit'); if (v !== null && v >= T.MIN_SIZE) { b.unit = v; }
+      v = meanOf(list, 'sw'); if (v !== null) { b.sw = v; }
+      if (b.torso !== null) {
+        v = meanOf(list, 'torso'); if (v !== null) { b.torso = v; }
+        v = meanOf(list, 'lean'); if (v !== null) { b.lean = v; }
+        v = meanOf(list, 'hy'); if (v !== null) { b.hy = v; }
+      }
+      if (b.thigh !== null) { v = meanOf(list, 'thigh'); if (v !== null) { b.thigh = v; } }
+      freshState(sl);
+    }
+
     function rebaseIfSettled(sl, t) {
-      var h = sl.hist, n = 0, first = null;
-      var lo = { sy: Infinity, hy: Infinity, cx: Infinity, lean: Infinity }, hi = { sy: -Infinity, hy: -Infinity, cx: -Infinity, lean: -Infinity };
-      var sum = { sy: 0, hy: 0, cx: 0, lean: 0, torso: 0, thigh: 0, thighN: 0 };
+      var h = sl.hist, list = [], first = null;
+      var lo = { sy: Infinity, cx: Infinity }, hi = { sy: -Infinity, cx: -Infinity };
       for (var i = h.length - 1; i >= 0; i--) {
         var e = h[i];
         if (e.t < t - T.REBASE_STILL_MS) { first = e; break; }
-        n++;
+        list.push(e);
         lo.sy = Math.min(lo.sy, e.sy); hi.sy = Math.max(hi.sy, e.sy);
-        lo.hy = Math.min(lo.hy, e.hy); hi.hy = Math.max(hi.hy, e.hy);
         lo.cx = Math.min(lo.cx, e.cx); hi.cx = Math.max(hi.cx, e.cx);
-        lo.lean = Math.min(lo.lean, e.lean); hi.lean = Math.max(hi.lean, e.lean);
-        sum.sy += e.sy; sum.hy += e.hy; sum.cx += e.cx; sum.lean += e.lean; sum.torso += e.torso;
-        if (e.thigh !== null) { sum.thigh += e.thigh; sum.thighN++; }
       }
-      if (!first || n < T.REBASE_MIN_FRAMES) { return false; }   // need history covering the whole period
-      var squashed = (sum.torso / n) <= T.DUCK_TORSO_SQUASH * sl.base.torso ||
-                     (sl.base.thigh && sum.thighN >= n / 2 && (sum.thigh / sum.thighN) <= T.DUCK_THIGH_SQUASH * sl.base.thigh);
-      if (squashed) { return false; }                             // crouching or sitting is not a new standing pose
-      var tol = T.REBASE_TOL * sl.base.torso;
-      if (hi.sy - lo.sy > tol || hi.hy - lo.hy > tol || hi.cx - lo.cx > tol || hi.lean - lo.lean > tol) { return false; }
-      sl.base.sy = sum.sy / n; sl.base.hy = sum.hy / n; sl.base.cx = sum.cx / n; sl.base.lean = sum.lean / n;
-      sl.base.torso = sum.torso / n;
-      if (sum.thighN >= n / 2) { sl.base.thigh = sum.thigh / sum.thighN; }
-      sl.armed = { jump: true, duck: true, left: true, right: true };
-      sl.since = { duck: null, left: null, right: null };
+      if (!first || list.length < T.REBASE_MIN_FRAMES) { return false; }   // need history covering the whole period
+      var b = sl.base, tol = T.REBASE_TOL * b.unit;
+      if (hi.sy - lo.sy > tol || (hi.cx - lo.cx) * aspect > tol) { return false; }
+      var torso = b.torso !== null ? meanOf(list, 'torso') : null, thigh = b.thigh !== null ? meanOf(list, 'thigh') : null;
+      if ((torso !== null && torso <= T.REBASE_TORSO_SQUASH * b.torso) || (thigh !== null && thigh <= T.REBASE_THIGH_SQUASH * b.thigh)) { return false; }
+      setBase(sl, list);
       return true;
     }
 
@@ -302,11 +491,16 @@ var RunPlayDetect = (function () {
       return t - sl.since[key] >= holdMs;
     }
 
+    var SMOOTH_KEYS = ['cx', 'cy', 'sx', 'sy', 'sw', 'headY', 'hx', 'hy', 'torso', 'thigh'];
+
+    // ---- layer 2: one calibrated player, one frame ----
     function stepSlot(sl, f, t, out) {
       var gap = t - sl.lastT;
       var fresh = !sl.s || gap > T.GAP_RESET_MS;
+      var k, key;
       if (fresh) {
-        sl.s = copyFeat(f);
+        sl.s = {};
+        for (k = 0; k < SMOOTH_KEYS.length; k++) { sl.s[SMOOTH_KEYS[k]] = f[SMOOTH_KEYS[k]]; }
         sl.hist = [];
         sl.since = { duck: null, left: null, right: null };
         if (isFinite(sl.lastT) && gap > T.GAP_RESET_MS) { sl.settleUntil = t + T.SETTLE_MS; }
@@ -316,131 +510,254 @@ var RunPlayDetect = (function () {
         }
       } else {
         var a = 1 - Math.exp(-Math.max(1, gap) / T.SMOOTH_MS);
-        var s = sl.s, keys = ['cx', 'cy', 'sx', 'sy', 'hx', 'hy', 'torso'];
-        for (var k = 0; k < keys.length; k++) { s[keys[k]] += (f[keys[k]] - s[keys[k]]) * a; }
-        s.thigh = (f.thigh === null) ? null : (s.thigh === null ? f.thigh : s.thigh + (f.thigh - s.thigh) * a);
+        for (k = 0; k < SMOOTH_KEYS.length; k++) {
+          key = SMOOTH_KEYS[k];
+          if (f[key] === null) { sl.s[key] = null; }                          // optional part not seen in this frame
+          else if (sl.s[key] === null || sl.s[key] === undefined) { sl.s[key] = f[key]; }
+          else { sl.s[key] += (f[key] - sl.s[key]) * a; }
+        }
       }
       sl.lastT = t;
       sl.lastC = { x: f.cx, y: f.cy };
+      sl.lastSize = f.size;
       sl.visible = true;
+      sl.framing = f.framing;
 
-      var b = sl.base, cur = sl.s;
-      var rise = (b.sy - cur.sy) / b.torso;
-      var hipRise = (b.hy - cur.hy) / b.torso;
-      var shift = sign * (cur.cx - b.cx) / b.torso;
-      var lean = cur.sx - cur.hx;
-      var tilt = sign * (lean - b.lean) / b.torso;
-      var torsoRatio = cur.torso / b.torso;
-      var thighRatio = (cur.thigh !== null && b.thigh !== null && b.thigh > 0) ? cur.thigh / b.thigh : null;
+      var b = sl.base, cur = sl.s, U = b.unit;
+      var rise = (b.sy - cur.sy) / U;
+      var headRise = (b.headY !== null && cur.headY !== null) ? (b.headY - cur.headY) / U : null;
+      var hipRise = (b.hy !== null && cur.hy !== null) ? (b.hy - cur.hy) / U : null;
+      var shift = sign * (cur.cx - b.cx) * aspect / U;
+      var lean = cur.hx !== null ? (cur.sx - cur.hx) : null;
+      var tilt = (b.lean !== null && lean !== null) ? sign * (lean - b.lean) * aspect / U : null;
+      var torsoRatio = (b.torso !== null && cur.torso !== null) ? cur.torso / b.torso : null;
+      var unitNow = unitOf(cur, b.unitFrom);
 
-      sl.hist.push({ t: t, rise: rise, sy: cur.sy, hy: cur.hy, cx: cur.cx, lean: lean, torso: cur.torso, thigh: cur.thigh });
+      sl.hist.push({ t: t, rise: rise, sy: cur.sy, cx: cur.cx, headY: cur.headY, hy: cur.hy, lean: lean, torso: cur.torso, thigh: cur.thigh, sw: cur.sw, unit: unitNow });
       while (sl.hist.length && sl.hist[0].t < t - T.HISTORY_MS) { sl.hist.shift(); }
       var speed = maxSpeed(sl.hist, t);
 
-      sl.metrics = { rise: rise, hipRise: hipRise, shift: shift, tilt: tilt, torsoRatio: torsoRatio, thighRatio: thighRatio, upSpeed: speed };
+      sl.metrics = { rise: rise, headRise: headRise, hipRise: hipRise, shift: shift, tilt: tilt, torsoRatio: torsoRatio, upSpeed: speed, unit: U, unitFrom: b.unitFrom };
 
       if (sl.rebaseAt !== null && t >= sl.rebaseAt) {
         // Back after a long absence: whatever they have been doing since they came back is the new standing pose.
-        var m = { sy: 0, hy: 0, cx: 0, lean: 0, torso: 0 }, hn = sl.hist.length;
-        for (var q = 0; q < hn; q++) {
-          m.sy += sl.hist[q].sy; m.hy += sl.hist[q].hy; m.cx += sl.hist[q].cx; m.lean += sl.hist[q].lean; m.torso += sl.hist[q].torso;
-        }
-        b.sy = m.sy / hn; b.hy = m.hy / hn; b.cx = m.cx / hn; b.lean = m.lean / hn; b.torso = m.torso / hn;
-        if (cur.thigh !== null) { b.thigh = cur.thigh; }
+        setBase(sl, sl.hist);
         sl.rebaseAt = null;
         sl.hist = [];
-        sl.armed = { jump: true, duck: true, left: true, right: true };
-        sl.since = { duck: null, left: null, right: null };
         return;
       }
       if (t < sl.settleUntil) { return; }
 
       var R = T.REARM_FRACTION;
-      function fire(move, strength) {
+      function fire(move, strength, extra) {
         sl.armed[move] = false;
-        out.push({ t: t, slot: sl.index, move: move, strength: Math.round(strength * 100) / 100 });
+        var d = { t: t, slot: sl.index, move: move, strength: Math.round(strength * 100) / 100 };
+        if (sl.state === 'unsure') { d.unsure = true; }
+        if (extra) { for (var x in extra) { d[x] = extra[x]; } }
+        out.push(d);
       }
 
-      // jump
-      if (sl.armed.jump && rise >= T.JUMP_RISE && hipRise >= T.JUMP_HIP_RISE && speed >= T.JUMP_MIN_SPEED) {
+      // jump: shoulders and head up, fast
+      if (sl.armed.jump && rise >= T.JUMP_RISE && (headRise === null || headRise >= T.JUMP_HEAD_RISE) && speed >= T.JUMP_MIN_SPEED) {
+        var windUp = (t - sl.lastDuckT) <= T.JUMP_CANCELS_DUCK_MS;
         sl.lastJumpT = t;
+        sl.lastDuckT = -Infinity;
         sl.since.duck = null;
-        fire('jump', rise);
+        fire('jump', rise, windUp ? { cancels: 'duck' } : null);      // the "duck" just before was the wind-up
       } else if (!sl.armed.jump && rise < T.JUMP_RISE * R) {
         sl.armed.jump = true;
       }
 
-      // duck
+      // duck: shoulders and head down, and staying down
       var drop = -rise;
-      var folded = (-hipRise) >= T.DUCK_HIP_DROP || torsoRatio <= T.DUCK_TORSO_SQUASH ||
-                   (thighRatio !== null && thighRatio <= T.DUCK_THIGH_SQUASH);
-      var duckCond = drop >= T.DUCK_DROP && folded && (t - sl.lastJumpT) > T.POST_JUMP_GUARD_MS;
+      var duckCond = drop >= T.DUCK_DROP && (headRise === null || -headRise >= T.DUCK_HEAD_DROP) && (t - sl.lastJumpT) > T.POST_JUMP_GUARD_MS;
       var duckHeld = held(sl, 'duck', duckCond, t, T.DUCK_HOLD_MS);
-      if (sl.armed.duck && duckHeld) { fire('duck', drop); }
+      if (sl.armed.duck && duckHeld) { sl.lastDuckT = t; fire('duck', drop); }
       else if (!sl.armed.duck && drop < T.DUCK_DROP * R) { sl.armed.duck = true; }
 
-      // left / right
-      var leftCond = shift >= T.LEAN_SHIFT || tilt >= T.LEAN_TILT;
-      var rightCond = shift <= -T.LEAN_SHIFT || tilt <= -T.LEAN_TILT;
-      var leftHeld = held(sl, 'left', leftCond && !rightCond, t, T.LEAN_HOLD_MS);
-      var rightHeld = held(sl, 'right', rightCond && !leftCond, t, T.LEAN_HOLD_MS);
-      var centred = Math.abs(shift) < T.LEAN_SHIFT * R && Math.abs(tilt) < T.LEAN_TILT * R;
-      if (sl.armed.left && leftHeld) { fire('left', Math.max(shift / T.LEAN_SHIFT, tilt / T.LEAN_TILT)); }
-      if (sl.armed.right && rightHeld) { fire('right', Math.max(-shift / T.LEAN_SHIFT, -tilt / T.LEAN_TILT)); }
-      if (centred) { sl.armed.left = true; sl.armed.right = true; }
+      // left / right (not from the side: a lean towards or away from the camera cannot be seen)
+      if (view !== 'side') {
+        var tl = tilt === null ? 0 : tilt;
+        var leftCond = shift >= T.LEAN_SHIFT || tl >= T.LEAN_TILT;
+        var rightCond = shift <= -T.LEAN_SHIFT || tl <= -T.LEAN_TILT;
+        var leftHeld = held(sl, 'left', leftCond && !rightCond, t, T.LEAN_HOLD_MS);
+        var rightHeld = held(sl, 'right', rightCond && !leftCond, t, T.LEAN_HOLD_MS);
+        var centred = Math.abs(shift) < T.LEAN_SHIFT * R && Math.abs(tl) < T.LEAN_TILT * R;
+        if (sl.armed.left && leftHeld) { fire('left', Math.max(shift / T.LEAN_SHIFT, tl / T.LEAN_TILT)); }
+        if (sl.armed.right && rightHeld) { fire('right', Math.max(-shift / T.LEAN_SHIFT, -tl / T.LEAN_TILT)); }
+        if (centred) { sl.armed.left = true; sl.armed.right = true; }
+      }
 
       // baseline: creep while quiet, or jump to a new standing place after standing still there
-      var quiet = Math.abs(rise) < T.QUIET_RISE && Math.abs(hipRise) < T.QUIET_RISE &&
-                  Math.abs(shift) < T.QUIET_SHIFT && Math.abs(tilt) < T.QUIET_TILT;
+      var quiet = Math.abs(rise) < T.QUIET_RISE && (headRise === null || Math.abs(headRise) < T.QUIET_RISE * 1.5) &&
+                  (view === 'side' || (Math.abs(shift) < T.QUIET_SHIFT && (tilt === null || Math.abs(tilt) < T.QUIET_TILT)));
       if (quiet && !fresh) {
         var g = 1 - Math.exp(-Math.max(1, gap) / T.BASE_ADAPT_MS);
-        b.sy += (cur.sy - b.sy) * g; b.hy += (cur.hy - b.hy) * g; b.cx += (cur.cx - b.cx) * g;
-        b.lean += (lean - b.lean) * g; b.torso += (cur.torso - b.torso) * g;
-        if (cur.thigh !== null && b.thigh !== null) { b.thigh += (cur.thigh - b.thigh) * g; }
+        b.sy += (cur.sy - b.sy) * g; b.cx += (cur.cx - b.cx) * g; b.sw += (cur.sw - b.sw) * g;
+        if (b.headY !== null && cur.headY !== null) { b.headY += (cur.headY - b.headY) * g; }
+        if (unitNow !== null && unitNow >= T.MIN_SIZE) { b.unit += (unitNow - b.unit) * g; }
+        if (b.torso !== null && cur.torso !== null) { b.torso += (cur.torso - b.torso) * g; b.hy += (cur.hy - b.hy) * g; b.lean += (lean - b.lean) * g; }
+        if (b.thigh !== null && cur.thigh !== null) { b.thigh += (cur.thigh - b.thigh) * g; }
       } else if (!quiet) {
         rebaseIfSettled(sl, t);
       }
     }
 
-    // Feed one frame. Returns { people, detections, calibration }.
+    // A player whose person has gone: look for them among people who ARRIVED after they left.
+    // Somebody who was already in the picture (a bystander) is never taken.
+    function tryReacquire(sl, t) {
+      var lostFor = t - sl.lastT;
+      var unit = (sl.base && sl.base.unit) || sl.lastSize;
+      var near = [], far = [], old = [];
+      for (var i = 0; i < tracks.length; i++) {
+        var tr = tracks[i];
+        if (!tr.matched || slotOfTrack(tr.id)) { continue; }
+        if (tr.bornT <= sl.lastT) {                    // was already in the picture when they left: a bystander
+          old.push({ tr: tr, d: Math.abs(tr.c.x - sl.lastC.x), sameSize: false });
+          continue;
+        }
+        var ratio = tr.size / sl.lastSize;
+        var sameSize = ratio <= T.REACQUIRE_SIZE_RATIO && ratio >= 1 / T.REACQUIRE_SIZE_RATIO;
+        var dx = (tr.c.x - sl.lastC.x) * aspect, dy = tr.c.y - sl.lastC.y;
+        var d = Math.sqrt(dx * dx + dy * dy) / unit;
+        var item = { tr: tr, d: d, sameSize: sameSize };
+        if (sameSize && d <= T.REACQUIRE_MAX) { near.push(item); } else { far.push(item); }
+      }
+      near.sort(function (a, b) { return a.d - b.d; });
+      far.sort(function (a, b) { return a.d - b.d; });
+      old.sort(function (a, b) { return a.d - b.d; });
+      var pick = null, why = '';
+      if (near.length && lostFor <= T.HOLD_GRACE_MS) {
+        pick = near[0];
+        if (near.length > 1) { why = 'two people appeared where they were'; }
+      } else if (mode === 'auto') {
+        // nobody is tapping: after a while take the nearest person who is not a player, wherever they are
+        if (near.length) { pick = near[0]; }
+        else if (lostFor >= T.LOST_FREE_MS) {
+          if (far.length) { pick = far[0]; }
+          else if (old.length) { pick = old[0]; }
+        }
+      } else if (lostFor > T.HOLD_GRACE_MS) {
+        // by hand: someone the same size turning up later might be them, but it needs a tap to count
+        var cands = near.concat(far.filter(function (x) { return x.sameSize; }));
+        if (cands.length) { pick = cands[0]; why = 'came back after a long time'; }
+      }
+      if (!pick) { return false; }
+      sl.trackId = pick.tr.id;
+      sl.state = sl.base ? 'ok' : 'calibrating';
+      note('reacquired', sl.index, { trackId: sl.trackId, lostMs: Math.round(lostFor), distance: Math.round(pick.d * 100) / 100 });
+      if (sl.wasUnsure) { sl.state = 'ok'; markUnsure(sl, sl.unsureWhy || 'unsure before they left'); }
+      else if (why) { markUnsure(sl, why); }
+      return true;
+    }
+
+    // Feed one frame. Returns { people, tracks, detections, events, calibration, validPoses }.
     function update(t, poses) {
-      var valid = [], i;
+      var valid = [], i, biggest = 0;
+      now = t;
       poses = poses || [];
       for (i = 0; i < poses.length; i++) {
-        var f = features(poses[i]);
-        if (f) { valid.push({ f: f, poseIndex: i }); }
+        var f = features(poses[i], aspect, view === 'side');
+        if (f) { valid.push({ f: f, poseIndex: i, trackId: null }); biggest = Math.max(biggest, f.size); }
       }
+      // figures much smaller than the biggest person are background (the TV picture, a poster)
+      valid = valid.filter(function (v) { return v.f.size >= biggest * T.BACKGROUND_SIZE_RATIO; });
+      // the model sometimes reports one person twice: keep the bigger of two poses on the same spot
+      valid.sort(function (a, b) { return b.f.size - a.f.size; });
+      var kept = [];
+      for (i = 0; i < valid.length; i++) {
+        var dup = false;
+        for (var q = 0; q < kept.length; q++) {
+          var ddx = (valid[i].f.cx - kept[q].f.cx) * aspect, ddy = valid[i].f.cy - kept[q].f.cy;
+          if (Math.sqrt(ddx * ddx + ddy * ddy) < T.DUPLICATE_DIST * kept[q].f.size) { dup = true; break; }
+        }
+        if (!dup) { kept.push(valid[i]); }
+      }
+      valid = kept;
+      followTracks(t, valid);
+
       var detections = [];
       var people = [];
 
-      if (calib.state === 'waiting' || calib.state === 'collecting') {
-        calibrationStep(t, valid);
-        var ordered = orderPoses(valid).slice(0, maxPlayers);
-        for (i = 0; i < ordered.length; i++) {
-          people.push({ slot: i, poseIndex: ordered[i].poseIndex, visible: true, calibrating: true, metrics: null });
-        }
-      } else if (slots.length) {
-        var match = assign(t, valid);
-        for (i = 0; i < slots.length; i++) {
-          var sl = slots[i];
-          if (match[i]) {
-            stepSlot(sl, match[i].f, t, detections);
-            people.push({ slot: i, poseIndex: match[i].poseIndex, visible: true, calibrating: false, metrics: sl.metrics, facingAway: !!sl.base.facingAway });
-          } else {
-            sl.visible = false;
-            people.push({ slot: i, poseIndex: -1, visible: false, calibrating: false, metrics: null, lostMs: isFinite(sl.lastT) ? t - sl.lastT : null });
+      if (mode === 'auto' && (calib.state === 'waiting' || calib.state === 'collecting')) {
+        groupCalibrationStep(t, valid);
+        if (calib.state !== 'done') {
+          var ordered = orderPoses(valid).slice(0, maxPlayers);
+          for (i = 0; i < ordered.length; i++) {
+            people.push({ slot: i, state: 'calibrating', trackId: ordered[i].trackId, poseIndex: ordered[i].poseIndex, visible: true, calibrating: true,
+              progress: calib.state === 'collecting' ? Math.min(1, (t - calib.startT) / T.CALIB_MS) : 0, metrics: null, framing: ordered[i].f.framing });
           }
         }
       }
+      if (slots.length && !people.length) {
+        // people who have come too close to each other may have swapped places
+        for (i = 0; i < tracks.length; i++) {
+          for (var j = i + 1; j < tracks.length; j++) {
+            var a = tracks[i], b = tracks[j];
+            if (!a.matched || !b.matched) { continue; }
+            var sa = slotOfTrack(a.id), sb = slotOfTrack(b.id);
+            if (!sa && !sb) { continue; }
+            var dx = (a.c.x - b.c.x) * aspect, dy = a.c.y - b.c.y;
+            if (Math.sqrt(dx * dx + dy * dy) / Math.max(a.size, b.size) < T.CROSS_DIST) {
+              if (sa) { markUnsure(sa, sb ? 'crossed with another player' : 'someone walked right past'); }
+              if (sb) { markUnsure(sb, sa ? 'crossed with another player' : 'someone walked right past'); }
+            }
+          }
+        }
+        for (i = 0; i < slots.length; i++) {
+          var sl = slots[i];
+          var tr = sl.trackId !== null ? trackById(sl.trackId) : null;
+          if (sl.trackId !== null && !tr) {                       // their track has gone
+            sl.wasUnsure = sl.state === 'unsure';
+            sl.trackId = null;
+            if (sl.state !== 'unassigned') { sl.state = 'lost'; note('lost', i, {}); }
+          }
+          if (sl.state === 'lost' && tryReacquire(sl, t)) { tr = trackById(sl.trackId); }
+          sl.visible = false;
+          var entry = { slot: i, state: sl.state, trackId: sl.trackId, poseIndex: -1, visible: false, calibrating: sl.state === 'calibrating',
+            progress: 0, metrics: null, framing: null, body: sl.base ? sl.base.unitFrom : null, unsure: sl.state === 'unsure', unsureWhy: sl.unsureWhy || '',
+            facingAway: !!(sl.base && sl.base.facingAway), lostMs: (sl.state === 'lost' && isFinite(sl.lastT)) ? t - sl.lastT : null };
+          if (tr && tr.matched) {
+            entry.poseIndex = tr.poseIndex; entry.visible = true; entry.framing = tr.f.framing;
+            if (sl.state === 'calibrating') {
+              if (!sl.cal || !candStill(sl.cal.c, tr.f)) { sl.cal = { c: newCand(tr.f), startT: t }; }
+              candAdd(sl.cal.c, tr.f);
+              sl.lastT = t; sl.lastC = { x: tr.f.cx, y: tr.f.cy }; sl.lastSize = tr.f.size;
+              entry.progress = Math.min(1, (t - sl.cal.startT) / T.CALIB_MS);
+              if (t - sl.cal.startT >= T.CALIB_MS && sl.cal.c.n >= T.CALIB_MIN_FRAMES) {
+                becomeReady(sl, candBase(sl.cal.c), t);
+                entry.state = 'ok'; entry.calibrating = false; entry.body = sl.base.unitFrom;
+              }
+            } else if (sl.base) {
+              stepSlot(sl, tr.f, t, detections);
+              entry.metrics = sl.metrics;
+            }
+          }
+          people.push(entry);
+        }
+      }
 
+      var trackList = [];
+      for (i = 0; i < tracks.length; i++) {
+        if (!tracks[i].matched) { continue; }
+        var owner = slotOfTrack(tracks[i].id);
+        trackList.push({ id: tracks[i].id, poseIndex: tracks[i].poseIndex, slot: owner ? owner.index : null, framing: tracks[i].f.framing,
+          cx: tracks[i].c.x, cy: tracks[i].c.y, size: tracks[i].size });
+      }
+      var ready = 0, assigned = 0;
+      for (i = 0; i < slots.length; i++) { if (slots[i].base) { ready++; } if (slots[i].state !== 'unassigned') { assigned++; } }
+      var ev = events; events = [];
       return {
         people: people,
+        tracks: trackList,
         detections: detections,
+        events: ev,
         validPoses: valid.length,
         calibration: {
-          state: calib.state,
+          state: calib.state, mode: mode,
           expected: calib.expected,
-          seen: (calib.state === 'done' || calib.state === 'idle') ? valid.length : calib.seen,
+          seen: (calib.state === 'waiting' || calib.state === 'collecting') ? calib.seen : valid.length,
+          assigned: assigned, ready: ready,
           progress: calib.state === 'collecting' ? Math.max(0, Math.min(1, (t - calib.startT) / T.CALIB_MS))
                   : (calib.state === 'done' ? 1 : 0)
         }
@@ -450,11 +767,18 @@ var RunPlayDetect = (function () {
     return {
       update: update,
       startCalibration: startCalibration,
-      isCalibrated: function () { return calib.state === 'done' && slots.length > 0; },
+      startManual: startManual,
+      assign: assign,
+      confirm: confirm,
+      mode: function () { return mode; },
+      isCalibrated: function () { for (var i = 0; i < slots.length; i++) { if (slots[i].base) { return true; } } return false; },
       playerCount: function () { return slots.length; },
       setFlipOrder: function (v) { flipOrder = !!v; },
-      // Changes the left/right mapping and the player order: calibrate again afterwards.
-      setCameraBehind: function (v) { cameraBehind = !!v; setSign(); },
+      // These change the left/right mapping and the player order: calibrate again afterwards.
+      setView: function (v) { view = (v === 'back' || v === 'side') ? v : 'front'; setSign(); },
+      setCameraBehind: function (v) { view = v ? 'back' : 'front'; setSign(); },
+      getView: function () { return view; },
+      setAspect: function (a) { if (a > 0 && isFinite(a)) { aspect = a; } },
       baseline: function (i) { return slots[i] ? slots[i].base : null; }
     };
   }
@@ -474,7 +798,9 @@ var RunPlayDetect = (function () {
     return out;
   }
 
-  function createScorer(recipe) {
+  // options.sideView: the camera is at the side, so left/right call-outs cannot be judged ("notscored").
+  function createScorer(recipe, options) {
+    var sideView = !!(options && options.sideView);
     var players = cameraPlayers(recipe);
     var events = (recipe && recipe.events) || [];
     var next = 0;
@@ -482,7 +808,7 @@ var RunPlayDetect = (function () {
     var seen = {};        // playerId -> [{ t, v }]
     var results = [];
     var tally = {};
-    players.forEach(function (p) { dets[p.id] = []; seen[p.id] = []; tally[p.id] = { done: 0, missed: 0, unseen: 0 }; });
+    players.forEach(function (p) { dets[p.id] = []; seen[p.id] = []; tally[p.id] = { done: 0, missed: 0, unseen: 0, notscored: 0 }; });
 
     function windowOf(ev) {
       return {
@@ -495,19 +821,30 @@ var RunPlayDetect = (function () {
       return players.filter(function (p) { return ev.target === 'all' || ev.target === p.id; });
     }
 
-    function noteDetection(playerId, tRun, move) {
-      if (dets[playerId]) { dets[playerId].push({ t: tRun, move: move }); }
+    // cancels: the tracker's "cancels" field. A jump that cancels a duck removes that player's duck from just before
+    // (it was the wind-up for the jump).
+    function noteDetection(playerId, tRun, move, cancels) {
+      var d = dets[playerId];
+      if (!d) { return; }
+      if (cancels) {
+        for (var i = d.length - 1; i >= 0; i--) {
+          if (tRun - d[i].t > T.JUMP_CANCELS_DUCK_MS + 100) { break; }
+          if (d[i].move === cancels) { d.splice(i, 1); break; }
+        }
+      }
+      d.push({ t: tRun, move: move });
     }
-    function notePresence(playerId, tRun, visible) {
-      if (seen[playerId]) { seen[playerId].push({ t: tRun, v: !!visible }); }
+    // unsure: the tracker is not certain this is still the same person (waiting for a tap).
+    function notePresence(playerId, tRun, visible, unsure) {
+      if (seen[playerId]) { seen[playerId].push({ t: tRun, v: !!visible, u: !!unsure }); }
     }
 
     function judge(ev, index, p) {
       var w = windowOf(ev);
-      var frames = 0, vis = 0, i;
+      var frames = 0, vis = 0, unsure = 0, i;
       var s = seen[p.id];
       for (i = 0; i < s.length; i++) {
-        if (s[i].t >= w.from && s[i].t <= w.to) { frames++; if (s[i].v) { vis++; } }
+        if (s[i].t >= w.from && s[i].t <= w.to) { frames++; if (s[i].v) { vis++; } if (s[i].u) { unsure++; } }
       }
       var inWin = [];
       var d = dets[p.id];
@@ -523,7 +860,13 @@ var RunPlayDetect = (function () {
         moves: inWin.map(function (x) { return { move: x.move, t: Math.round(x.t), deltaMs: Math.round(x.t - ev.hitT) }; })
       };
       var hit = inWin.filter(function (x) { return x.move === ev.move; })[0];
-      if (!ev.trick && hit) {
+      if (sideView && (ev.move === 'left' || ev.move === 'right')) {
+        res.outcome = 'notscored';
+        res.note = 'not scored (side view)';
+      } else if (frames && unsure > frames * T.UNSURE_FRACTION) {
+        res.outcome = 'notscored';
+        res.note = 'not scored (unsure)';
+      } else if (!ev.trick && hit) {
         res.outcome = 'done';
         res.moveT = Math.round(hit.t); res.deltaMs = Math.round(hit.t - ev.hitT);
         res.note = (hit.t >= ev.hitT ? '+' : '−') + (Math.abs(hit.t - ev.hitT) / 1000).toFixed(1) + ' s';

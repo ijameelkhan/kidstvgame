@@ -32,7 +32,8 @@ to the local server only.
 
 1. Server running as usual (`node server.js` in `proto/`).
 2. Open `http://localhost:8080/parent/camera/` in Chrome or Safari and allow the camera.
-3. Stand back until you are in the picture from head to knees and stand still for 2 seconds.
+3. Stand back until the line under the picture turns green ("Good: I can see head to knees") and stand
+   still for 2 seconds.
 4. Jump, duck, step or lean left and right. The move appears over your head and in the list.
    Nothing is sent anywhere: no run is playing and Dry run is on.
 
@@ -46,24 +47,72 @@ Browsers only allow the camera on a secure page, so use the https address, not p
 2. Safari warns that the certificate is not trusted: tap **Show Details → visit this website**.
 3. Allow the camera when asked. (If you said no before: the "aA" button in the address bar →
    Website Settings → Camera → Allow.)
-4. Prop the phone up **next to or under the TV, facing the players**, screen towards them so they see
-   themselves. Use **Switch camera** if you would rather use the back camera.
-5. Keep the page open and in front; the page asks the phone not to sleep.
+4. Prop the phone up, choose the matching **Camera position** (below), and keep the page open and in
+   front; the page asks the phone not to sleep. Use **Switch camera** for the back camera.
 
 Opened on plain `http://<mac-ip>:8080/parent/camera/`, the page says the camera is blocked and shows
 the https link.
 
-## How to stand
+## Camera position
 
-- Everyone side by side, facing the TV, **head to knees in the picture**, about 2–3 m from the phone.
-  One step of space between players; do not cross over each other.
-- In the same order as the runners on the TV: the player whose runner is on the **left of the TV**
-  stands on the **left as the players look at the TV**. The page writes each name over each head —
-  if they are the wrong way round, tap **Swap player order**.
-- When the page says "Stand still", everybody stands normally for 2 seconds. That records each
-  person's own standing height and size, which is what makes it work for a small child and an adult
-  at different distances. Tap **Stand still: calibrate** again whenever people change places.
-- Decent light, and nobody else walking through the picture.
+Pick one under the picture (remembered on the device; `?view=front|back|side` in the address sets it):
+
+| Position | Where the camera is | What is scored | Notes |
+|---|---|---|---|
+| **In front of players** | beside or under the TV, looking at faces | jump, duck, left, right | The reliable one. Selfie preview is mirrored. |
+| **Behind players** | behind them, looking at backs and the TV | jump, duck, left, right | Left/right and player order are flipped to match; never mirrored. **Backs are harder for the model** (it confuses left and right limbs and hides hips under loose clothes), so expect more misses. Only one real clip has been checked. |
+| **Side** | at the side, players seen in profile | jump, duck only | Left/right call-outs get the verdict **"not scored (side view)"** and never send anything. Player 1 is the person **nearest the camera** (biggest in the picture), then the next nearest. With more than one player they hide each other: use it for one player, or tap to say who is who. Not checked with real people. |
+
+## How to stand, and what the camera must see
+
+- Best: everyone side by side, **head to knees in the picture**, about 2–3 m from the camera, a step
+  of space between players.
+- The line under the picture says what the camera sees:
+  - "Good: I can see head to knees."
+  - "Upper body only — works, but less accurate. Step back if you can: I can't see your legs." Jump and
+    duck are then judged from head and shoulders alone and lean from the shoulders' sideways shift.
+  - "Step back: too close…" when the shoulders fill the picture or sit near its bottom edge: there is
+    no room to see a duck, and the page will not calibrate on that.
+- Head and shoulders are the only things that must be visible. Hips, knees and ankles are used when the
+  model is sure of them and ignored otherwise.
+- Decent light.
+
+## Who is who
+
+Every person the camera finds gets an outline. Players get a tag over the head with their avatar icon,
+name and colour (from the recipe: `players[i].avatar` = `kid` 🏃, `robot` 🤖, `hero` 🦸, `fairy` 🧚,
+`grandparent` 👴; without it, kids get 🏃 and grown-ups 👴; "Player 1/2/3" before a run is known).
+Everyone else is drawn dim and is **ignored** by calibration, detection and scoring.
+
+- **Tap a person** → a small list of the run's camera players plus **Not playing**. A name that is
+  already on someone says "taken — move here"; tapping it moves the name. A newly picked player stands
+  still for 2 s (their own bar; nobody else has to).
+- **Pick players (tap them)** starts over by hand. The page shows "Pick players: …" until every
+  expected player has been tapped. This is what happens when a run's recipe arrives.
+- **Auto (left to right)** is the one-tap shortcut: everybody in the picture stands still for 2 s and
+  names are handed out in order (left to right as the players face the TV; nearest first from the
+  side). It is also the fallback when a run starts and nobody was tapped. In automatic mode with no
+  run, an extra person standing in the picture for 2.5 s is added as a player; with a run, the number
+  of players comes from the recipe and the biggest people are taken.
+- **Swap player order** reverses the automatic order.
+- The status line under the tally says which recipe players are expected at the camera and which are
+  not (funny characters are played by the TV).
+
+Keeping track of people:
+
+- A person is followed frame to frame by position and size. A bystander walking around never gets a
+  player's name on their own.
+- When a player leaves the picture their place is held. Within `HOLD_GRACE_MS` (4 s) a **new** person
+  appearing near where they left with a similar size is taken to be them again. Somebody who was
+  already in the room is never taken (in automatic mode they are, but only after 2.5 s).
+- When it is doubtful — two players cross, a bystander walks right past a player, a player comes back
+  after more than 4 s or somewhere else — the tag turns yellow: **"Name? tap to confirm"**. Until the
+  parent taps (confirm, or pick someone else), that player's call-outs get **"not scored (unsure)"**
+  and nothing is sent to the TV.
+- The tags and outlines are drawn on the page only. They are not in the recording; every assignment,
+  loss, return, unsure period and tap is written to the recording's JSON file (`assignments`).
+- The model looks for up to 5 people (`DEFAULT_NUM_POSES` in `camera.js`, `?poses=3` to change), of
+  whom at most 3 are players.
 
 ## Scoring a run
 
@@ -76,12 +125,18 @@ The page needs the run's recipe to know who should do what and when. Two ways:
 
 Then, for every move call-out, for every targeted player (everybody for "Everybody…"):
 
-- watched from **600 ms before** to **900 ms after** the hit time (`hitT`); the right move inside that
-  window = **did it**; otherwise **missed** (the note says "too early", "did duck instead", …);
+- watched from **300 ms after the call-out starts** (`t` + `REACTION_FLOOR_MS`: nobody reacts faster,
+  so earlier movement is coincidence) until **900 ms after the hit time** (`hitT` + `WINDOW_AFTER_MS`).
+  The right move anywhere in that window = **did it**. Moving as soon as you hear the call is fine;
+  there is no "too early" any more. Otherwise **missed** ("no jump seen", "did duck instead", …);
 - **trick calls** (no "Pip says"): watched from 0.5 s after the call-out starts until 900 ms after
   `hitT`; **any** move = missed, staying still = did it;
-- if the player was out of the picture for most of the window the verdict is **not seen** and nothing
-  is sent: the camera never gives an oops it cannot back up;
+- **not seen**: the player was out of the picture for most of the window. Nothing is sent: the camera
+  never gives an oops it cannot back up;
+- **not scored**: a left/right call-out with the camera at the side, or a player marked "unsure".
+  Counted separately; nothing is sent;
+- a jump with a deep knee-bend first can show as a duck and then a jump: the jump takes the duck back,
+  so it counts as a jump only;
 - question call-outs (doors) and scripted "funny" characters are not scored, and funny characters
   are not expected in front of the camera;
 - the verdict is final 900 ms after `hitT`. With **Dry run off**, each *missed* sends
@@ -101,7 +156,11 @@ POST /api/send
 ```
 
 `recipe` is the whole Recipe object from CONTRACT.md, unchanged. The page uses `id`, `title`,
-`durationMs`, `players[].id/name/color/mode` and `events[].t/hitT/type/target/move/trick`.
+`durationMs`, `players[].id/name/color/kind/mode/avatar` and `events[].t/hitT/type/target/move/trick`.
+`avatar` is optional (`kid`, `robot`, `hero`, `fairy`, `grandparent`).
+
+Also useful, optional: a `recId` string in every `status` message for the run. The recording is then
+named `runplay-<recId>.mp4`, so the phone's video and the TV's own recording can be matched up.
 
 When to send it:
 
@@ -122,81 +181,135 @@ xhrJson('POST', '/api/send', { to: 'parent', msg: { type: 'runinfo', recipe: rec
 and, for (2), the same call in the `presence` branch of `onMessage` when `msg.parent` grew,
 `app.recipe` is set and `app.state` is `ready`, `playing` or `paused`.
 
+## Recording (kept on this device)
+
+- **Record video** switch: records the raw camera picture (no skeleton, no tags, no sound) for each
+  run — starts when the TV says `ready`, stops at `results`, `idle` or stop. **Record now / Stop**
+  works by hand at any time. A red REC badge with the elapsed time shows on the picture.
+- Uses the browser's MediaRecorder with the first supported type of mp4 (H.264), then WebM; about
+  2.5 Mbit/s (roughly 19 MB a minute), at the camera's size (720p at most), written in 1 s pieces so a
+  crash loses little. Stops by itself after 6 minutes.
+- On stop the page offers the file: on a phone through the share sheet ("Save to Files", AirDrop),
+  otherwise as download links. **Nothing is uploaded**; the server never sees the video.
+- Two files: `runplay-<recId or date-time>.mp4|webm` and `runplay-<same>-camera.json` with: `recId`,
+  the wall-clock time the recording started, every `status` (`tMs` plus the time it arrived), every
+  detection, every verdict with its timing relative to `hitT`, the `assignments` log (who was picked,
+  lost, back, unsure, tapped), camera position, all thresholds and the browser's user agent.
+- If the browser has no MediaRecorder the switch is disabled and says so.
+
+## Analyse a video file
+
+For tuning. **Analyse a video file** (or drop a file on the page) runs the same detector over a video
+on this device, frame by frame at 30 per second of video time, with the skeleton drawn, and offers a
+JSON file: calibration states, every tracker event and detection with its video time, and for every
+frame the people found and the visibility the model reported for head, shoulders, hips, knees and
+ankles. The file is read by the browser and goes nowhere. Set the Camera position first.
+
 ## Left and right, and the mirrored preview
 
-- Detection always works on the **raw camera frame**. Only the preview is mirrored (front camera,
-  CSS only), and the skeleton is drawn mirrored to match. Nothing in `detect.js` knows about mirroring.
-- "Left" and "right" are the **player's own** left and right while facing the TV. With the camera
-  beside the TV looking back at the players, a person's own left is towards the **larger x** of the
-  raw frame. So a move towards larger raw x is "left", and player 1 is the person with the largest
-  raw x. In the mirrored preview that reads naturally: a player who leans to their left is seen
-  moving to the left of the screen, and player 1 is on the left of the screen, like on the TV.
-- The back camera is the same geometry (it also faces the players), so nothing changes; the preview
-  is simply not mirrored.
-- This all assumes the phone faces the players from the TV side. A phone behind the players would
-  reverse both left/right and the player order.
+- Detection always works on the **raw camera frame**. Only the preview is mirrored (selfie camera in
+  the "in front" position, CSS only), and the drawing is mirrored to match. `detect.js` knows nothing
+  about mirroring.
+- "Left" and "right" are the **player's own** left and right while facing the TV.
+  - Camera **in front**: a person's own left is towards the **larger x** of the raw frame, and player
+    1 (left runner on the TV) is the person with the largest raw x. In the mirrored preview that reads
+    naturally: a player leaning to their left is seen moving to the left of the screen.
+  - Camera **behind**: the camera looks the same way as the players, so left is towards the **smaller
+    x**, player 1 is the person with the smallest x, and the preview is not mirrored.
+  - Camera at the **side**: left and right are along the camera's line of sight and are not judged.
+- The measures do not depend on which shoulder the model calls "left": seen from behind it often
+  swaps them.
 
 ## Known limits
 
-- **Not tested with real people or on a real iPhone.** See "What was checked".
-- Two players who cross over each other swap identities until the next calibration.
-- A player who crouches so low that their shoulders leave the picture is "not seen", not "ducked".
-- Jump and duck are judged from shoulder and hip height. Sitting down for a few seconds and then
-  standing up can read as a jump; a very deep knee-bend before a jump can read as a duck then a jump.
+- **Not tested on a real iPhone, with children, or with more than one real person.** See "What was checked".
+- Behind and side positions are less reliable than in front (see Camera position).
+- With only the upper body visible, a jump is judged from head and shoulders rising together and a
+  duck from both dropping; a big nod plus a shrug can fool it, and a small hop may be missed.
+- A player who crouches so low that their head and shoulders leave the picture is "not seen", not "ducked".
+- Sitting down for a few seconds and then standing up can read as a jump.
 - A player who steps aside and stays there: the first step counts, and after about 2.5 s that becomes
   their new standing place, so walking back then reads as a move the other way.
-- Kids who move as soon as they hear the call are marked "too early" if that is more than 600 ms
-  before the hit time. Widen `WINDOW_BEFORE_MS` if the page is too strict.
+- A person standing very close to the camera at the start is refused ("too close"); if the camera is
+  low and near, players may never get the green line. Raise the camera or step back.
 - Timing is only as good as the TV's `status` clock (once a second, over Wi-Fi): expect about ±100 ms.
-- Three people is the maximum (`numPoses` 3). Extra people in the picture during a run are ignored,
-  but someone standing closer to where a player was than the player is can take their slot.
+- At most 3 players and 5 people in the picture. Two people standing one behind the other are one
+  person to the camera.
 - If the skeleton never appears on the iPhone, try `…/parent/camera/?delegate=cpu` (skips the GPU path).
 
 ## Thresholds to tune
 
-All in the `T` block at the top of `detect.js`. Distances are in **torso lengths** (shoulder line to
-hip line of that person while standing), so they do not depend on height or distance.
+All in the `T` block at the top of `detect.js`. Distances are in **units**: that person's torso length
+(shoulder line to hip line while standing) when the hips are seen, otherwise an estimate from the
+upper body (the larger of 1.5 × shoulder width and 3.5 × head-to-shoulder height). So they do not
+depend on height or distance.
 
 | Constant | Now | Meaning |
 |---|---|---|
-| `JUMP_RISE` / `JUMP_HIP_RISE` | 0.16 / 0.12 | shoulders and hips this far above standing height |
+| `JUMP_RISE` / `JUMP_HEAD_RISE` | 0.16 / 0.12 | shoulders, and head, this far above standing height |
 | `JUMP_MIN_SPEED` | 0.9 per second | and rising at least this fast (tiptoes and walking closer are slower) |
-| `DUCK_DROP` | 0.30 | shoulders this far below standing height, and one of the next three |
-| `DUCK_HIP_DROP` / `DUCK_TORSO_SQUASH` / `DUCK_THIGH_SQUASH` | 0.12 / 0.82 / 0.75 | hips down, or body folded, or knees bent |
-| `DUCK_HOLD_MS` | 200 | held this long (the dip before a jump is shorter) |
-| `LEAN_SHIFT` / `LEAN_TILT` | 0.35 / 0.22 | side-step this far, or shoulders this far sideways of hips (about 12°) |
+| `JUMP_CANCELS_DUCK_MS` | 700 | a jump this soon after a duck takes the duck back (it was the wind-up) |
+| `DUCK_DROP` / `DUCK_HEAD_DROP` | 0.30 / 0.25 | shoulders, and head, this far below standing height |
+| `DUCK_HOLD_MS` | 320 | held this long (the dip before a jump is shorter) |
+| `LEAN_SHIFT` / `LEAN_TILT` | 0.35 / 0.22 | shoulders moved this far sideways, or (hips seen) this far sideways of the hips |
 | `LEAN_HOLD_MS` | 140 | held this long |
 | `CALIB_MS` / `CALIB_STILL_TOL` | 2000 / 0.18 | stand-still time and how still |
-| `MATCH_MAX` / `LOST_FREE_MS` | 1.3 / 2500 | how far a person may move between frames and still be the same player; how long before a lost player is picked up again anywhere |
+| `TOO_CLOSE_SHOULDER_WIDTH` / `TOO_CLOSE_SHOULDER_Y` | 0.45 / 0.72 | shoulders wider than this share of the picture height, or lower than this in the picture: too close |
+| `MIN_SHOULDER_VISIBILITY` / `MIN_HIP_VISIBILITY` / `MIN_KNEE_VISIBILITY` | 0.5 each | how sure the model must be before a body part is used |
+| `SHOULDER_TO_TORSO` / `HEAD_TO_TORSO` | 1.5 / 3.5 | upper-body size estimate when hips are not seen |
+| `BACKGROUND_SIZE_RATIO` / `DUPLICATE_DIST` | 0.35 / 0.25 | figures this much smaller than the biggest are background (the TV picture); two poses this close are one person |
+| `MATCH_MAX` / `TRACK_KEEP_MS` | 1.3 / 600 | how far a person may move between frames and still be the same person; how long a vanished person is remembered |
+| `HOLD_GRACE_MS` / `REACQUIRE_MAX` / `REACQUIRE_SIZE_RATIO` | 4000 / 1.5 / 1.5 | a player who left is taken back without a tap within this time, this near, this similar in size |
+| `LOST_FREE_MS` | 2500 | automatic mode only: after this, a lost player is picked up again anywhere |
+| `CROSS_DIST` | 0.5 | someone passing this close to a player makes them "unsure" |
 | `REBASE_STILL_MS` | 2500 | standing still somewhere new for this long becomes the new standing pose |
-| `WINDOW_BEFORE_MS` / `WINDOW_AFTER_MS` | 600 / 900 | scoring window around `hitT` |
+| `REACTION_FLOOR_MS` / `WINDOW_AFTER_MS` | 300 / 900 | scoring window: call-out + 300 ms … `hitT` + 900 ms |
 | `TRICK_FROM_CALL_MS` | 500 | trick calls are watched from call-out + this |
-| `MIN_SEEN_FRACTION` | 0.5 | seen in less than this share of the window = "not seen" |
+| `MIN_SEEN_FRACTION` / `UNSURE_FRACTION` | 0.5 / 0.2 | seen in less than this share of the window = "not seen"; unsure for more than this share = "not scored" |
+
+Page constants are at the top of `camera.js` (`DEFAULT_NUM_POSES` 5, `MAX_PLAYERS` 3, `MIN_TAP_PX` 64,
+recording bit rate and types).
 
 Too many false moves: raise that move's first number. Real moves missed: lower it. The page exposes
-live numbers for the browser console: `runplayCamera.snapshot().metrics` (`rise`, `hipRise`, `shift`,
-`tilt` per player, in torso lengths).
+live numbers for the browser console: `runplayCamera.snapshot()`.
 
 ## Files
 
 - `index.html`, `camera.css`, `camera.js`: the page (camera, model, drawing, talking to the server).
-- `detect.js`: pure logic, no DOM. `RunPlayDetect.createTracker()` turns poses into moves per player;
-  `RunPlayDetect.createScorer(recipe)` turns moves plus the run clock into did it / missed / not seen.
+- `detect.js`: pure logic, no DOM. `RunPlayDetect.createTracker()` follows people, knows which of them
+  are players and turns their poses into moves; `RunPlayDetect.createScorer(recipe)` turns moves plus
+  the run clock into did it / missed / not seen / not scored.
 - `test/detect.test.js`: `node proto/parent/camera/test/detect.test.js` (no dependencies).
 - `fetch-vendor.sh`, `vendor/`: the library and model.
 
 ## What was checked
 
-- `test/detect.test.js`: 48 checks on synthetic stick figures (standing, jump, duck, bow, leans,
-  side-steps, small far child vs close adult, two and three people with shuffled pose order, people
-  lost and found, calibration restarts, eight kinds of "must not trigger" noise, scoring windows,
-  trick calls, joining part-way).
+- `node proto/parent/camera/test/detect.test.js`: 94 checks on synthetic stick figures. Besides the
+  basics (standing, jump, duck, bow, leans, small far child vs close adult, noise that must not
+  trigger, scoring windows, trick calls): camera behind; upper body only (also from behind, also with
+  the head hidden, shrug and nod must not trigger, too close must not calibrate); side view; picking by
+  hand; a bystander walking past far away and right past the player; a player leaving and returning
+  within and after the grace time; a bystander stepping onto the spot a player left; two players
+  crossing; the same person reported twice; a wind-up crouch before a jump.
 - Headless Chrome on the Mac (M2 Max) with a fake camera fed from a video made of one photo of a
-  person shifted around: the real model found the person, and the page reported jump, duck, left and
-  right in the right order and nothing else, loop after loop; with two people it gave each move to the
-  right player. A pretend TV on a private port received exactly one `judge` for a miss with Dry run
-  off and none for a miss with it on.
-- **Not checked:** real people (children especially), real jumps and ducks, a real iPhone or Safari at
-  all, the front camera's field of view in a living room, phone heat and battery over a full run,
-  the real TV page receiving the `judge` messages, and `runinfo` from the real TV (not implemented
-  there yet).
+  person shifted around: model loads, only local requests, no page errors. One person: jump, duck,
+  left, right each loop. Two people: moves go to the right player in front, behind and side positions.
+  Tapping: chooser lists the players and "Not playing", moves a taken name, "Auto" works afterwards.
+  A pretend TV on a private port: 5 call-outs gave did / did / missed (trick) / did / missed, with
+  exactly one `judge` received (Dry run was switched off before the last one). Recording: mp4 (H.264)
+  that plays back, JSON beside it with the assignments log.
+- Speed on this Mac, 640x480 fake camera: GPU 30 fps with 1 or 2 people whether the model looks for 3
+  or 5 people (about 19 ms and 26 ms a frame); CPU 27 fps with 1 person, 19–20 fps with 2, again the
+  same for 3 and 5. Recording on or off made no measurable difference.
+- One real clip (66 s, one adult, webcam **behind** him, seen from head to mid-thigh, loose tunic,
+  640x480), through "Analyse a video file": calibrated once he stood in place (14.5 s; before that he
+  was at the lens, correctly refused as too close) and then followed in 1548 of 1555 frames; found the
+  jumps at 15.5 s, 29.9 s and 43.3 s and the ducks at 36.3 s and 56.5 s, plus side-steps at 21.6 s,
+  33.0 s and 35.3 s. The model was sure of his shoulders throughout, placed his hips (hidden by the
+  tunic) with a wobble of about ±15 %, and was unsure of knees (visibility 0.2–0.5, at the frame edge)
+  and ankles (0.05–0.2, below the frame) — which is why those are optional now.
+- **Not checked:** a real iPhone or Safari at all (camera over the self-signed https address, the GPU
+  path, MediaRecorder's mp4, the share sheet, heat and battery); children; more than one real person,
+  so tap-to-pick, bystanders, crossing and "unsure" are checked only with synthetic figures and a
+  duplicated photo; the side position with real people; the real TV receiving `judge`; `runinfo` and
+  `recId` from the real TV (not implemented there yet).

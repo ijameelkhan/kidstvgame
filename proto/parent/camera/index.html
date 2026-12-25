@@ -28,18 +28,21 @@
       <div class="callout" id="callout" hidden></div>
       <div class="rec" id="rec" hidden><i></i>REC <span id="rec-time">0:00</span></div>
     </div>
+    <p class="framing" id="framing" hidden></p>
     <p class="privacy">The picture never leaves this device. Only “did it / missed” results go to the TV, and only when Dry run is off.</p>
     <div class="position" role="group" aria-label="Camera position">
       <span class="position-label">Camera position:</span>
       <div class="seg">
         <button type="button" id="view-front" aria-pressed="true">In front of players</button>
         <button type="button" id="view-back" aria-pressed="false">Behind players</button>
+        <button type="button" id="view-side" aria-pressed="false">Side</button>
       </div>
       <span class="position-note" id="view-note"></span>
     </div>
     <div class="buttons">
       <button type="button" id="btn-start" class="primary" hidden>Turn on the camera</button>
-      <button type="button" id="btn-calibrate">Stand still: calibrate</button>
+      <button type="button" id="btn-pick">Pick players (tap them)</button>
+      <button type="button" id="btn-calibrate">Auto (left to right)</button>
       <button type="button" id="btn-switch">Switch camera</button>
       <button type="button" id="btn-flip" aria-pressed="false">Swap player order</button>
     </div>
@@ -85,6 +88,18 @@
     <div class="card">
       <button type="button" id="btn-test" class="primary wide">Start a 1-minute test run from this device</button>
       <p class="hint" id="test-line">Sends a moves-only run (no questions) to the TV and scores it here.</p>
+    </div>
+
+    <div class="card" id="file-card">
+      <h2>Analyse a video file</h2>
+      <p class="hint" style="margin-top:0">Tuning tool: runs the same detector over a saved recording instead of the camera. The file stays on this device.</p>
+      <div class="buttons">
+        <label class="filepick"><input type="file" id="file-input" accept="video/*">Choose a video…</label>
+        <button type="button" id="btn-file-stop" hidden>Stop</button>
+        <button type="button" id="btn-file-camera" hidden>Back to the camera</button>
+      </div>
+      <p class="hint" id="file-line">Or drop a video on the picture. Uses the camera position chosen above.</p>
+      <p class="hint" id="file-result" hidden><a id="link-analysis">Download the timeline (JSON)</a></p>
     </div>
 
     <div class="card">

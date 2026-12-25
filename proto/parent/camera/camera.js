@@ -11,7 +11,13 @@
   // ---------- page constants ----------
   const VENDOR = new URL('./vendor/', window.location.href).href;
   const MODEL_FILE = 'pose_landmarker_lite.task';
-  const NUM_POSES = 3;
+  const params = new URLSearchParams(window.location.search);
+  const MAX_PLAYERS = 3;                                     // players the game has
+  const DEFAULT_NUM_POSES = 5;                               // people the model looks for: players plus bystanders to ignore
+  const NUM_POSES = Math.max(1, Math.min(6, parseInt(params.get('poses'), 10) || DEFAULT_NUM_POSES));   // ?poses=3 to compare speed
+  const MIN_TAP_PX = 64;                                     // a person's tap target is never smaller than this
+  const BOX_POINTS = [0, 7, 8, 11, 12, 13, 14, 23, 24, 25, 26, 27, 28];
+  const AVATAR_ICONS = { kid: '🏃', robot: '🤖', hero: '🦸', fairy: '🧚', grandparent: '👴' };
   const CAMERA_WIDTH = 640, CAMERA_HEIGHT = 480, CAMERA_FPS = 30;
   const CAMERA_MAX_WIDTH = 1280, CAMERA_MAX_HEIGHT = 720;   // never ask the camera for more than 720p (the recording uses the same stream)
   // recording (on this device only; nothing is uploaded)
@@ -19,6 +25,10 @@
   const REC_BITS_PER_SECOND = 2500000;
   const REC_TIMESLICE_MS = 1000;      // the recorder hands over a chunk this often instead of holding the whole video
   const REC_MAX_MS = 6 * 60 * 1000;   // safety stop: longest run is 3 minutes
+  // analysing a video file
+  const FILE_STEP_S = 1 / 30;         // look at the file every this many seconds of media time
+  const FILE_SEEK_TIMEOUT_MS = 4000;
+  const KEY_POINTS = { nose: 0, earL: 7, earR: 8, shoulderL: 11, shoulderR: 12, hipL: 23, hipR: 24, kneeL: 25, kneeR: 26, ankleL: 27, ankleR: 28 };
   const WALL0 = Date.now() - performance.now();   // wall clock = WALL0 + performance.now()
   const MIN_POSE_CONFIDENCE = 0.5;
   const CLOCK_SNAP_MS = 250;          // run clock: a status more than this off our estimate replaces it outright
@@ -30,24 +40,26 @@
   const FALLBACK_COLORS = ['#FF6B6B', '#4FB7FF', '#2ED3A6'];
   const MOVE_WORD = { jump: 'JUMP', duck: 'DUCK', left: 'LEFT', right: 'RIGHT' };
   const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
-  const params = new URLSearchParams(window.location.search);
   const VIEW_KEY = 'runplay.camera.view';     // 'front' (camera beside the TV, facing the players) or 'back' (camera behind the players)
   function initialView() {
     const q = (params.get('view') || '').toLowerCase();
     if (q === 'back' || q === 'behind') { return 'back'; }
+    if (q === 'side') { return 'side'; }
     if (q === 'front') { return 'front'; }
-    try { return window.localStorage.getItem(VIEW_KEY) === 'back' ? 'back' : 'front'; } catch (e) { return 'front'; }
+    try { const v = window.localStorage.getItem(VIEW_KEY); return (v === 'back' || v === 'side') ? v : 'front'; } catch (e) { return 'front'; }
   }
 
   const $ = (id) => document.getElementById(id);
   const el = {
     video: $('video'), overlay: $('overlay'), stage: $('stage'), prompt: $('prompt'), callout: $('callout'),
     chipServer: $('chip-server'), chipTv: $('chip-tv'), chipRun: $('chip-run'), chipFps: $('chip-fps'),
-    viewFront: $('view-front'), viewBack: $('view-back'), viewNote: $('view-note'),
+    viewFront: $('view-front'), viewBack: $('view-back'), viewSide: $('view-side'), viewNote: $('view-note'), framing: $('framing'), btnPick: $('btn-pick'),
     btnStart: $('btn-start'), btnCal: $('btn-calibrate'), btnSwitch: $('btn-switch'), btnFlip: $('btn-flip'), btnTest: $('btn-test'),
     rec: $('rec'), recTime: $('rec-time'), recAuto: $('rec-auto'), recText: $('rec-text'), btnRec: $('btn-rec'),
     recResult: $('rec-result'), recInfo: $('rec-info'), recHint: $('rec-hint'), btnSaveVideo: $('btn-save-video'),
     btnSaveJson: $('btn-save-json'), linkVideo: $('link-video'), linkJson: $('link-json'),
+    fileInput: $('file-input'), btnFileStop: $('btn-file-stop'), btnFileCamera: $('btn-file-camera'), fileLine: $('file-line'),
+    fileResult: $('file-result'), linkAnalysis: $('link-analysis'),
     dry: $('dry'), dryText: $('dry-text'), notice: $('notice'), tally: $('tally'), recipeLine: $('recipe-line'),
     testLine: $('test-line'), log: $('log')
   };
@@ -57,8 +69,10 @@
     // camera + model
     stream: null, facing: 'user', deviceIds: [], deviceIndex: -1, mirrored: true, selfie: true, view: initialView(),
     landmarker: null, modelState: 'loading', modelError: '', delegate: '',
-    tracker: Detect.createTracker({ maxPlayers: NUM_POSES, cameraBehind: initialView() === 'back' }),
-    flip: false, lastFrame: null, lastVideoTime: -1,
+    tracker: Detect.createTracker({ maxPlayers: MAX_PLAYERS, view: initialView() }),
+    chooser: null, assignLog: [],
+    flip: false, lastFrame: null, lastVideoTime: -1, lastTs: 0,
+    analysis: null,       // { running, stop, result, url } while / after analysing a file
     // run
     recipe: null, recipeSource: '', recipeAt: 0, stale: false, players: [], scorer: null, mismatch: '',
     status: null, statusAt: 0, clockOffset: null, lastTMs: 0,
@@ -99,8 +113,10 @@
   }
   function playerFor(slot) {
     const p = state.players[slot];
+    const avatar = p ? (AVATAR_ICONS[p.avatar] ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
     return {
       id: p ? p.id : 'slot' + slot,
+      icon: AVATAR_ICONS[avatar],
       name: p ? p.name : 'Player ' + (slot + 1),
       color: (p && typeof p.color === 'string') ? p.color : FALLBACK_COLORS[slot % FALLBACK_COLORS.length],
       real: !!p
@@ -154,6 +170,12 @@
     state.statusAt = now;
     state.lastTMs = tMs;
     recOnStatus(msg, before);
+    // The run is starting and nobody was tapped: fall back to automatic left-to-right assignment.
+    if (msg.state === 'playing' && before !== 'playing' && before !== 'paused' && state.tracker.mode() === 'manual' && state.lastFrame &&
+        state.lastFrame.frame.calibration.assigned === 0) {
+      beginAssignment('auto');
+      addLog('info', 'Nobody was picked, so players are taken in order. Stand still for 2 seconds.');
+    }
     if (restarted && state.recipe) {
       // A new run is starting. The recipe we hold is only its recipe if it arrived just now (ours, or "runinfo");
       // otherwise wait for one rather than score the new run against the old call-outs.
@@ -194,11 +216,14 @@
     const scored = recipe.events.filter((e) => e.type === 'move').length;
     addLog('info', 'Run "' + (recipe.title || recipe.id || '') + '" from ' + source + ': ' + scored + ' move call-outs to score, ' +
       state.players.length + ' player' + (state.players.length === 1 ? '' : 's') + ' to watch.');
-    if (state.tracker.playerCount() !== state.players.length) { startCalibration(); }
+    // Who is who: keep an automatic calibration that already has the right number of players; otherwise ask the
+    // parent to tap them (falls back to automatic when the run starts and nobody was tapped).
+    const keep = state.tracker.playerCount() === state.players.length && state.tracker.isCalibrated();
+    if (!keep) { beginAssignment('manual'); }
     renderTally();
   }
   function resetScorer() {
-    state.scorer = state.recipe ? Detect.createScorer(state.recipe) : null;
+    state.scorer = state.recipe ? Detect.createScorer(state.recipe, { sideView: state.view === 'side' }) : null;
     const rt = runClock();
     if (state.scorer && rt !== null) { state.scorer.skipTo(rt); }      // joined part-way: no verdicts for call-outs already gone
     state.judgesSent = 0;
@@ -381,7 +406,7 @@
     rec.recorder = recorder; rec.chunks = []; rec.bytes = 0; rec.error = ''; rec.stopReason = '';
     rec.startedBy = by; rec.recId = cleanId(state.status && state.status.recId);
     rec.startedPerf = performance.now(); rec.startedWall = Date.now();
-    rec.log = { statuses: [], detections: [], verdicts: [] };
+    rec.log = { statuses: [], detections: [], verdicts: [], assignments: state.assignLog.slice(-40).map((a) => Object.assign({ beforeRecording: true }, a)) };
     // the last status we already had, so even a short recording has one clock reference
     if (state.status) { rec.log.statuses.push(statusEntry(state.status, Math.round(WALL0 + state.statusAt), { receivedBeforeRecording: true })); }
     recorder.onstart = () => { rec.startedWall = Date.now(); rec.startedPerf = performance.now(); };
@@ -420,10 +445,12 @@
       startedBy: rec.startedBy, stopReason: rec.stopReason,
       video: { width: settings.width || el.video.videoWidth, height: settings.height || el.video.videoHeight, frameRate: settings.frameRate || null,
         facingMode: settings.facingMode || state.facing, bitsPerSecond: REC_BITS_PER_SECOND,
-        note: 'Raw camera frames: not mirrored, no skeleton. Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.' },
+        note: 'Raw camera frames: not mirrored, no skeleton or tags.' + (state.view === 'side' ? '' : ' Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.') },
       recipe: state.recipe ? { id: state.recipe.id, title: state.recipe.title, durationMs: state.recipe.durationMs, source: state.recipeSource } : null,
       players: state.players.map((p, i) => ({ slot: i, id: p.id, name: p.name })),
-      cameraPosition: state.view === 'back' ? 'behind players' : 'in front of players',
+      cameraPosition: ({ back: 'behind players', side: 'at the side', front: 'in front of players' })[state.view],
+      assignmentMode: state.tracker.mode(),
+      assignments: rec.log.assignments,           // who was picked as which player, losses, re-acquisitions, "unsure" periods, taps
       dryRun: state.dryRun, scoringNote: state.mismatch || '',
       clockNote: 'wallMs values are Date.now() on this device. statuses[] pairs the TV run clock (tMs) with the wall time each status ARRIVED here. runMs = this page\'s estimate of the TV run clock.',
       statuses: rec.log.statuses, detections: rec.log.detections, verdicts: rec.log.verdicts,
@@ -495,40 +522,300 @@
       : 'Records the plain camera picture (no skeleton) on this device. Nothing is uploaded: when it stops, you choose where to save it.');
   }
 
+  // ---------- analyse a video file (tuning tool; the file never leaves this device) ----------
+  function round(v, d) { const k = Math.pow(10, d); return Math.round(v * k) / k; }
+  function keyPoints(lm) {
+    const out = {};
+    for (const name in KEY_POINTS) {
+      const p = lm[KEY_POINTS[name]];
+      out[name] = p ? [round(p.x, 4), round(p.y, 4), round(p.visibility ?? 1, 2)] : null;       // [x, y, visibility], raw frame, y down
+    }
+    return out;
+  }
+  function seekTo(video, t) {
+    return new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => { video.removeEventListener('seeked', done); reject(new Error('seek timed out at ' + t.toFixed(2) + ' s')); }, FILE_SEEK_TIMEOUT_MS);
+      function done() { window.clearTimeout(timer); video.removeEventListener('seeked', done); resolve(); }
+      video.addEventListener('seeked', done);
+      video.currentTime = t;
+    });
+  }
+
+  async function analyseFile(file, options) {
+    options = options || {};
+    if (state.analysis && state.analysis.running) { return null; }
+    if (!state.landmarker) { el.fileLine.textContent = 'The pose model is not ready yet.'; return null; }
+    stopCamera();
+    if (state.analysis && state.analysis.url) { URL.revokeObjectURL(state.analysis.url); }
+    const job = { running: true, stop: false, result: null, url: '' };
+    state.analysis = job;
+    el.btnFileStop.hidden = false; el.btnFileCamera.hidden = true; el.fileResult.hidden = true;
+    const v = el.video;
+    const src = URL.createObjectURL(file);
+    v.srcObject = null; v.src = src; v.muted = true;
+    state.selfie = false; applyView();                          // a file is never mirrored
+    try {
+      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('this browser cannot play that file')); });
+      v.pause();
+      let duration = v.duration;
+      if (!isFinite(duration)) {                                // recordings straight from MediaRecorder may not know their length
+        await seekTo(v, 1e7).catch(() => {}); duration = v.duration; await seekTo(v, 0).catch(() => {});
+      }
+      if (!isFinite(duration) || duration <= 0) { throw new Error('could not read the length of the video'); }
+      const step = options.stepS || FILE_STEP_S;
+      // A fresh tracker so a file run never inherits the live camera's players.
+      state.tracker = Detect.createTracker(trackerOptions());
+      state.tracker.setFlipOrder(state.flip);
+      state.tracker.startCalibration(options.expected || 0);
+      state.flashes = {};
+      const tsBase = Math.max(performance.now(), state.lastTs) + 1000;     // the model needs ever-increasing timestamps
+      const frames = [], detections = [], calibration = [], trackerEvents = [];
+      let lastCal = '', lastCount = -1;
+      const started = performance.now();
+      for (let t = 0; t < duration && !job.stop; t += step) {
+        await seekTo(v, t);
+        const tMs = Math.round(t * 1000);
+        const res = state.landmarker.detectForVideo(v, tsBase + tMs); state.lastTs = tsBase + tMs;
+        const poses = (res && res.landmarks) || [];
+        state.tracker.setAspect(v.videoWidth / v.videoHeight);
+        const frame = state.tracker.update(tMs, poses);
+        for (const e of frame.events) { trackerEvents.push(e); }
+        state.lastFrame = { poses: poses, frame: frame, at: tMs };
+        for (const d of frame.detections) {
+          state.flashes[d.slot] = { move: d.move, until: tMs + MOVE_FLASH_MS };
+          if (d.cancels) { const prev = detections.slice().reverse().find((x) => x.slot === d.slot && x.move === d.cancels && !x.cancelled); if (prev) { prev.cancelled = true; } }
+          detections.push({ tMs: tMs, slot: d.slot, move: d.move, strength: d.strength, cancels: d.cancels || null, unsure: !!d.unsure });
+          addLog('info', (tMs / 1000).toFixed(2) + ' s — ' + playerFor(d.slot).name + ': ' + MOVE_WORD[d.move].toLowerCase());
+        }
+        const cal = frame.calibration.state + '/' + state.tracker.playerCount();
+        if (cal !== lastCal) { calibration.push({ tMs: tMs, state: frame.calibration.state, players: state.tracker.playerCount(), seen: frame.calibration.seen }); lastCal = cal; }
+        frames.push({
+          tMs: tMs, poses: poses.length, valid: frame.validPoses, calibration: frame.calibration.state,
+          tracks: frame.tracks.map((k) => ({ id: k.id, pose: k.poseIndex, slot: k.slot })),
+          people: frame.people.map((p) => ({ slot: p.slot, state: p.state, pose: p.poseIndex, visible: p.visible, body: p.body || null, framing: p.framing || null,
+            metrics: p.metrics ? Object.fromEntries(Object.entries(p.metrics).map(([k, val]) => [k, typeof val === 'number' ? round(val, 3) : val])) : null })),
+          points: poses.map(keyPoints)
+        });
+        state.stats.poses = poses.length;
+        resizeOverlay(); draw(tMs); renderPrompt(frame);
+        if (frames.length % 15 === 0) {
+          el.fileLine.textContent = 'Analysing ' + file.name + ': ' + t.toFixed(1) + ' of ' + duration.toFixed(1) + ' s (' + detections.length + ' moves so far)';
+          await new Promise((r) => window.setTimeout(r, 0));     // let the page draw
+        }
+        lastCount = poses.length;
+      }
+      job.result = {
+        kind: 'runplay-camera-analysis', v: 1, file: file.name, fileBytes: file.size, durationS: round(duration, 3), stepS: round(step, 4),
+        video: { width: v.videoWidth, height: v.videoHeight }, cameraPosition: state.view, stoppedEarly: job.stop,
+        tookMs: Math.round(performance.now() - started),
+        detector: { library: '@mediapipe/tasks-vision 0.10.21', model: MODEL_FILE, delegate: state.delegate, numPoses: NUM_POSES },
+        thresholds: Object.assign({}, T),
+        pointsNote: 'points[pose][name] = [x, y, visibility] in the raw frame (0..1, y down). Names: ' + Object.keys(KEY_POINTS).join(', '),
+        calibration: calibration, trackerEvents: trackerEvents, detections: detections, frames: frames
+      };
+      job.url = URL.createObjectURL(new Blob([JSON.stringify(job.result)], { type: 'application/json' }));
+      el.linkAnalysis.href = job.url; el.linkAnalysis.download = file.name.replace(/\.[^.]+$/, '') + '-analysis.json';
+      el.fileResult.hidden = false;
+      el.fileLine.textContent = 'Done: ' + file.name + ', ' + frames.length + ' frames in ' + (job.result.tookMs / 1000).toFixed(1) + ' s, ' + detections.length + ' moves.';
+    } catch (e) {
+      el.fileLine.textContent = 'Could not analyse the file: ' + (e && e.message ? e.message : e);
+      noteError('File analysis', e);
+    }
+    job.running = false;
+    el.btnFileStop.hidden = true; el.btnFileCamera.hidden = false;
+    return job.result;
+  }
+
+  function backToCamera() {
+    if (state.analysis && state.analysis.running) { return; }
+    el.btnFileCamera.hidden = true;
+    el.video.removeAttribute('src'); el.video.load();
+    state.tracker = Detect.createTracker(trackerOptions());
+    startCamera();
+  }
+
   // ---------- camera position ----------
+  function trackerOptions() { return { view: state.view, maxPlayers: MAX_PLAYERS }; }
+
   function applyView() {
-    const back = state.view === 'back';
-    // In front: mirror a selfie camera so it feels like a mirror. Behind: never mirror — it should look like
-    // looking over the players' shoulders, with their left on the left of the picture.
-    state.mirrored = state.selfie && !back;
+    const v = state.view;
+    // In front: mirror a selfie camera so it feels like a mirror. Behind or at the side: never mirror — it should
+    // look like standing where the camera stands.
+    state.mirrored = state.selfie && v === 'front';
     el.video.classList.toggle('mirrored', state.mirrored);
-    el.viewFront.setAttribute('aria-pressed', String(!back));
-    el.viewBack.setAttribute('aria-pressed', String(back));
-    el.viewNote.textContent = back
+    el.viewFront.setAttribute('aria-pressed', String(v === 'front'));
+    el.viewBack.setAttribute('aria-pressed', String(v === 'back'));
+    el.viewSide.setAttribute('aria-pressed', String(v === 'side'));
+    el.viewNote.textContent = v === 'back'
       ? 'Camera behind the players, looking at their backs and the TV. Left and right are swapped to match. Backs are harder for the model: expect more misses.'
-      : 'Camera beside or under the TV, looking at the players’ faces.';
-    state.tracker.setCameraBehind(back);
+      : (v === 'side'
+        ? 'Camera at the side. Jump and duck are scored; left and right are NOT (they cannot be seen from the side). Player 1 is the one nearest the camera. With more than one player they may hide each other.'
+        : 'Camera beside or under the TV, looking at the players’ faces.');
+    state.tracker.setView(v);
   }
   function setView(view) {
     if (state.view === view) { return; }
     state.view = view;
     try { window.localStorage.setItem(VIEW_KEY, view); } catch (e) { /* private mode */ }
     applyView();
-    startCalibration();
-    addLog('info', 'Camera position: ' + (view === 'back' ? 'behind the players' : 'in front of the players') + '. Stand still to calibrate again.');
+    resetScorer();
+    beginAssignment('auto');
+    addLog('info', 'Camera position: ' + ({ back: 'behind the players', side: 'at the side', front: 'in front of the players' })[view] + '. Stand still to calibrate again.');
   }
 
-  // ---------- calibration ----------
-  function startCalibration() {
-    state.tracker.setFlipOrder(state.flip);
-    state.tracker.startCalibration(state.players.length);
+  // ---------- who is who ----------
+  // Two ways to say which person is which player:
+  //   'auto'   everyone stands still for 2 s and players are handed out in order (left to right, or nearest first from the side);
+  //   'manual' the parent taps each player in the picture; everyone else is a bystander and is ignored.
+  function expectedCount() { return state.players.length; }
+  function logAssign(what, extra) {
+    const entry = Object.assign({ wallMs: Date.now(), runMs: runClock() === null ? null : Math.round(runClock()), what: what }, extra || {});
+    state.assignLog.push(entry);
+    if (state.assignLog.length > 400) { state.assignLog.shift(); }
+    if (rec.log) { rec.log.assignments.push(entry); }
+  }
+  function beginAssignment(how) {
+    closeChooser();
     state.flashes = {};
+    state.tracker.setFlipOrder(state.flip);
+    if (how === 'manual') { state.tracker.startManual(expectedCount() || MAX_PLAYERS); }
+    else { state.tracker.startCalibration(expectedCount()); }
+    logAssign(how === 'manual' ? 'pick players by hand' : 'automatic assignment started', { players: expectedCount() });
+  }
+  function startCalibration() { beginAssignment('auto'); }
+
+  // Box around a person in raw frame coordinates (0..1), from the landmarks the model is fairly sure of.
+  function boxOf(lm) {
+    let x0 = 1, y0 = 1, x1 = 0, y1 = 0, n = 0;
+    for (const i of BOX_POINTS) {
+      const p = lm[i];
+      if (!p || (p.visibility ?? 1) < 0.3) { continue; }
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); n++;
+    }
+    if (n < 2) { return null; }
+    const padX = (x1 - x0) * 0.15 + 0.01, padY = (y1 - y0) * 0.12 + 0.01;
+    return { x0: Math.max(0, x0 - padX), y0: Math.max(0, y0 - padY * 2.2), x1: Math.min(1, x1 + padX), y1: Math.min(1, y1 + padY) };
+  }
+  // The same box on the page (CSS pixels inside the stage), mirrored like the preview and never smaller than a fingertip.
+  function cssBox(box) {
+    const W = el.overlay.clientWidth, H = el.overlay.clientHeight;
+    let left = (state.mirrored ? 1 - box.x1 : box.x0) * W, right = (state.mirrored ? 1 - box.x0 : box.x1) * W;
+    let top = box.y0 * H, bottom = box.y1 * H;
+    if (right - left < MIN_TAP_PX) { const c = (left + right) / 2; left = c - MIN_TAP_PX / 2; right = c + MIN_TAP_PX / 2; }
+    if (bottom - top < MIN_TAP_PX) { const c = (top + bottom) / 2; top = c - MIN_TAP_PX / 2; bottom = c + MIN_TAP_PX / 2; }
+    return { left: left, top: top, right: right, bottom: bottom };
+  }
+  // Everyone the tracker is following in the latest frame, with their box and (if any) player slot.
+  function peopleOnScreen() {
+    const lf = state.lastFrame;
+    if (!lf) { return []; }
+    const out = [];
+    for (const tr of lf.frame.tracks) {
+      const lm = lf.poses[tr.poseIndex];
+      const box = lm && boxOf(lm);
+      if (!box) { continue; }
+      // while automatic calibration is still collecting, "slot" is the place they would get
+      const cal = lf.frame.people.find((p) => p.poseIndex === tr.poseIndex);
+      out.push({ trackId: tr.id, poseIndex: tr.poseIndex, slot: tr.slot, person: cal || null, box: box, css: cssBox(box), lm: lm, framing: tr.framing });
+    }
+    return out;
+  }
+
+  function onStageTap(e) {
+    if (e.target.closest && e.target.closest('.chooser')) { return; }
+    const rect = el.overlay.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const hits = peopleOnScreen().filter((p) => x >= p.css.left && x <= p.css.right && y >= p.css.top && y <= p.css.bottom);
+    if (!hits.length) { closeChooser(); return; }
+    hits.sort((a, b) => (a.css.right - a.css.left) * (a.css.bottom - a.css.top) - (b.css.right - b.css.left) * (b.css.bottom - b.css.top));
+    const hit = hits[0];
+    const person = hit.slot !== null ? state.lastFrame.frame.people.find((p) => p.slot === hit.slot && !p.calibrating || p.slot === hit.slot && p.trackId === hit.trackId) : null;
+    if (person && person.unsure) {                       // "unsure — tap to confirm"
+      state.tracker.confirm(hit.slot);
+      logAssign('confirmed by tap', { slot: hit.slot, player: playerFor(hit.slot).name });
+      closeChooser();
+      return;
+    }
+    openChooser(hit, x, y);
+  }
+
+  function openChooser(hit, x, y) {
+    closeChooser();
+    const box = document.createElement('div');
+    box.className = 'chooser';
+    const title = document.createElement('p');
+    title.textContent = 'Who is this?';
+    box.append(title);
+    const count = expectedCount() || MAX_PLAYERS;
+    const taken = {};
+    for (const p of peopleOnScreen()) { if (p.slot !== null && state.tracker.mode() === 'manual') { taken[p.slot] = p.trackId; } }
+    for (let i = 0; i < count; i++) {
+      const who = playerFor(i);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.slot = String(i);
+      const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = who.color;
+      const label = document.createElement('span'); label.textContent = who.icon + ' ' + who.name;
+      b.append(dot, label);
+      if (taken[i] === hit.trackId) { b.classList.add('current'); }
+      else if (taken[i] !== undefined) { const t = document.createElement('small'); t.textContent = 'taken — move here'; b.append(t); }
+      b.addEventListener('click', () => { assignPerson(hit.trackId, i); });
+      box.append(b);
+    }
+    const none = document.createElement('button');
+    none.type = 'button'; none.className = 'none'; none.dataset.slot = 'none';
+    none.textContent = 'Not playing';
+    none.addEventListener('click', () => { assignPerson(hit.trackId, null); });
+    box.append(none);
+    el.stage.append(box);
+    const W = el.stage.clientWidth, H = el.stage.clientHeight;
+    box.style.left = Math.max(6, Math.min(W - box.offsetWidth - 6, x - box.offsetWidth / 2)) + 'px';
+    box.style.top = Math.max(6, Math.min(H - box.offsetHeight - 6, y - 20)) + 'px';
+    state.chooser = box;
+  }
+  function closeChooser() { if (state.chooser) { state.chooser.remove(); state.chooser = null; } }
+
+  function assignPerson(trackId, slot) {
+    closeChooser();
+    if (state.tracker.mode() !== 'manual') { state.tracker.startManual(expectedCount() || MAX_PLAYERS); }
+    const okay = state.tracker.assign(trackId, slot);
+    logAssign(slot === null ? 'tapped: not playing' : 'tapped: assigned', { trackId: trackId, slot: slot, player: slot === null ? null : playerFor(slot).name, ok: okay });
+    if (!okay) { addLog('info', 'That person moved out of the picture. Tap them again.'); }
+    else if (slot !== null) { addLog('info', playerFor(slot).name + ' picked. Stand still for 2 seconds.'); }
+    renderTally();
   }
 
   // ---------- per-frame work ----------
   function scheduleFrame() {
     if (el.video.requestVideoFrameCallback) { el.video.requestVideoFrameCallback(onFrame); }
     else { window.requestAnimationFrame(onFrame); }
+  }
+
+  // Tracker results -> flashes, logs, scorer. Shared by the live camera and (without a run clock) file analysis.
+  function digest(frame, now, rt) {
+    const live = !!state.scorer && !state.mismatch && rt !== null;
+    for (const ev of frame.events) {
+      const who = (ev.slot !== null && ev.slot !== undefined) ? playerFor(ev.slot).name : '';
+      logAssign('tracker: ' + ev.type, { slot: ev.slot, player: who, trackId: ev.trackId ?? null, reason: ev.reason || '', by: ev.by || '', lostMs: ev.lostMs ?? null });
+      if (ev.type === 'unsure') { addLog('info', who + ': not sure this is still them (' + ev.reason + '). Tap them to confirm.'); }
+      else if (ev.type === 'lost' && live) { addLog('info', who + ' left the picture.'); }
+      else if (ev.type === 'reacquired' && live) { addLog('info', who + ' is back.'); }
+    }
+    for (const d of frame.detections) {
+      state.flashes[d.slot] = { move: d.move, until: now + MOVE_FLASH_MS };
+      if (rec.log) {
+        const who = playerFor(d.slot);
+        rec.log.detections.push({ wallMs: Math.round(WALL0 + now), runMs: rt === null ? null : Math.round(rt), slot: d.slot, playerId: who.id, name: who.name,
+          move: d.move, strength: d.strength, cancels: d.cancels || null, unsure: !!d.unsure });
+      }
+      if (live && state.scorer.players[d.slot]) { state.scorer.noteDetection(state.scorer.players[d.slot].id, rt, d.move, d.cancels); }
+      if (!live) { addLog('info', playerFor(d.slot).name + ': ' + MOVE_WORD[d.move].toLowerCase() + (d.cancels ? ' (the ' + d.cancels + ' just before was the wind-up)' : '')); }
+    }
+    if (live) {
+      for (const p of frame.people) {
+        if (!p.calibrating && state.scorer.players[p.slot]) { state.scorer.notePresence(state.scorer.players[p.slot].id, rt, p.visible, p.unsure); }
+      }
+    }
   }
 
   function onFrame() {
@@ -541,11 +828,12 @@
 
     const now = performance.now();
     let result;
-    try { result = state.landmarker.detectForVideo(v, now); }
+    try { result = state.landmarker.detectForVideo(v, now); state.lastTs = now; }
     catch (e) { noteError('Pose detection', e); return; }
     const poses = (result && result.landmarks) || [];
     const took = performance.now() - now;
 
+    state.tracker.setAspect(v.videoWidth / v.videoHeight);
     const frame = state.tracker.update(now, poses);
     state.lastFrame = { poses: poses, frame: frame, at: now };
 
@@ -559,26 +847,11 @@
     while (stats.recent.length && stats.recent[0] < now - 2000) { stats.recent.shift(); }
     stats.fps = stats.recent.length > 1 ? (stats.recent.length - 1) * 1000 / (now - stats.recent[0]) : 0;
 
-    // moves -> flashes on the picture, and into the scorer when a known run is playing
-    const rt = runClock(now);
-    const live = !!state.scorer && !state.mismatch && rt !== null;
-    for (const d of frame.detections) {
-      state.flashes[d.slot] = { move: d.move, until: now + MOVE_FLASH_MS };
-      if (rec.log) {
-        const who = playerFor(d.slot);
-        rec.log.detections.push({ wallMs: Math.round(WALL0 + now), runMs: rt === null ? null : Math.round(rt), slot: d.slot, playerId: who.id, name: who.name, move: d.move, strength: d.strength });
-      }
-      if (live && state.scorer.players[d.slot]) { state.scorer.noteDetection(state.scorer.players[d.slot].id, rt, d.move); }
-      if (!live) { addLog('info', playerFor(d.slot).name + ': ' + MOVE_WORD[d.move].toLowerCase()); }
-    }
-    if (live) {
-      for (const p of frame.people) {
-        if (!p.calibrating && state.scorer.players[p.slot]) { state.scorer.notePresence(state.scorer.players[p.slot].id, rt, p.visible); }
-      }
-    }
-    // Trying things out with no run: when somebody extra has been in the picture for a while, calibrate again to add them.
-    // (With a run, the number of players comes from the recipe and extra people are ignored.)
-    if (!state.players.length && state.tracker.isCalibrated() && state.tracker.playerCount() < NUM_POSES &&
+    digest(frame, now, runClock(now));
+
+    // Trying things out with no run and nobody tapped: when somebody extra has been in the picture for a while,
+    // calibrate again to add them. (With a run, the number of players comes from the recipe and extra people are ignored.)
+    if (!state.players.length && state.tracker.mode() === 'auto' && state.tracker.isCalibrated() && state.tracker.playerCount() < MAX_PLAYERS &&
         frame.validPoses > state.tracker.playerCount()) {
       if (!state.extraPeopleSince) { state.extraPeopleSince = now; }
       else if (now - state.extraPeopleSince > EXTRA_PERSON_MS) { state.extraPeopleSince = 0; startCalibration(); }
@@ -603,7 +876,7 @@
           expected: r.expected, trick: r.trick, result: r.outcome, note: r.note, callT: r.callT, hitT: r.hitT, windowFrom: r.windowFrom, windowTo: r.windowTo,
           moveRunMs: r.moveT, moveMinusHitMs: r.deltaMs, movesInWindow: r.moves, sentToTv: r.outcome === 'missed' && !state.dryRun });
       }
-      if (r.outcome === 'missed' && !state.dryRun) { sendJudge(r); }
+      if (r.outcome === 'missed' && !state.dryRun) { sendJudge(r); }       // "not seen" and "not scored" never send anything
     }
   }
 
@@ -617,6 +890,15 @@
     if (el.overlay.width !== w || el.overlay.height !== h) { el.overlay.width = w; el.overlay.height = h; }
   }
 
+  function tagText(slot, person, now) {
+    const who = playerFor(slot);
+    const flash = state.flashes[slot];
+    if (person && person.unsure) { return { text: who.icon + ' ' + who.name + '? tap to confirm', hot: true }; }
+    if (person && person.calibrating) { return { text: who.icon + ' ' + who.name + ': stand still ' + Math.round((person.progress || 0) * 100) + '%', hot: false }; }
+    if (flash && flash.until > now) { return { text: who.icon + ' ' + who.name + ': ' + MOVE_WORD[flash.move] + '!', hot: true }; }
+    return { text: who.icon + ' ' + who.name, hot: false };
+  }
+
   function draw(now) {
     const W = el.overlay.width, H = el.overlay.height;
     ctx.clearRect(0, 0, W, H);
@@ -625,15 +907,19 @@
     const X = (x) => (state.mirrored ? 1 - x : x) * W;       // mirror the drawing exactly like the preview
     const Y = (y) => y * H;
     const unit = Math.max(2, W / 220);
-    const slotOfPose = {};
-    for (const p of lf.frame.people) { if (p.poseIndex >= 0) { slotOfPose[p.poseIndex] = p; } }
+    const scale = W / Math.max(1, el.overlay.clientWidth);
+    const manual = state.tracker.mode() === 'manual';
 
-    lf.poses.forEach((lm, i) => {
-      const person = slotOfPose[i];
-      const who = person ? playerFor(person.slot) : null;
-      ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.45)';
+    for (const p of peopleOnScreen()) {
+      const lm = p.lm;
+      const slot = manual ? p.slot : (p.person ? p.person.slot : p.slot);     // while auto-calibrating, show the place they would get
+      const player = (slot !== null && slot !== undefined);
+      const who = player ? playerFor(slot) : null;
+      const person = player ? lf.frame.people.find((q) => q.slot === slot) : null;
+      // skeleton: players in their colour, everyone else dim
+      ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.38)';
       ctx.fillStyle = ctx.strokeStyle;
-      ctx.lineWidth = who ? unit * 1.6 : unit;
+      ctx.lineWidth = who ? unit * 1.6 : unit * 0.9;
       ctx.lineCap = 'round';
       ctx.beginPath();
       for (const [a, b] of BONES) {
@@ -641,41 +927,69 @@
         ctx.moveTo(X(lm[a].x), Y(lm[a].y)); ctx.lineTo(X(lm[b].x), Y(lm[b].y));
       }
       ctx.stroke();
-      if (lm[0]) { ctx.beginPath(); ctx.arc(X(lm[0].x), Y(lm[0].y), unit * 3, 0, Math.PI * 2); ctx.fill(); }
-      if (!who || !lm[0]) { return; }
-      // name tag above the head, and the move just detected
-      const flash = state.flashes[person.slot];
-      const text = (flash && flash.until > now) ? who.name + ': ' + MOVE_WORD[flash.move] + '!' : who.name;
+      // outline box = the tap target
+      const c = p.css;
+      ctx.save();
+      ctx.lineWidth = unit * (who ? 0.9 : 0.7);
+      ctx.strokeStyle = who ? who.color : 'rgba(255,255,255,.7)';
+      if (!who || (person && person.unsure)) { ctx.setLineDash([unit * 3, unit * 2.5]); }
+      if (person && person.unsure) { ctx.strokeStyle = '#FFC93C'; ctx.lineWidth = unit * 1.4; }
+      ctx.beginPath(); ctx.roundRect(c.left * scale, c.top * scale, (c.right - c.left) * scale, (c.bottom - c.top) * scale, unit * 4); ctx.stroke();
+      ctx.restore();
+      // tag above the head: avatar icon + name (players), or an invitation to tap (everyone else, when picking by hand)
+      let tag;
+      if (who) { tag = tagText(slot, person, now); }
+      else if (manual) { tag = { text: 'tap to pick', hot: false, plain: true }; }
+      else { continue; }
       ctx.font = 'bold ' + Math.round(unit * 7) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
-      const tw = ctx.measureText(text).width, th = unit * 10;
-      const tx = Math.min(W - tw - unit * 6, Math.max(unit, X(lm[0].x) - tw / 2 - unit * 2.5));
-      const ty = Math.max(unit, Y(lm[0].y) - unit * 8 - th);
-      ctx.fillStyle = (flash && flash.until > now) ? '#FFC93C' : who.color;
+      const tw = ctx.measureText(tag.text).width, th = unit * 10;
+      const cx = (c.left + c.right) / 2 * scale;
+      const tx = Math.min(W - tw - unit * 6, Math.max(unit, cx - tw / 2 - unit * 2.5));
+      const ty = Math.max(unit, c.top * scale - th - unit * 1.5);
+      ctx.fillStyle = tag.plain ? 'rgba(31,33,64,.75)' : (tag.hot ? '#FFC93C' : who.color);
       ctx.beginPath(); ctx.roundRect(tx, ty, tw + unit * 5, th, unit * 3); ctx.fill();
-      ctx.fillStyle = '#1F2140';
+      ctx.fillStyle = tag.plain ? '#fff' : '#1F2140';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, tx + unit * 2.5, ty + th / 2 + unit * 0.4);
-    });
+      ctx.fillText(tag.text, tx + unit * 2.5, ty + th / 2 + unit * 0.4);
+    }
   }
 
   // ---------- text on and around the picture ----------
+  function framingLine(frame) {
+    // What the camera can see of the players (or of everyone, before players are known).
+    if (!frame) { return { text: '', kind: '' }; }
+    const list = frame.people.filter((p) => p.visible).map((p) => p.framing);
+    const all = list.length ? list : frame.tracks.map((t) => t.framing);
+    if (!all.length) { return { text: 'Step back: I can’t see anyone’s head and shoulders.', kind: 'bad' }; }
+    if (all.includes('close')) { return { text: 'Step back: too close. I need head and shoulders with room below them to see a duck.', kind: 'bad' }; }
+    if (all.includes('upper')) { return { text: 'Upper body only — works, but less accurate. Step back if you can: I can’t see your legs.', kind: 'warn' }; }
+    return { text: 'Good: I can see head to knees.', kind: 'good' };
+  }
+
   function renderPrompt(frame) {
-    let html = '';
+    let html = '', top = false;
     if (state.modelState === 'loading') { html = 'Getting the pose model ready…'; }
     else if (state.modelState !== 'ready') { html = ''; }
     else if (frame) {
       const c = frame.calibration;
       const want = c.expected;
-      if (c.state === 'waiting') {
-        if (!c.seen) { html = 'Step back until the camera can see you from head to knees.'; }
-        else if (want && c.seen !== want) { html = 'I can see ' + c.seen + ' of ' + want + ' players.<small>Everyone step into the picture, side by side.</small>'; }
+      if (c.state === 'manual') {
+        top = true;
+        if (c.assigned < want) { html = 'Pick players: tap each player in the picture (' + c.assigned + ' of ' + want + ' picked)'; }
+        else if (c.ready < want) { html = 'Stand still for 2 seconds…'; }
+      } else if (c.state === 'waiting') {
+        if (!c.seen) { html = 'Step back until the camera can see your head and shoulders.'; }
+        else if (want && c.seen !== want) { html = 'I can see ' + c.seen + ' of ' + want + ' players.<small>Everyone step into the picture, side by side — or tap the players.</small>'; }
         else { html = 'Stand still for 2 seconds…'; }
       } else if (c.state === 'collecting') {
         html = 'Stand still…<div class="bar"><i style="width:' + Math.round(c.progress * 100) + '%"></i></div>';
       }
     }
+    el.prompt.classList.toggle('top', top);
     if (el.prompt.dataset.html !== html) { el.prompt.dataset.html = html; el.prompt.innerHTML = html; el.prompt.hidden = !html; }
     else if (html && frame && frame.calibration.state === 'collecting') { el.prompt.innerHTML = html; }
+    const fl = framingLine(frame);
+    if (el.framing.dataset.text !== fl.text) { el.framing.dataset.text = fl.text; el.framing.textContent = fl.text; el.framing.className = 'framing ' + fl.kind; el.framing.hidden = !fl.text; }
   }
 
   function renderCallout() {
@@ -689,6 +1003,7 @@
         const watching = rt >= up.window.from;
         if (up.event.trick) { text = 'Trick call (' + MOVE_WORD[up.event.move] + '): ' + who + ' should stay still'; cls += ' trick'; }
         else { text = who + ': ' + MOVE_WORD[up.event.move] + (inMs > 0 ? ' in ' + (inMs / 1000).toFixed(1) + ' s' : ' now'); }
+        if (state.view === 'side' && (up.event.move === 'left' || up.event.move === 'right')) { text += ' (not scored from the side)'; }
         if (watching) { cls += ' live'; }
       }
     }
@@ -714,24 +1029,33 @@
     const now = performance.now();
     const count = state.players.length || state.tracker.playerCount();
     const people = (state.lastFrame && state.lastFrame.frame.people) || [];
+    const side = state.view === 'side';
     const rows = [];
     for (let i = 0; i < count; i++) {
       const who = playerFor(i);
-      const person = people.find((p) => p.slot === i && !p.calibrating);
-      const t = (state.scorer && state.scorer.tally[who.id]) || { done: 0, missed: 0, unseen: 0 };
+      const person = people.find((p) => p.slot === i);
+      const t = (state.scorer && state.scorer.tally[who.id]) || { done: 0, missed: 0, unseen: 0, notscored: 0 };
       const row = document.createElement('div');
       const flash = state.cardFlash[who.id];
-      row.className = 'player' + (person && !person.visible ? ' lost' : '') + (flash && flash.until > now ? ' flash-' + flash.kind : '');
+      const ok = person && person.visible && !person.calibrating && person.state !== 'unassigned';
+      row.className = 'player' + (!ok ? ' lost' : '') + (flash && flash.until > now ? ' flash-' + flash.kind : '');
       const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = who.color;
-      const name = document.createElement('span'); name.className = 'name'; name.textContent = who.name;
+      const name = document.createElement('span'); name.className = 'name'; name.textContent = who.icon + ' ' + who.name;
       const where = document.createElement('span'); where.className = 'where';
-      const side = count === 1 ? '' : (i === 0 ? 'on the left of the row' : (i === count - 1 ? 'on the right of the row' : 'in the middle'));
-      where.textContent = !state.tracker.isCalibrated() ? 'waiting for calibration'
-        : (!person || !person.visible ? 'not in view' : (person.facingAway ? 'in view, but back to the camera?' : ('in view' + (side ? ', ' + side : ''))));
+      const place = count === 1 ? '' : (side ? (i === 0 ? 'nearest the camera' : (i === count - 1 ? 'furthest from the camera' : 'in the middle'))
+        : (i === 0 ? 'on the left of the row' : (i === count - 1 ? 'on the right of the row' : 'in the middle')));
+      let text;
+      if (!person || person.state === 'unassigned') { text = state.tracker.mode() === 'manual' ? 'not picked yet — tap them in the picture' : 'waiting for calibration'; }
+      else if (person.calibrating) { text = 'stand still…'; }
+      else if (person.unsure) { text = 'unsure it is still them — tap them to confirm (not scored meanwhile)'; }
+      else if (!person.visible) { text = 'not in view'; }
+      else if (person.facingAway) { text = 'in view, but back to the camera? (set Camera position)'; }
+      else { text = 'in view' + (person.framing === 'upper' ? ', upper body only' : '') + (place && state.tracker.mode() === 'auto' ? ', ' + place : ''); }
+      where.textContent = text;
       name.append(where);
       const nums = document.createElement('span'); nums.className = 'nums';
       nums.innerHTML = '<span>did <b>' + t.done + '</b></span> · <span class="miss">missed <b>' + t.missed + '</b></span>' +
-        (t.unseen ? ' · <span>not seen ' + t.unseen + '</span>' : '');
+        (t.unseen ? ' · <span>not seen ' + t.unseen + '</span>' : '') + (t.notscored ? ' · <span>not scored ' + t.notscored + '</span>' : '');
       row.append(dot, name, nums);
       rows.push(row);
     }
@@ -744,16 +1068,31 @@
     let line;
     if (state.mismatch) { line = state.mismatch + ' Use the test-run button below, or have the TV send “runinfo” (see README).'; }
     else if (state.recipe) {
-      line = 'Scoring “' + (state.recipe.title || 'run') + '” from ' + state.recipeSource + '. ' +
-        (state.dryRun ? 'Dry run: the TV keeps its own scores.' : 'Misses are sent to the TV (' + state.judgesSent + ' so far).') +
-        ' Left of the row means left as the players look at the TV.';
-    } else { line = 'No run yet. Moves you make are shown on the picture so you can try things out.'; }
+      const excluded = state.recipe.players.filter((p) => p.mode === 'funny').map((p) => p.name);
+      line = 'Scoring “' + (state.recipe.title || 'run') + '” from ' + state.recipeSource + '. In front of the camera: ' +
+        (state.players.map((p) => p.name).join(', ') || 'nobody') + '.' +
+        (excluded.length ? ' Not expected at the camera: ' + excluded.join(', ') + ' (funny character played by the TV).' : '') + ' ' +
+        (state.dryRun ? 'Dry run: the TV keeps its own scores.' : 'Misses are sent to the TV (' + state.judgesSent + ' so far).');
+    } else { line = 'No run yet. Moves you make are shown on the picture so you can try things out. Tap a person to say who they are.'; }
     el.recipeLine.textContent = line;
   }
 
   // ---------- wiring ----------
   el.viewFront.addEventListener('click', () => setView('front'));
   el.viewBack.addEventListener('click', () => setView('back'));
+  el.viewSide.addEventListener('click', () => setView('side'));
+  el.btnPick.addEventListener('click', () => { beginAssignment('manual'); });
+  el.overlay.addEventListener('click', onStageTap);
+  el.fileInput.addEventListener('change', () => { if (el.fileInput.files[0]) { analyseFile(el.fileInput.files[0]); } });
+  el.btnFileStop.addEventListener('click', () => { if (state.analysis) { state.analysis.stop = true; } });
+  el.btnFileCamera.addEventListener('click', backToCamera);
+  el.stage.addEventListener('dragover', (e) => { e.preventDefault(); el.stage.classList.add('drop'); });
+  el.stage.addEventListener('dragleave', () => el.stage.classList.remove('drop'));
+  el.stage.addEventListener('drop', (e) => {
+    e.preventDefault(); el.stage.classList.remove('drop');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { analyseFile(f); }
+  });
   el.btnStart.addEventListener('click', startCamera);
   el.btnSwitch.addEventListener('click', switchCamera);
   el.btnCal.addEventListener('click', startCalibration);
@@ -794,7 +1133,10 @@
       frames: state.stats.frames, fps: Math.round(state.stats.fps * 10) / 10, inferMs: Math.round(state.stats.inferMs * 10) / 10,
       avgFps: state.stats.frames > 1 ? Math.round(state.stats.frames * 10000 / (performance.now() - state.stats.startedAt)) / 10 : 0,
       poses: state.stats.poses, maxPoses: state.stats.maxPoses,
-      calibrated: state.tracker.isCalibrated(), players: state.tracker.playerCount(),
+      calibrated: state.tracker.isCalibrated(), players: state.tracker.playerCount(), numPoses: NUM_POSES, assignmentMode: state.tracker.mode(),
+      people: state.lastFrame ? state.lastFrame.frame.people.map((p) => ({ slot: p.slot, state: p.state, visible: p.visible, unsure: !!p.unsure, framing: p.framing, trackId: p.trackId })) : [],
+      onScreen: peopleOnScreen().map((p) => ({ trackId: p.trackId, slot: p.slot, css: p.css, framing: p.framing })),
+      framingLine: el.framing.textContent, prompt: el.prompt.hidden ? '' : el.prompt.textContent, assignLog: state.assignLog.slice(-30),
       calibration: state.lastFrame ? state.lastFrame.frame.calibration : null,
       metrics: state.lastFrame ? state.lastFrame.frame.people.map((p) => p.metrics) : [],
       runClock: runClock(), status: state.status ? state.status.state : null, recipe: state.recipe ? state.recipe.id : null,
@@ -804,7 +1146,8 @@
       recording: { supported: rec.supported, mime: rec.mime, on: !!rec.recorder, startedBy: rec.startedBy, bytes: rec.bytes, chunks: rec.chunks.length,
         error: rec.error, last: rec.last ? { video: rec.last.videoFile.name, type: rec.last.videoFile.type, bytes: rec.last.videoFile.size, json: rec.last.jsonFile.name, durationMs: rec.last.durationMs } : null }
     }),
-    lastRecording: () => rec.last
+    lastRecording: () => rec.last,
+    analysis: () => state.analysis
   };
 
   applyView();
