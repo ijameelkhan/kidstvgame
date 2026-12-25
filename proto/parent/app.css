@@ -124,6 +124,7 @@ h2.title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; line-height
   margin: 6px 6px 0 0; background: var(--lilac); color: var(--purple);
 }
 .pill.g { background: #FFF1CC; color: #8A6500; }
+.pill.look { background: rgba(31,33,64,.07); color: var(--ink); }
 .add {
   margin-top: 14px; min-height: 64px; width: 100%; border-radius: 22px; border: 2.5px dashed rgba(108,77,246,.45);
   color: var(--purple); font-weight: 800; font-size: 17px; display: flex; align-items: center; justify-content: center; gap: 10px;

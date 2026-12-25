@@ -275,7 +275,11 @@ var RunPlayRecipe = (function () {
     var players = (settings.players || []).slice(0, 3).map(clonePlayer);
     var lang = runLang(settings, players);   // the same for every event of the run
     // the TV still reads player.lang, so every player carries the run language
-    players.forEach(function (p) { p.lang = lang; });
+    players.forEach(function (p) {
+      p.lang = lang;
+      // avatar is passed through for the TV; anything that is not a known id is dropped (default look)
+      if (p.avatar !== undefined && !(typeof p.avatar === 'string' && byId(C.AVATARS || [], p.avatar))) { delete p.avatar; }
+    });
 
     var moves = [];
     var wanted = settings.moves || [];

@@ -79,6 +79,7 @@ Settings = {
       kind: 'kid' | 'grownup',
       mode: 'play' | 'funny',              // funny = scripted comic character who gets things wrong
       level: 1 | 2 | 3,                    // Easy / Medium / Hard
+      avatar: 'kid' | 'robot' | 'hero' | 'fairy' | 'grandparent',   // optional look on the TV; missing -> default look (kid, or grandparent for a grown-up)
       lessons: ['numbers','letters','animals','shapes','colors','fruits'] }   // may be empty
   ]                                        // players have no language of their own; a stored player `lang` is ignored when settings.lang is set
 }
@@ -87,6 +88,7 @@ RunPlayRecipe.build(settings) -> Recipe
 RunPlayRecipe.defaultSettings() -> Settings   // Aisha (kid, level 2, letters+animals), Zayn (kid, level 1, numbers), Grandpa (grownup, funny, level 3, animals); school; 2 min; lang 'both'; all moves
 RunPlayContent.LESSONS  -> [ { id, title:{en,es}, icon:'🔢' } ... ]  // the six above
 RunPlayContent.ENVS     -> [ { id, title:{en,es} } ... ]
+RunPlayContent.AVATARS  -> [ { id, title:{en,es} } ... ]  // kid (Runner), robot, hero, fairy, grandparent
 
 Recipe = {
   v: 1, id: 'r-<seed>', title: 'School Run', env, durationMs,
@@ -131,6 +133,7 @@ Rules for `build`:
   ('es' if every play player is 'es', 'both' if any is 'both', else 'en'), and 'both' when no player carries a language.
   'both' → English main + Spanish sub, two say entries; 'es' → Spanish main, no sub, top 'PIP DICE'.
   Spanish must be correct, with accents and inverted punctuation (¡Salta! ¡Agáchate! ¡A la izquierda! ¡A la derecha!).
+- Avatar: a player's `avatar` is copied to `recipe.players[i].avatar` when it is one of `RunPlayContent.AVATARS`; missing or unknown → left undefined (never throws). It does not change the events.
 - Lesson content by level: numbers 1–5 / 1–10 / 1–20 (mix `count` doors with n ≤ 6 and `text` numerals); letters A–F / A–M / A–Z; animals, shapes, colors, fruits: at least 8 items each with en+es names.
   Wrong doors must be distinct from the answer and from each other.
 - Question prompts name the target: "Zayn, run to the door with 3 apples!" / "Zayn, ¡corre a la puerta con 3 manzanas!" — banner.main holds the short form (≤ 34 chars, e.g. "ZAYN: 3 APPLES!"), `say` holds the full sentence.
@@ -197,6 +200,7 @@ Mobile-first single page for iPhone Safari (also fine on a laptop), big tap targ
 - State in `localStorage` (`runplay.family`, `runplay.lastSettings`); first load uses `RunPlayRecipe.defaultSettings()`.
 - Top status chip: "TV connected" / "Waiting for TV…" from `presence` messages (`EventSource('/api/events?role=parent')`).
 - **Family**: list of players (max 3 selectable per run, up to 6 stored). Add / edit / remove a member: name, kid or grown-up, colour swatches,
+  avatar (Runner / Robot / Superhero / Fairy / Grandparent — optional; saved with the family and shown on the player's card),
   level (Easy / Medium / Hard), for grown-ups mode (Funny runner / Playing along), and lessons as add/remove chips from `RunPlayContent.LESSONS`.
 - **Run**: who's playing (toggle chips, 1–3), environment cards from `RunPlayContent.ENVS`, length 1 / 2 / 3 min, language (English / Español / Both — one choice for the whole run, remembered in `runplay.lastSettings`; default Both), moves (Jump, Duck, Dodge toggles),
   a one-line-per-player summary of lessons + level, and a big **Send to TV** button → build recipe with a fresh seed → `POST /api/send {to:'tv', msg:{type:'run', recipe}}` → switch to Now playing.

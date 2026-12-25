@@ -45,6 +45,16 @@
   var LANGS = [{ id: 'en', label: 'English' }, { id: 'es', label: 'Español' }, { id: 'both', label: 'Both' }];
   var LANG_NOTES = { en: 'Pip speaks English.', es: 'Pip habla español.', both: 'Pip says it in English, then in Spanish.' };
   function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
+  // looks a runner can pick (ids from RunPlayContent.AVATARS; the TV draws them)
+  var AVATAR_ICONS = { kid: '\uD83C\uDFC3', robot: '\uD83E\uDD16', hero: '\uD83E\uDDB8', fairy: '\uD83E\uDDDA', grandparent: '\uD83D\uDC74' };
+  var AVATARS = Array.isArray(Content.AVATARS) ? Content.AVATARS : [];
+  function isAvatar(id) { return typeof id === 'string' && AVATARS.some(function (a) { return a.id === id; }); }
+  // what the TV shows: the picked avatar, else the default look for a kid or a grown-up
+  function avatarOf(p) {
+    var id = isAvatar(p.avatar) ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid');
+    for (var i = 0; i < AVATARS.length; i++) { if (AVATARS[i].id === id) { return AVATARS[i]; } }
+    return null;
+  }
   var LEVELS = [{ id: 1, label: 'Easy' }, { id: 2, label: 'Medium' }, { id: 3, label: 'Hard' }];
   var MOVES = [{ id: 'jump', label: 'Jump' }, { id: 'duck', label: 'Duck' }, { id: 'dodge', label: 'Dodge' }];
   var ENV_ICONS = { school: '\uD83C\uDFEB', playground: '\uD83C\uDF33', house: '\uD83C\uDFE0',
@@ -80,7 +90,7 @@
     if (!name) { return null; }
     var known = lessonIds();
     var kind = p.kind === 'grownup' ? 'grownup' : 'kid';
-    return {
+    var out = {
       id: String(p.id || ('p' + (Date.now() + i))),
       name: name,
       color: typeof p.color === 'string' ? p.color : COLORS[i % COLORS.length],
@@ -91,6 +101,8 @@
         return known.indexOf(id) !== -1 && arr.indexOf(id) === idx;
       })
     };
+    if (isAvatar(p.avatar)) { out.avatar = p.avatar; }   // none stored (older family data) -> default look
+    return out;
   }
 
   function initialState() {
@@ -384,6 +396,8 @@
       var pills = [h('span', { 'class': 'pill' + (p.kind === 'grownup' ? ' g' : ''),
         text: p.kind === 'grownup' ? (p.mode === 'funny' ? 'Grown-up · Funny runner' : 'Grown-up · Playing along') : 'Kid' }),
         h('span', { 'class': 'pill', text: labelOf(LEVELS, p.level) })];
+      var look = avatarOf(p);
+      if (look) { pills.push(h('span', { 'class': 'pill look', text: (AVATAR_ICONS[look.id] || '') + ' ' + title(look) })); }
       m.appendChild(btn('card kid', { 'data-edit': p.id, onclick: function () { openEditor(p.id); } }, [
         avatar(p),
         h('span', { 'class': 'txt' }, [
@@ -532,6 +546,22 @@
         onclick: function () { set('color', c); }
       }, h('i', { style: 'background:' + c }));
     })));
+
+    if (AVATARS.length) {
+      var look = avatarOf(d);
+      m.appendChild(h('div', { 'class': 'flabel' }, ['Avatar', h('small', { text: 'how they look on the TV' })]));
+      m.appendChild(h('div', { 'class': 'envs looks' }, AVATARS.map(function (a) {
+        var sel = !!look && look.id === a.id;
+        return btn('env' + (sel ? ' sel' : ''), {
+          'data-avatar': a.id, 'aria-pressed': sel ? 'true' : 'false',
+          onclick: function () { set('avatar', a.id); }
+        }, [
+          h('span', { 'class': 'pic', text: AVATAR_ICONS[a.id] || '\uD83C\uDFC3' }),
+          h('span', { 'class': 'nm', text: title(a) }),
+          h('span', { 'class': 'check', text: '✓' })
+        ]);
+      })));
+    }
 
     m.appendChild(h('div', { 'class': 'flabel', text: 'Level' }));
     m.appendChild(seg(LEVELS, d.level, function (v) { set('level', v); }, 'level'));

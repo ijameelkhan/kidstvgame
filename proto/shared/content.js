@@ -31,6 +31,15 @@ var RunPlayContent = (function () {
     { id: 3, title: { en: 'Hard', es: 'Difícil' } }
   ];
 
+  // looks a player can pick; the TV draws them (no avatar -> the default look for a kid or a grown-up)
+  var AVATARS = [
+    { id: 'kid', title: { en: 'Runner', es: 'Corredor' } },
+    { id: 'robot', title: { en: 'Robot', es: 'Robot' } },
+    { id: 'hero', title: { en: 'Superhero', es: 'Superhéroe' } },
+    { id: 'fairy', title: { en: 'Fairy', es: 'Hada' } },
+    { id: 'grandparent', title: { en: 'Grandparent', es: 'Abuelo' } }
+  ];
+
   var LANGS = [
     { id: 'en', title: 'English' },
     { id: 'es', title: 'Español' },
@@ -141,6 +150,7 @@ var RunPlayContent = (function () {
     ENVS: ENVS,
     LEVELS: LEVELS,
     LANGS: LANGS,
+    AVATARS: AVATARS,
     MOVE_SETTINGS: MOVE_SETTINGS,
     MOVES: MOVES,
     NUMBER_MAX: NUMBER_MAX,

@@ -383,6 +383,29 @@ Math.random = realRandom;
     .forEach(function (text) { ok(seenEs[text], 'expected to see "' + text + '" in Spanish runs'); });
 })();
 
+// ---------- avatars ----------
+var AVATAR_IDS = ['kid', 'robot', 'hero', 'fairy', 'grandparent'];
+ok(deepEq(Content.AVATARS.map(function (a) { return a.id; }), AVATAR_IDS), 'AVATARS ids');
+Content.AVATARS.forEach(function (a) { ok(a.title.en && a.title.es, 'avatar ' + a.id + ' titles'); });
+ok(Recipe.defaultSettings().players.every(function (p) { return !('avatar' in p); }), 'default players have no avatar');
+ok(Recipe.build(Recipe.defaultSettings()).players.every(function (p) { return !('avatar' in p); }), 'default recipe players have no avatar');
+AVATAR_IDS.forEach(function (id) {
+  var st = S([P('p1', 'Aisha', { avatar: id }), P('p2', 'Zayn')]);
+  var r = Recipe.build(st);
+  ok(r.players[0].avatar === id, 'avatar ' + id + ' is kept on the recipe player');
+  ok(!('avatar' in r.players[1]), 'a player without an avatar stays without one');
+  ok(st.players[0].avatar === id, 'settings keep their avatar');
+  var plain = S([P('p1', 'Aisha'), P('p2', 'Zayn')]);
+  ok(deepEq(Recipe.build(plain).events, r.events), 'avatar ' + id + ' does not change the events');
+});
+[null, '', 'dragon', 'KID', 3, {}, ['robot'], 'toString', 'constructor'].forEach(function (bad) {
+  var st = S([P('p1', 'Aisha', { avatar: bad })]);
+  var r = null;
+  try { r = Recipe.build(st); } catch (e) { ok(false, 'build threw for avatar ' + JSON.stringify(bad) + ': ' + e.message); }
+  ok(r && r.players[0].avatar === undefined, 'unknown avatar ' + JSON.stringify(bad) + ' is dropped');
+  ok(deepEq(st.players[0].avatar, bad), 'unknown avatar is left alone in settings');
+});
+
 // ---------- one language per run ----------
 ['en', 'es', 'both'].forEach(function (lang) {
   SEEDS.forEach(function (seed) {
