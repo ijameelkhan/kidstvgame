@@ -190,6 +190,17 @@
     if (fill) { g.fillStyle = fill; g.fill(); }
     if (lw) { g.strokeStyle = stroke || INK; g.lineWidth = lw; g.stroke(); }
   }
+  /* Four-point polygon without allocating an array (used many times per frame). */
+  function quad(g, ax, ay, bx, by, cx, cy, dx, dy, fill, lw) {
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.lineTo(bx, by);
+    g.lineTo(cx, cy);
+    g.lineTo(dx, dy);
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = INK; g.lineWidth = lw; g.stroke(); }
+  }
   function seg(g, x1, y1, x2, y2, stroke, lw) {
     g.beginPath();
     g.moveTo(x1, y1);
@@ -273,13 +284,13 @@
   /* ---- environments ------------------------------------------------------ */
   function wallQuad(g, side, z0, z1, y0, y1, fill, lw) {
     var s0 = pscale(z0), s1 = pscale(z1), x = side * WALLX;
-    poly(g, [VX + x * s0, VY + y0 * s0, VX + x * s1, VY + y0 * s1,
-             VX + x * s1, VY + y1 * s1, VX + x * s0, VY + y1 * s0], fill, lw);
+    quad(g, VX + x * s0, VY + y0 * s0, VX + x * s1, VY + y0 * s1,
+         VX + x * s1, VY + y1 * s1, VX + x * s0, VY + y1 * s0, fill, lw);
   }
   function floorQuad(g, x0, x1, z0, z1, fill, lw) {
     var s0 = pscale(z0), s1 = pscale(z1);
-    poly(g, [VX + x0 * s0, VY + GROUND * s0, VX + x1 * s0, VY + GROUND * s0,
-             VX + x1 * s1, VY + GROUND * s1, VX + x0 * s1, VY + GROUND * s1], fill, lw);
+    quad(g, VX + x0 * s0, VY + GROUND * s0, VX + x1 * s0, VY + GROUND * s0,
+         VX + x1 * s1, VY + GROUND * s1, VX + x0 * s1, VY + GROUND * s1, fill, lw);
   }
   /* Calls fn(k, zNear, zFar) for every slab of depth `period` between ZNEAR and zFar,
      nearest last. k is the slab's absolute index, so colours stay attached as it moves. */
@@ -546,31 +557,44 @@
     var t = clamp(p.poseT === undefined || p.poseT === null ? 0.5 : p.poseT, 0, 1);
     var arc = Math.sin(Math.PI * t);
     var hold = Math.min(1, arc * 1.8);
+    hold = hold * hold * (3 - 2 * hold);               // eased: no kink entering or leaving a pose
     var ph = timeMs * 0.0165 + idx * 2.1;
     var sw = Math.sin(ph);
+    // the run cycle is always computed; every other pose is blended in and out of it
+    // by w, so nothing snaps on the frame a pose starts or ends (poseT 0 and 1 = running)
     var dy = -Math.abs(sw) * 8, dx = 0, rot = 0, sqx = 1, sqy = 1;
     var liftL = Math.max(0, sw), liftR = Math.max(0, -sw);
     var hlx = -108, hly = -190 + sw * 46, hrx = 108, hry = -190 - sw * 46;
+    var w = 0, pdy = 0, pL = 0, pR = 0, plx = hlx, ply = hly, prx = hrx, pry = hry;
 
     if (pose === 'jump') {
-      dy = -arc * 190; liftL = 0.75 * hold; liftR = 0.55 * hold;
-      hlx = -118; hrx = 118; hly = hry = -190 - 150 * hold;
+      w = hold; pdy = -arc * 190; pL = 0.75; pR = 0.55;
+      plx = -118; prx = 118; ply = pry = -340;
     } else if (pose === 'duck') {
-      sqy = 1 - (lk.grown ? 0.46 : 0.42) * hold; sqx = 1 + 0.14 * hold; dy = 0;
-      liftL = liftR = 0;
-      hlx = -122; hrx = 122; hly = hry = -200;
+      w = hold;
+      sqy = 1 - (lk.grown ? 0.46 : 0.42) * hold; sqx = 1 + 0.14 * hold;
+      plx = -122; prx = 122; ply = pry = -200;
     } else if (pose === 'left' || pose === 'right') {
       var dir = pose === 'left' ? -1 : 1;
+      w = hold; pdy = dy; pL = liftL; pR = liftR;      // legs keep running
       dx = dir * 60 * hold; rot = dir * 0.18 * hold;
-      hly = -190 - dir * 70 * hold; hry = -190 + dir * 70 * hold;
+      plx = hlx; prx = hrx; ply = -190 - dir * 70; pry = -190 + dir * 70;
     } else if (pose === 'oops') {
-      rot = Math.sin(timeMs * 0.018) * 0.13; dy = 0; liftL = liftR = 0;
-      hlx = -126; hrx = 126;
-      hly = -300 + Math.sin(timeMs * 0.03) * 45; hry = -300 - Math.sin(timeMs * 0.03) * 45;
+      w = Math.min(1, t * 6, (1 - t) * 6); w = w * w * (3 - 2 * w);
+      rot = Math.sin(timeMs * 0.018) * 0.13 * w;
+      plx = -126; prx = 126;
+      ply = -300 + Math.sin(timeMs * 0.03) * 45; pry = -300 - Math.sin(timeMs * 0.03) * 45;
     } else if (pose === 'cheer') {
-      dy = -Math.abs(Math.sin(timeMs * 0.008 + idx)) * 36; liftL = liftR = 0;
-      hlx = -120; hrx = 120;
-      hly = -345 + Math.sin(timeMs * 0.02) * 12; hry = -345 - Math.sin(timeMs * 0.02) * 12;
+      w = Math.min(1, t * 6, (1 - t) * 6); w = w * w * (3 - 2 * w);
+      pdy = -Math.abs(Math.sin(timeMs * 0.008 + idx)) * 36;
+      plx = -120; prx = 120;
+      ply = -345 + Math.sin(timeMs * 0.02) * 12; pry = -345 - Math.sin(timeMs * 0.02) * 12;
+    }
+    if (w > 0) {
+      dy += (pdy - dy) * w;
+      liftL += (pL - liftL) * w; liftR += (pR - liftR) * w;
+      hlx += (plx - hlx) * w; hly += (ply - hly) * w;
+      hrx += (prx - hrx) * w; hry += (pry - hry) * w;
     }
 
     var up = lk.up, sc = lk.sc;
@@ -711,7 +735,13 @@
   }
 
   /* ---- obstacles --------------------------------------------------------- */
-  function farAlpha(z) { return clamp((1.03 - z) / 0.1, 0, 1); }
+  /* Fades things in at the far wall, and out again once they are past the runners
+     (z < 0: they keep growing and sliding off the bottom while fading). */
+  var PASS_Z = -0.09;
+  function farAlpha(z) {
+    if (z < 0) { return clamp(1 - z / PASS_Z, 0, 1); }
+    return clamp((1.03 - z) / 0.1, 0, 1);
+  }
 
   function stripedBar(g, x0, y0, w, h, a, b, m) {
     box(g, x0, y0, w, h, h / 2, m ? GREY1 : a, 0);
@@ -732,8 +762,10 @@
     var cx = lane ? ob.x * LANE : 0;
     var half = lane ? 270 : WALLX - 30;
     var i;
+    var al = farAlpha(z);
+    if (al <= 0) { return; }
     g.save();
-    g.globalAlpha = farAlpha(z);
+    g.globalAlpha = al;
     g.translate(VX, VY + GROUND * s);
     g.scale(s, s);
     if (ob.kind === 'hurdle') {
@@ -897,8 +929,10 @@
     var reveal = (doors.reveal === null || doors.reveal === undefined) ? -1 : doors.reveal;
     var cols = n === 2 ? DOOR_COLS2 : DOOR_COLS3;
     var pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.011);
+    var al = farAlpha(z);
+    if (al <= 0) { return; }
     g.save();
-    g.globalAlpha = farAlpha(z);
+    g.globalAlpha = al;
     g.translate(VX, VY + GROUND * s);
     g.scale(s, s);
     for (var i = 0; i < n; i++) {
@@ -909,12 +943,12 @@
       g.translate(dx, 0);
       if (right) {
         // pulsing glow ring behind the right door
-        g.globalAlpha = farAlpha(z) * (0.45 + 0.4 * pulse);
+        g.globalAlpha = al * (0.45 + 0.4 * pulse);
         archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
         g.strokeStyle = YEL;
         g.lineWidth = 70 + 40 * pulse;
         g.stroke();
-        g.globalAlpha = farAlpha(z);
+        g.globalAlpha = al;
       }
       archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
       g.fillStyle = col; g.fill();
@@ -1028,6 +1062,35 @@
   }
 
   /* ---- screens ----------------------------------------------------------- */
+  /* The game stops sending an obstacle / doors the moment they reach the runners (z = 0),
+     which made a screen-wide bar or three big doors vanish in a single frame. The renderer
+     remembers the last one and carries it on past the camera at the speed it was moving,
+     fading out, unless the game itself keeps sending it with z below 0. */
+  var trail = { ob: null, doors: null, z: 1, vz: 0, t: 0, live: false, gob: { kind: '', z: 0, x: null, muted: false },
+                gdoors: { z: 0, items: null, reveal: null } };
+  function trackPassing(frame, t) {
+    var cur = frame.obstacle || frame.doors;
+    if (cur) {
+      if (trail.live && t > trail.t && cur.z < trail.z) {
+        trail.vz = clamp((cur.z - trail.z) / (t - trail.t), -0.002, -0.00005);
+      } else if (!trail.live || cur.z > trail.z) {
+        trail.vz = -1 / 4500;
+      }
+      trail.ob = frame.obstacle || null;
+      trail.doors = frame.obstacle ? null : frame.doors;
+      trail.z = cur.z;
+      trail.t = t;
+      trail.live = true;
+      return false;
+    }
+    if (!trail.live) { return false; }
+    if (trail.z > 0.06 || t < trail.t) { trail.live = false; return false; }   // removed mid-corridor: just drop it
+    if (!frame.paused) { trail.z += trail.vz * 2 * clamp(t - trail.t, 0, 100); }   // whoosh past, about 0.2 s
+    trail.t = t;
+    if (trail.z <= PASS_Z) { trail.live = false; return false; }
+    return true;
+  }
+
   function drawPlay(frame) {
     if (!ctx) { return; }
     last = { fn: drawPlay, arg: frame };
@@ -1037,9 +1100,19 @@
     begin('env:' + frame.env, env.paintStatic);
     env.paintScroll(g, (frame.scroll || 0) * SCROLL_TO_Z);
 
-    // Doors stay behind the runners all the way to z = 0 (runners stand in the doorway).
-    if (frame.doors) { drawDoors(g, frame.doors, t); }
-    var ob = frame.obstacle;
+    var ob = frame.obstacle, doors = frame.doors;
+    if (trackPassing(frame, t)) {
+      if (trail.ob) {
+        ob = trail.gob;
+        ob.kind = trail.ob.kind; ob.x = trail.ob.x; ob.muted = trail.ob.muted; ob.z = trail.z;
+      } else if (trail.doors) {
+        doors = trail.gdoors;
+        doors.items = trail.doors.items; doors.reveal = trail.doors.reveal; doors.z = trail.z;
+      }
+    }
+
+    // Doors stay behind the runners (runners go through the doorway).
+    if (doors) { drawDoors(g, doors, t); }
     // Hurdles and bars pass in front once they reach the runners; side blocks stand
     // beside them, so they stay behind and never hide a runner.
     var front = ob && ob.z <= 0.08 && (ob.kind === 'hurdle' || ob.kind === 'bar');
@@ -1063,6 +1136,7 @@
   function drawReady(o) {
     if (!ctx) { return; }
     last = { fn: drawReady, arg: o };
+    trail.live = false;
     var env = envOf(o.env), g = ctx, i;
     var src = o.players || [], players = [];
     var t = o.timeMs || 0;
@@ -1151,6 +1225,7 @@
   function drawIdle(o) {
     if (!ctx) { return; }
     last = { fn: drawIdle, arg: o };
+    trail.live = false;
     o = o || {};
     var g = ctx;
     var url = String(o.parentUrl || '');
@@ -1256,6 +1331,7 @@
   function drawResults(o) {
     if (!ctx) { return; }
     last = { fn: drawResults, arg: o };
+    trail.live = false;
     o = o || {};
     var g = ctx, players = o.players || [];
     begin('results', paintResultsBg);

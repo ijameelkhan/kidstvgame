@@ -24,6 +24,7 @@
 (function () {
   var COR = '#FF6B6B', SKY = '#4FB7FF', PUR = '#6C4DF6', MINT = '#2ED3A6', YEL = '#FFC93C';
   var SCENE_MS = 3000;
+  var freeze = false;
 
   function qs(name) {
     var m = new RegExp('[?&]' + name + '=([^&]*)').exec(location.search);
@@ -51,6 +52,10 @@
                 obstacle: null, doors: null, banner: null, hud: hud(0.4) };
       var e = extra(u);
       for (var k in e) { if (e.hasOwnProperty(k)) { f[k] = e[k]; } }
+      // like the real game: when cycling, the obstacle / doors stop being sent once they reach
+      // the runners (the renderer then carries them on past the camera by itself)
+      if (!freeze && f.obstacle && f.obstacle.z <= 0) { f.obstacle = null; }
+      if (!freeze && f.doors && f.doors.z <= 0) { f.doors = null; }
       RunPlayRender.drawPlay(f);
     };
   }
@@ -149,7 +154,7 @@
   var start = parseInt(qs('scene'), 10);
   if (isNaN(start)) { start = 0; }
   start = ((start % SCENES.length) + SCENES.length) % SCENES.length;
-  var freeze = qs('freeze') === '1';
+  freeze = qs('freeze') === '1';
 
   function show(i, u, t) {
     labelEl.textContent = i + ' / ' + (SCENES.length - 1) + '  ' + SCENES[i][0];
