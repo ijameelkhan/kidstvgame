@@ -265,3 +265,5 @@ body.turned.flip .cam { --it: env(safe-area-inset-left, 0px); --ir: env(safe-are
   background: #6C4DF6; color: #fff; font-size: 16px; font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
 }
 .srow > span:first-child { white-space: nowrap; }
+.slive { color: #1E1B2E; font-weight: 600; }
+body.remote .stage canvas { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

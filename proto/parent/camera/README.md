@@ -33,7 +33,7 @@ to the local server only.
 1. Server running as usual (`node server.js` in `proto/`).
 2. Open `http://localhost:8080/parent/camera/` in Chrome or Safari and allow the camera.
 3. Stand back until the line under the picture turns green ("Good: I can see head to knees") and stand
-   still for 2 seconds.
+   still for about a second.
 4. Jump, duck, step or lean left and right. The move appears over your head and in the list.
    Nothing is sent anywhere: no run is playing and Dry run is on.
 
@@ -86,10 +86,10 @@ Everyone else is drawn dim and is **ignored** by calibration, detection and scor
 
 - **Tap a person** → a small list of the run's camera players plus **Not playing**. A name that is
   already on someone says "taken — move here"; tapping it moves the name. A newly picked player stands
-  still for 2 s (their own bar; nobody else has to).
+  still for about a second (their own bar; nobody else has to).
 - **Pick players (tap them)** starts over by hand. The page shows "Pick players: …" until every
   expected player has been tapped. This is what happens when a run's recipe arrives.
-- **Auto (left to right)** is the one-tap shortcut: everybody in the picture stands still for 2 s and
+- **Auto (left to right)** is the one-tap shortcut: everybody in the picture stands still for about a second and
   names are handed out in order (left to right as the players face the TV; nearest first from the
   side). It is also the fallback when a run starts and nobody was tapped. In automatic mode with no
   run, an extra person standing in the picture for 2.5 s is added as a player; with a run, the number
@@ -154,11 +154,60 @@ The ordinary phone page (`/parent/`) has a **Score with camera** switch next to 
 - The results card shows the TV's own count (`status.scores[].cheers`, "4 real moves") when the TV sends
   one, else what this page saw ("2 real jumps · 1 duck").
 
+### Tagged at the phone, then walking back (and testing alone)
+
+A parent (or one person testing alone) often tags a player who is standing right at the phone, and the
+player then walks back to their spot. The tracker copes with that on its own:
+
+- A standing pose is only taken after about a second of standing still (`CALIB_MS`), never while the
+  person is flagged too close. The hint says "Aisha, stand still for a second…" while it waits.
+- If a calibrated player's apparent body size changes a lot (`MOVED_SCALE_LOW` / `MOVED_SCALE_HIGH`,
+  i.e. they walked towards or away from the camera, or the phone was moved), no moves are judged from
+  the old pose and a new one is taken as soon as they stand still for `MOVED_STILL_MS`. Small drift is
+  followed continuously as before. All move thresholds are in body lengths of the current standing pose.
+- If a tagged player is lost and then exactly one NEW person appears while nobody else is untagged,
+  that person is the player again, whatever their size (`SOLE_REATTACH_MS`, `SOLE_MIN_AGE_MS`). Someone
+  who was already in the picture before the player left is never taken this way.
+- A tap on a spot where the camera cannot make out a person (too close, half out of the picture) says
+  "Step back so I can see you" instead of doing nothing. A tag shows on the chip at once.
+- **⋯ → Start in 10 seconds**: beeps once a second on the phone, then starts as GO would (untagged
+  players are taken in order). Tap the pill to stop it. Made for propping the phone and walking back.
+
+### Run details saved on the Mac (no AirDrop)
+
+When the run was sent with **record** on (and not in practice), at the results screen the page posts
+one small JSON file of numbers to the Mac, next to the TV's own run log:
+
+    POST /api/recordings?id=<recId>-camera&kind=log&ext=json   ->   proto/recordings/<recId>-camera.json
+
+`recId` is the TV's recording id from `runinfo` / `status`, so `<recId>.json` (TV) and
+`<recId>-camera.json` (phone) pair up. About 45 KB for a 1-minute run, capped under 300 KB. It holds
+no picture, no video and no names beyond the recipe's player ids/names:
+
+- `camera`: frame size, front/back, mirrored preview, stage turn, frame turned back, viewport, speed.
+- `scoring`: practice or real, `notScoringBecause` (why the page ignored the run, if it did), the
+  thresholds in force, cheers and judges sent.
+- `standingPose`: each player's calibrated pose.
+- `taps`: every tap with screen, picture and frame coordinates, whom it hit and what it did.
+- `assignments`: tracker events (assigned, calibrated, lost, reacquired and why, rebased).
+- `callouts`: per call-out the scoring window and, per called player, how many frames they were seen,
+  their states, the extremes of rise / head rise / shift / tilt / up-speed, a few samples through the
+  window, the cheer (when sent) and the verdict with its reason.
+- `detections`, `cheers`, `tvClock` (every TV status with the run clock the page derived), `speed`.
+
+The file also shows up in `GET /api/recordings` as an entry of its own (with `ok: false`, since it has
+no video); the server needed no change. ⋯ → Advanced shows a live line of the same state, e.g.
+"calibrated ✓ · last move seen: jump 2 s ago · window open (duck) · 14 fps".
+
 ### The hint (one at a time, in this order)
 
 an error ("TV is not connected…") → "No run is waiting. Go back to the remote." → "Starting…" →
 "Tap here to allow the camera" → "Getting ready…" → "Can't see anyone" → yellow "Aisha, step back a
-little" / "Step back a little" / "Aisha, move into view" → yellow "Tap Aisha to confirm" → "Tap Aisha".
+little" / "Step back a little" / "Aisha, move into view" → yellow "Tap Aisha to confirm" → "Tap Aisha"
+→ "Aisha, stand still for a second…". "Starting in 7 · tap to stop" during the countdown, and a yellow
+"Step back so I can see you" for a few seconds after a tap that found nobody, come before all of these.
+In the run: "Can't see Aisha" when a player has been gone for 1.5 s, and "Aisha, stand still for a
+second…" between call-outs while a new standing pose is being taken.
 Nothing shows when everybody is tagged and framed. The wording and order live in `ui-logic.js`
 (`setupHint`, `runHint`) and are tested in `test/ui.test.js`.
 
@@ -166,6 +215,7 @@ Nothing shows when everybody is tagged and framed. The wording and order live in
 
 Camera is In front / Behind / Side · Costumes · Record video · Practice only (no score) ·
 Start without tagging (untagged players are taken automatically, left to right, and the run starts) ·
+Start in 10 seconds (the same, after a countdown with beeps) ·
 Show the guide again · Advanced (debug overlay = skeleton lines, analyse a video file, detector info).
 When a recording exists, "Save the last video / details" rows appear too.
 
@@ -253,6 +303,18 @@ and a Home Screen app's separate storage it may not work, and it is untested on 
 
 ## What was checked
 
+- After the first real iPhone test (tap "did nothing", no cheers on 8 call-outs): `detect.test.js` now
+  has 120 checks, including a player tagged at the phone who walks back 2 m and then jumps, ducks and
+  steps (in view all the way, lost on the way, tagged while too close), and whole runs built by
+  `shared/recipe.js` (one player, call-outs for "all" and by id, camera in front / behind / side, 4:3,
+  8 and 12 frames a second) in which every called move must be cheered. `ui.test.js` (123 checks) follows
+  a person's box to the screen and a touch back to the picture for mirrored and un-mirrored previews in
+  every layout. In headless Chrome a synthetic person (`runplayCamera.setFakePoses`) was tagged close by
+  a slow press, started with the 10-second countdown, walked back and did every called move against a
+  pretend TV: every one was cheered, in a landscape viewport with the selfie and the back camera and on
+  the turned stage with a tall selfie frame, and the details file arrived on the Mac each time. Real
+  touches with the real detector tagged the right person, mirrored and not, in both viewports, straight
+  after the first-time guide. None of this is a real phone or a real person.
 - `node proto/parent/camera/test/detect.test.js`: 94 checks on synthetic stick figures. Besides the
   basics (standing, jump, duck, bow, leans, small far child vs close adult, noise that must not
   trigger, scoring windows, trick calls): camera behind; upper body only (also from behind, also with

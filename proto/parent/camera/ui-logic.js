@@ -41,8 +41,10 @@
     if (s.error) { return say(String(s.error), 'bad'); }
     if (s.noRun) { return say('No run is waiting. Go back to the remote.'); }
     if (s.sending) { return say('Starting…'); }
+    if (s.countdown > 0) { return say('Starting in ' + s.countdown + ' · tap to stop'); }
     if (!s.cameraOn) { return say('Tap here to allow the camera', 'warn'); }
     if (!s.modelReady) { return say('Getting ready…'); }
+    if (s.note) { return say(String(s.note), 'warn'); }             // e.g. a tap that landed on nobody the camera can follow
     if (!s.peopleSeen) { return say('Can’t see anyone'); }
     var w = warning(s);
     if (w) { return w; }
@@ -50,8 +52,11 @@
     for (i = 0; i < s.names.length; i++) { if (s.unsure && s.unsure[i]) { return say('Tap ' + s.names[i] + ' to confirm', 'warn'); } }
     i = tapTarget(s.tagged || [], s.selected);
     // everybody the camera can see already has a name: there is nobody left to tap
-    if (i !== -1 && s.names[i] && s.freePeople === 0) { return say('Can’t see ' + s.names[i] + ' yet — step into view'); }
-    if (i !== -1 && s.names[i]) { return say('Tap ' + s.names[i]); }
+    var nobodyToTap = i !== -1 && s.names[i] && s.freePeople === 0;
+    if (i !== -1 && s.names[i] && !nobodyToTap) { return say('Tap ' + s.names[i]); }
+    // tagged, but their standing pose is not known yet (or they have moved): it takes about a second of standing still
+    if (s.stillName) { return say(s.stillName + ', stand still for a second…'); }
+    if (nobodyToTap) { return say('Can’t see ' + s.names[i] + ' yet — step into view'); }
     return say('');
   }
 
@@ -68,6 +73,8 @@
     var w = warning(s);
     if (w) { return w; }
     if (s.state === 'paused') { return say('Paused · ' + clock(s.leftMs) + ' left'); }
+    if (s.lostName) { return say('Can’t see ' + s.lostName, 'warn'); }
+    if (s.stillName && !s.move) { return say(s.stillName + ', stand still for a second…'); }
     return say(clock(s.leftMs) + ' left' + (s.move ? ' · ' + s.move + '!' : ''));
   }
 
@@ -198,10 +205,35 @@
     return (tagged > 0 && tagged < total && waitedMs >= START_WITH_AFTER_MS) ? 'Start with ' + tagged : '';
   }
 
+  // A person's box in the picture (fractions, un-mirrored) -> the same box on the overlay in CSS pixels, mirrored like the
+  // preview and never smaller than a fingertip. The inverse of tapToPicture's x/y.
+  function boxOnOverlay(box, W, H, mirrored, minPx) {
+    var left = (mirrored ? 1 - box.x1 : box.x0) * W, right = (mirrored ? 1 - box.x0 : box.x1) * W;
+    var top = box.y0 * H, bottom = box.y1 * H, c;
+    minPx = minPx || 0;
+    if (right - left < minPx) { c = (left + right) / 2; left = c - minPx / 2; right = c + minPx / 2; }
+    if (bottom - top < minPx) { c = (top + bottom) / 2; top = c - minPx / 2; bottom = c + minPx / 2; }
+    return { left: left, top: top, right: right, bottom: bottom };
+  }
+  // One line for ⋯ → Advanced, so a parent can read out what the camera thinks is going on.
+  //   s: { players: [{ name, state, moved }], lastMove, lastMoveAgoMs, scoring ('' or why not), windowOpen, windowMove, fps }
+  function debugLine(s) {
+    var bits = [];
+    (s.players || []).forEach(function (p) {
+      var word = p.state === 'ok' ? (p.moved ? 'moved, finding them again' : 'calibrated ✓') : (p.state === 'calibrating' ? 'stand still…' :
+        (p.state === 'lost' ? 'not in view' : (p.state === 'unsure' ? 'unsure, tap to confirm' : 'not tagged')));
+      bits.push(((s.players.length > 1 && p.name) ? p.name + ' ' : '') + word);
+    });
+    bits.push(s.lastMove ? 'last move seen: ' + s.lastMove + ' ' + Math.max(0, Math.round((s.lastMoveAgoMs || 0) / 1000)) + ' s ago' : 'no move seen yet');
+    bits.push(s.scoring ? 'not scoring: ' + s.scoring : (s.windowOpen ? 'window open' + (s.windowMove ? ' (' + s.windowMove + ')' : '') : 'window closed'));
+    if (s.fps !== undefined) { bits.push(Math.round(s.fps) + ' fps'); }
+    return bits.join(' · ');
+  }
+
   // The TV's count of moves the camera really saw, for the results card.
   function cheersText(n) { n = Math.max(0, Math.round(Number(n) || 0)); return n === 0 ? 'no moves seen' : n + (n === 1 ? ' real move' : ' real moves'); }
 
-  var api = { cheersText: cheersText, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
+  var api = { cheersText: cheersText, boxOnOverlay: boxOnOverlay, debugLine: debugLine, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
     stageInsets: stageInsets, frameTurn: frameTurn, pictureSize: pictureSize, frameToPicture: frameToPicture, pictureToFrame: pictureToFrame,
     frameMatrix: frameMatrix, videoRotation: videoRotation, tapToPicture: tapToPicture, pickPerson: pickPerson, turnFromGamma: turnFromGamma,
     startWithLabel: startWithLabel, START_WITH_AFTER_MS: START_WITH_AFTER_MS,

@@ -65,8 +65,8 @@ var RunPlayDetect = (function () {
     HIPS_SEEN_SHARE: 0.7,           // hips / knees must be seen in this share of the calibration frames to be relied on
 
     // --- calibration ("stand still for 2 seconds") ---
-    CALIB_MS: 2000,                 // how long a player has to stand still
-    CALIB_MIN_FRAMES: 10,           // and at least this many frames in that time
+    CALIB_MS: 1200,                 // how long a player has to stand still
+    CALIB_MIN_FRAMES: 8,           // and at least this many frames in that time
     CALIB_STILL_TOL: 0.18,          // moving more than this (units) restarts the 2 seconds
 
     // --- following people from frame to frame ---
@@ -118,6 +118,16 @@ var RunPlayDetect = (function () {
     REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline,
     REBASE_TORSO_SQUASH: 0.82,      // unless the torso looks this much shorter (crouching / sitting is not standing)
     REBASE_THIGH_SQUASH: 0.75,      // or the hip-to-knee height has shrunk to this
+                                    //     (both measured against the person's own shoulder/head size, so walking away is not "crouching")
+
+    // --- the person now looks a different SIZE from their standing pose: they walked towards or away from the camera,
+    //     or the camera was moved. Nothing they do is judged against the old pose; a new one is taken quickly. ---
+    MOVED_SCALE_LOW: 0.75,          // shoulder/head size below this share of the standing pose's ...
+    MOVED_SCALE_HIGH: 1.33,         // ... or above this
+    MOVED_STILL_MS: 900,            // then standing still this long is the new standing pose
+    MOVED_MIN_FRAMES: 5,
+    SOLE_REATTACH_MS: 700,          // a lost player and exactly one free person in view for this long: that is them
+    SOLE_MIN_AGE_MS: 300,           // ... once that person has been followed this long
 
     // --- scoring window (ms). Children move when they HEAR the call, well before the obstacle arrives, so the
     //     window opens at the call-out (event.t, when the banner and voice start), not at the hit time. ---
@@ -323,7 +333,7 @@ var RunPlayDetect = (function () {
       var hips = c.torso.length >= c.n * T.HIPS_SEEN_SHARE;
       var head = c.headY.length >= c.n * 0.5;
       var base = {
-        cx: median(c.cx), sy: median(c.sy), sw: median(c.sw),
+        cx: median(c.cx), sy: median(c.sy), sw: median(c.sw), up: median(c.upper),
         headY: head ? median(c.headY) : null,
         hy: hips ? median(c.hy) : null, lean: hips ? median(c.lean) : null, torso: hips ? median(c.torso) : null,
         thigh: (hips && c.thigh.length >= c.n * T.HIPS_SEEN_SHARE) ? median(c.thigh) : null
@@ -457,6 +467,7 @@ var RunPlayDetect = (function () {
       v = meanOf(list, 'headY'); if (v !== null && b.headY !== null) { b.headY = v; }
       v = meanOf(list, 'unit'); if (v !== null && v >= T.MIN_SIZE) { b.unit = v; }
       v = meanOf(list, 'sw'); if (v !== null) { b.sw = v; }
+      v = meanOf(list, 'up'); if (v !== null && v >= T.MIN_SIZE) { b.up = v; }
       if (b.torso !== null) {
         v = meanOf(list, 'torso'); if (v !== null) { b.torso = v; }
         v = meanOf(list, 'lean'); if (v !== null) { b.lean = v; }
@@ -466,21 +477,26 @@ var RunPlayDetect = (function () {
       freshState(sl);
     }
 
-    function rebaseIfSettled(sl, t) {
+    // fast: the person's size has changed (see MOVED_*), so a short stand-still is enough.
+    function rebaseIfSettled(sl, t, fast) {
+      var stillMs = fast ? T.MOVED_STILL_MS : T.REBASE_STILL_MS, minFrames = fast ? T.MOVED_MIN_FRAMES : T.REBASE_MIN_FRAMES;
       var h = sl.hist, list = [], first = null;
       var lo = { sy: Infinity, cx: Infinity }, hi = { sy: -Infinity, cx: -Infinity };
       for (var i = h.length - 1; i >= 0; i--) {
         var e = h[i];
-        if (e.t < t - T.REBASE_STILL_MS) { first = e; break; }
+        if (e.t < t - stillMs) { first = e; break; }
         list.push(e);
         lo.sy = Math.min(lo.sy, e.sy); hi.sy = Math.max(hi.sy, e.sy);
         lo.cx = Math.min(lo.cx, e.cx); hi.cx = Math.max(hi.cx, e.cx);
       }
-      if (!first || list.length < T.REBASE_MIN_FRAMES) { return false; }   // need history covering the whole period
-      var b = sl.base, tol = T.REBASE_TOL * b.unit;
+      if (!first || list.length < minFrames) { return false; }   // need history covering the whole period
+      var b = sl.base;
+      // how much bigger or smaller the whole person looks now than in the standing pose (1 = the same)
+      var up = meanOf(list, 'up'), k = (b.up && up) ? up / b.up : 1;
+      var tol = T.REBASE_TOL * b.unit * Math.min(1, k);
       if (hi.sy - lo.sy > tol || (hi.cx - lo.cx) * aspect > tol) { return false; }
       var torso = b.torso !== null ? meanOf(list, 'torso') : null, thigh = b.thigh !== null ? meanOf(list, 'thigh') : null;
-      if ((torso !== null && torso <= T.REBASE_TORSO_SQUASH * b.torso) || (thigh !== null && thigh <= T.REBASE_THIGH_SQUASH * b.thigh)) { return false; }
+      if ((torso !== null && torso <= T.REBASE_TORSO_SQUASH * b.torso * k) || (thigh !== null && thigh <= T.REBASE_THIGH_SQUASH * b.thigh * k)) { return false; }
       setBase(sl, list);
       return true;
     }
@@ -531,13 +547,16 @@ var RunPlayDetect = (function () {
       var lean = cur.hx !== null ? (cur.sx - cur.hx) : null;
       var tilt = (b.lean !== null && lean !== null) ? sign * (lean - b.lean) * aspect / U : null;
       var torsoRatio = (b.torso !== null && cur.torso !== null) ? cur.torso / b.torso : null;
-      var unitNow = unitOf(cur, b.unitFrom);
+      var unitNow = unitOf(cur, b.unitFrom), upNow = unitOf(cur, 'upper');
+      var scale = (b.up && upNow) ? upNow / b.up : 1;
+      var moved = scale < T.MOVED_SCALE_LOW || scale > T.MOVED_SCALE_HIGH;
 
-      sl.hist.push({ t: t, rise: rise, sy: cur.sy, cx: cur.cx, headY: cur.headY, hy: cur.hy, lean: lean, torso: cur.torso, thigh: cur.thigh, sw: cur.sw, unit: unitNow });
+      sl.hist.push({ t: t, rise: rise, sy: cur.sy, cx: cur.cx, headY: cur.headY, hy: cur.hy, lean: lean, torso: cur.torso, thigh: cur.thigh, sw: cur.sw, unit: unitNow, up: upNow });
       while (sl.hist.length && sl.hist[0].t < t - T.HISTORY_MS) { sl.hist.shift(); }
       var speed = maxSpeed(sl.hist, t);
 
-      sl.metrics = { rise: rise, headRise: headRise, hipRise: hipRise, shift: shift, tilt: tilt, torsoRatio: torsoRatio, upSpeed: speed, unit: U, unitFrom: b.unitFrom };
+      sl.metrics = { rise: rise, headRise: headRise, hipRise: hipRise, shift: shift, tilt: tilt, torsoRatio: torsoRatio, upSpeed: speed, unit: U, unitFrom: b.unitFrom,
+        scale: scale, moved: moved, settling: t < sl.settleUntil || sl.rebaseAt !== null };
 
       if (sl.rebaseAt !== null && t >= sl.rebaseAt) {
         // Back after a long absence: whatever they have been doing since they came back is the new standing pose.
@@ -547,6 +566,16 @@ var RunPlayDetect = (function () {
         return;
       }
       if (t < sl.settleUntil) { return; }
+      if (moved) {
+        // Walked closer or further away (or the camera moved): the standing pose is no good. Judge nothing against it;
+        // as soon as they stand still, take where they are now.
+        sl.since = { duck: null, left: null, right: null };
+        if (rebaseIfSettled(sl, t, true)) {
+          sl.hist = [];
+          note('rebased', sl.index, { trackId: sl.trackId, reason: scale < 1 ? 'looks smaller: moved away' : 'looks bigger: moved closer', scale: Math.round(scale * 100) / 100 });
+        }
+        return;
+      }
 
       var R = T.REARM_FRACTION;
       function fire(move, strength, extra) {
@@ -594,6 +623,7 @@ var RunPlayDetect = (function () {
       if (quiet && !fresh) {
         var g = 1 - Math.exp(-Math.max(1, gap) / T.BASE_ADAPT_MS);
         b.sy += (cur.sy - b.sy) * g; b.cx += (cur.cx - b.cx) * g; b.sw += (cur.sw - b.sw) * g;
+        if (b.up && upNow) { b.up += (upNow - b.up) * g; }
         if (b.headY !== null && cur.headY !== null) { b.headY += (cur.headY - b.headY) * g; }
         if (unitNow !== null && unitNow >= T.MIN_SIZE) { b.unit += (unitNow - b.unit) * g; }
         if (b.torso !== null && cur.torso !== null) { b.torso += (cur.torso - b.torso) * g; b.hy += (cur.hy - b.hy) * g; b.lean += (lean - b.lean) * g; }
@@ -626,8 +656,18 @@ var RunPlayDetect = (function () {
       near.sort(function (a, b) { return a.d - b.d; });
       far.sort(function (a, b) { return a.d - b.d; });
       old.sort(function (a, b) { return a.d - b.d; });
-      var pick = null, why = '';
-      if (near.length && lostFor <= T.HOLD_GRACE_MS) {
+      var pick = null, why = '', sole = false;
+      // By hand, one player missing and exactly one person in view who is nobody yet: that is them, wherever and whatever
+      // size they are now (they walked back from the phone). The person must have ARRIVED after the player left: somebody
+      // who was already in the picture is a bystander and is never taken.
+      var free = near.concat(far, old), lostSlots = 0, seenNow = 0, q;
+      for (q = 0; q < slots.length; q++) { if (slots[q].state === 'lost') { lostSlots++; } }
+      for (q = 0; q < tracks.length; q++) { if (tracks[q].matched) { seenNow++; } }
+      if (mode === 'manual' && free.length === 1 && lostSlots === 1 && lostFor >= T.SOLE_REATTACH_MS && t - free[0].tr.bornT >= T.SOLE_MIN_AGE_MS &&
+          free[0].tr.bornT > sl.lastT && seenNow >= 1 && !(near.length === 1 && lostFor <= T.HOLD_GRACE_MS)) {
+        pick = free[0]; sole = true;
+        if (slots.length === 1) { sl.wasUnsure = false; }
+      } else if (near.length && lostFor <= T.HOLD_GRACE_MS) {
         pick = near[0];
         if (near.length > 1) { why = 'two people appeared where they were'; }
       } else if (mode === 'auto') {
@@ -645,7 +685,7 @@ var RunPlayDetect = (function () {
       if (!pick) { return false; }
       sl.trackId = pick.tr.id;
       sl.state = sl.base ? 'ok' : 'calibrating';
-      note('reacquired', sl.index, { trackId: sl.trackId, lostMs: Math.round(lostFor), distance: Math.round(pick.d * 100) / 100 });
+      note('reacquired', sl.index, { trackId: sl.trackId, lostMs: Math.round(lostFor), distance: Math.round(pick.d * 100) / 100, reason: sole ? 'the only person in view' : '' });
       if (sl.wasUnsure) { sl.state = 'ok'; markUnsure(sl, sl.unsureWhy || 'unsure before they left'); }
       else if (why) { markUnsure(sl, why); }
       return true;
@@ -786,6 +826,20 @@ var RunPlayDetect = (function () {
   // ---------------------------------------------------------------------------------------------
   // Scorer: recipe + detections (in run-clock ms) -> did it / missed / not seen, per player per event.
   // ---------------------------------------------------------------------------------------------
+
+  // One tracker frame into the scorer (the page's glue, kept here so tests run exactly what the page runs):
+  // every detection is noted for that slot's player, and whether each calibrated player was seen.
+  function feedScorer(scorer, frame, tRun) {
+    var i, d, p;
+    for (i = 0; i < frame.detections.length; i++) {
+      d = frame.detections[i];
+      if (scorer.players[d.slot]) { scorer.noteDetection(scorer.players[d.slot].id, tRun, d.move, d.cancels); }
+    }
+    for (i = 0; i < frame.people.length; i++) {
+      p = frame.people[i];
+      if (!p.calibrating && scorer.players[p.slot]) { scorer.notePresence(scorer.players[p.slot].id, tRun, p.visible, p.unsure); }
+    }
+  }
 
   // The people the camera should expect: everyone except scripted "funny" characters, in recipe order
   // (recipe order is left to right on the TV).
@@ -976,6 +1030,7 @@ var RunPlayDetect = (function () {
     features: features,
     createTracker: createTracker,
     createScorer: createScorer,
+    feedScorer: feedScorer,
     cameraPlayers: cameraPlayers
   };
 })();

@@ -140,7 +140,7 @@ var NOISE = 0.02;                                         // landmark jitter, in
 
 section('Standing still');
 var o = run([{ who: ADULT, keys: [] }], { noise: NOISE, endMs: 12000 });
-check('calibrates after about 2 s', o.calibratedAt !== null && o.calibratedAt >= 2000 && o.calibratedAt < 2300, o.calibratedAt);
+check('calibrates after a bit over a second of standing still', o.calibratedAt !== null && o.calibratedAt >= D.THRESHOLDS.CALIB_MS && o.calibratedAt < D.THRESHOLDS.CALIB_MS + 300, o.calibratedAt);
 check('no moves in 12 s of standing', o.dets.length === 0, o.dets);
 
 section('Jump');
@@ -243,11 +243,11 @@ check('one player walks off: the other keeps their own slot and score',
 
 section('Calibration');
 o = run([{ who: ADULT, keys: [[0, {}], [900, {}], [1200, { side: 0.6 }], [20000, { side: 0.6 }]] }], { noise: NOISE });
-check('moving during the 2 seconds restarts them (done after 3.2 s, not 2 s)', o.calibratedAt > 3100 && o.calibratedAt < 3700, o.calibratedAt);
+check('moving while standing still restarts the wait (done well after the first 1.2 s)', o.calibratedAt > D.THRESHOLDS.CALIB_MS + 1000 && o.calibratedAt < 3700, o.calibratedAt);
 o = run([{ who: ADULT, keys: [] }], { noise: NOISE, expected: 2 });
 check('expects 2 players but sees 1: keeps waiting and says so', o.calibratedAt === null && o.lastCal.state === 'waiting' && o.lastCal.seen === 1, o.lastCal);
 o = run([{ who: ADULT, keys: [] }, { who: RIGHT_KID, keys: [], hiddenFrom: 0, hiddenTo: 1500 }], { noise: NOISE, expected: 2 });
-check('second player walks in late: calibration finishes 2 s after that', o.calibratedAt >= 3500 && o.calibratedAt < 3800, o.calibratedAt);
+check('second player walks in late: calibration finishes a bit over a second after that', o.calibratedAt >= 1500 + D.THRESHOLDS.CALIB_MS && o.calibratedAt < 1800 + D.THRESHOLDS.CALIB_MS, o.calibratedAt);
 var half = figure(ADULT, {}, 0, rng(1)); half[23].visibility = 0.05; half[24].visibility = 0.05;
 check('a pose with hidden hips is still used (hips are optional), sized from the shoulders', !!D.features(half, 1) && D.features(half, 1).torso === null && D.features(half, 1).framing === 'upper');
 half[11].visibility = 0.1;
@@ -382,7 +382,13 @@ check('player leaves; a same-sized bystander ALREADY in the room walks onto thei
 // a NEW person of a clearly different size appears on the spot
 o = run([{ who: KID, keys: [], hiddenFrom: 4000, hiddenTo: 99999 }, { who: { x: 0.36, hipY: 0.62, torso: 0.26 }, keys: [], hiddenFrom: 0, hiddenTo: 5500 }],
   { manual: 1, noise: NOISE, endMs: 12000, each: assignAt(300, 0, 0) });
-check('player leaves; a much bigger person appears on their spot: not taken', same(o.states[0], ['unassigned', 'calibrating', 'ok', 'lost']) && o.slotOfPerson[1] === undefined, { s: o.states, p: o.slotOfPerson });
+// (the rule used to be "not taken"; a parent who tags a child at the phone and a child who then walks back look exactly like this)
+check('player leaves; one NEW person of another size appears and nobody else is free: that is the player, no tap needed',
+  same(o.states[0], ['unassigned', 'calibrating', 'ok', 'lost', 'ok']) && o.slotOfPerson[1] && o.slotOfPerson[1][0] > 0 &&
+  o.events.some(function (e) { return e.type === 'reacquired' && e.reason === 'the only person in view'; }), { s: o.states, p: o.slotOfPerson });
+o = run([{ who: KID, keys: [], hiddenFrom: 4000, hiddenTo: 99999 }, { who: { x: 0.36, hipY: 0.62, torso: 0.26 }, keys: [], hiddenFrom: 0, hiddenTo: 5500 }, { who: { x: 0.8, hipY: 0.7, torso: 0.3 }, keys: [], hiddenFrom: 0, hiddenTo: 5600 }],
+  { manual: 1, noise: NOISE, endMs: 12000, each: assignAt(300, 0, 0) });
+check('player leaves; TWO new people of other sizes appear: nobody is taken', same(o.states[0], ['unassigned', 'calibrating', 'ok', 'lost']) && o.slotOfPerson[1] === undefined && o.slotOfPerson[2] === undefined, { s: o.states, p: o.slotOfPerson });
 
 // two players swap places
 var A2 = { x: 0.3, hipY: 0.66, torso: 0.14 }, B2 = { x: 0.7, hipY: 0.66, torso: 0.14 };
@@ -520,6 +526,111 @@ for (var ft = 0; ft <= 16000; ft += 1000 / 24) {
   sco.advance(runT).forEach(function (v) { verdicts.push(v.playerId + ':' + v.expected + ':' + v.outcome); });
 }
 check('A jumped, B did not; B ducked', same(verdicts, ['a:jump:done', 'b:jump:missed', 'b:duck:done']), verdicts);
+
+section('Tagged at the phone, then walks back (testing alone, or the phone is moved)');
+// keys for somebody who is now `k` times the size they were and `lift` torso-lengths higher in the picture
+function farKeys(keys, k, lift) {
+  return keys.map(function (kf) {
+    var p = {}, src = kf[1];
+    ['up', 'crouch', 'fold', 'side', 'tilt', 'shrug', 'nod'].forEach(function (key) { if (src[key]) { p[key] = src[key] * k; } });
+    p.up = (p.up || 0) + lift; p.scale = k;
+    return [kf[0], p];
+  });
+}
+var NEAR = { x: 0.5, hipY: 0.9, torso: 0.28 };            // at arm's length from a propped phone: head to waist, legs out of the picture
+var FAR_K = 0.4, FAR_LIFT = 1.0;                          // 2 m back: 0.4 of the size, hips a third of the picture higher
+var walkBack = [[0, {}], [3000, {}], [5500, { scale: FAR_K, up: FAR_LIFT }]];
+function thenMoves(t0) { return join(farKeys(jumpKeys(t0), FAR_K, FAR_LIFT), farKeys(duckKeys(t0 + 2500), FAR_K, FAR_LIFT), farKeys(stepKeys(t0 + 5000, 1.2), FAR_K, FAR_LIFT), farKeys(stepKeys(t0 + 7500, -1.2), FAR_K, FAR_LIFT)); }
+o = run([{ who: NEAR, keys: join(walkBack, thenMoves(7500)) }], { manual: 1, noise: NOISE, endMs: 17000, each: assignAt(300, 0, 0) });
+check('walks back in view (followed all the way): nothing is "seen" during the walk, then jump, duck, left and right all are',
+  same(moves(o), ['jump', 'duck', 'left', 'right']) && o.dets[0].t > 7500 && o.events.some(function (e) { return e.type === 'rebased'; }),
+  { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), e: types(o), s: o.states });
+o = run([{ who: NEAR, keys: [], hiddenFrom: 3000, hiddenTo: 99999 }, { who: { x: 0.5, hipY: 0.62, torso: 0.112 }, keys: join(jumpKeys(7500), duckKeys(10000), stepKeys(12500, 1.2)), hiddenFrom: 0, hiddenTo: 4500 }],
+  { manual: 1, noise: NOISE, endMs: 15000, each: assignAt(300, 0, 0) });
+check('lost on the way back and seen again much smaller: the tag re-attaches by itself and the moves count',
+  same(o.states[0], ['unassigned', 'calibrating', 'ok', 'lost', 'ok']) && same(moves(o), ['jump', 'duck', 'left']) && o.lastPeople[0].unsure === false,
+  { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), e: types(o), s: o.states });
+var TOO_NEAR = { x: 0.5, hipY: 1.0, torso: 0.25 };        // shoulders low in the picture: "step back"
+o = run([{ who: TOO_NEAR, keys: join([[0, {}], [3000, {}], [5500, { scale: 0.45, up: 1.5 }]], farKeys(jumpKeys(9000), 0.45, 1.5), farKeys(duckKeys(11500), 0.45, 1.5)) }],
+  { manual: 1, noise: NOISE, endMs: 14000, each: assignAt(300, 0, 0) });
+var calAt = o.events.filter(function (e) { return e.type === 'calibrated'; }).map(function (e) { return e.t; })[0];
+check('tagged while too close: not calibrated there, calibrated once standing still further back, then moves count',
+  calAt > 5500 && calAt < 8500 && same(moves(o), ['jump', 'duck']), { calAt: calAt, d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), s: o.states });
+o = run([{ who: { x: 0.5, hipY: 0.62, torso: 0.112 }, keys: join([[0, {}], [3000, {}], [5000, { scale: 2.2, up: -1.6 }]], farKeys(jumpKeys(8000), 2.2, -1.6)) }],
+  { manual: 1, noise: NOISE, endMs: 10000, each: assignAt(300, 0, 0) });
+check('walks TOWARDS the camera: not a jump on the way, and a jump afterwards still counts', same(moves(o), ['jump']) && o.dets[0].t > 8000, { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }) });
+o = run([{ who: ADULT, keys: join(duckKeys(4000, 2500), jumpKeys(9000)) }], { manual: 1, noise: NOISE, endMs: 11000, each: assignAt(300, 0, 0) });
+check('a long deep duck is still a duck (not mistaken for walking away), and the jump after it counts', same(moves(o), ['duck', 'jump']), { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), e: types(o) });
+
+section('A whole run from a real recipe: the called moves are cheered');
+var Recipe = require('../../../shared/recipe.js');
+// One player does every called move 0.7 s after the call-out starts (nothing on trick calls); the run clock is the TV's.
+function playRun(o2) {
+  var players = [{ id: 'g1', name: 'Grandpa', color: '#4D96FF', kind: 'grownup', mode: 'play', level: 2, lessons: [], avatar: 'grandparent' }];
+  if (o2.two) { players.push({ id: 'k2', name: 'Kid', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2, lessons: [], avatar: 'hero' }); }
+  var recipe2 = Recipe.build({ env: 'castle', minutes: 2, moves: ['jump', 'duck', 'dodge'], seed: o2.seed || 4242, players: players });
+  var view = o2.view || 'front', away = view === 'back';
+  var who = o2.who || { x: 0.5, hipY: 0.62, torso: 0.16, facing: away ? 'away' : undefined, sideOn: view === 'side' };
+  var START = 9000;                                       // the run starts 9 s after tagging (GO, countdown, walking into place)
+  var keys = o2.pre ? o2.pre.slice() : [[0, {}]], K = o2.k || 1, LIFT = o2.lift || 0, expectCheers = [];
+  recipe2.events.forEach(function (ev, idx) {
+    if (ev.type !== 'move' || ev.trick || (ev.target !== 'all' && ev.target !== 'g1')) { return; }
+    if (view === 'side' && (ev.move === 'left' || ev.move === 'right')) { return; }
+    var t0 = START + ev.t + 700, mk;
+    if (ev.move === 'jump') { mk = jumpKeys(t0); }
+    else if (ev.move === 'duck') { mk = duckKeys(t0); }
+    else { mk = stepKeys(t0, (ev.move === 'left' ? 1 : -1) * (away ? -1 : 1) * 1.2); }
+    keys = keys.concat(farKeys(mk, K, LIFT));
+    expectCheers.push(idx + ':' + ev.move);
+  });
+  var tracker = D.createTracker({ aspect: o2.aspect || 16 / 9, view: view });
+  tracker.startManual(players.length);
+  var scorer = D.createScorer(recipe2, { sideView: view === 'side' });
+  var cheersOut = [], r2 = rng(11), fps = o2.fps || 30, tagged = false, endT = START + recipe2.durationMs + 500, cal = null;
+  for (var t = 0; t <= endT; t += 1000 / fps) {
+    var res = tracker.update(t, [figure(who, at(keys, t), NOISE, r2)]);
+    if (!tagged && t >= 300 && res.tracks.length) { tagged = tracker.assign(res.tracks[0].id, 0); }
+    res.events.forEach(function (e) { if (e.type === 'calibrated' && cal === null) { cal = t; } });
+    var rt = t - START;
+    if (rt >= 0) {
+      D.feedScorer(scorer, res, rt);
+      scorer.cheers(rt).forEach(function (c) { cheersOut.push(c.eventIndex + ':' + c.move + (c.playerId === 'g1' ? '' : ':' + c.playerId)); });
+      scorer.advance(rt);
+    }
+  }
+  return { want: expectCheers, got: cheersOut, tally: scorer.tally.g1, cal: cal, targets: recipe2.events.filter(function (e) { return e.type === 'move'; }).map(function (e) { return e.target; }),
+    kinds: recipe2.events.map(function (e) { return e.type; }) };
+}
+function allCheered(res) { return res.want.length >= 4 && same(res.got, res.want) && res.tally.missed === 0; }
+var pr = playRun({});
+check('one player, camera in front: every called jump, duck, left and right is cheered, nothing else', allCheered(pr), pr);
+check('that recipe aims call-outs both at "all" and at the single player by id', pr.targets.indexOf('all') !== -1 && pr.targets.indexOf('g1') !== -1, { targets: pr.targets });
+var qSc = D.createScorer({ players: [{ id: 'g1', name: 'Grandpa', kind: 'grownup', mode: 'play' }], events: [{ type: 'question', t: 1000, hitT: 5000, target: 'g1' }, { type: 'move', t: 7000, hitT: 10000, move: 'jump', target: 'all' }] }), qCheers = [];
+for (var qt = 0; qt <= 12000; qt += 50) {
+  qSc.notePresence('g1', qt, true);
+  if (qt === 3000) { qSc.noteDetection('g1', qt, 'left'); }           // steps to a door
+  if (qt === 8000) { qSc.noteDetection('g1', qt, 'jump'); }
+  qSc.cheers(qt).forEach(function (c) { qCheers.push(c.eventIndex + ':' + c.move); });
+  qSc.advance(qt);
+}
+check('a door question is not scored or cheered by the camera, and the call-out after it still is', same(qCheers, ['1:jump']) && qSc.results.length === 1, { c: qCheers, r: qSc.results.length });
+pr = playRun({ two: true, seed: 77 });
+check('two players in the recipe, one on camera: call-outs for "all" and for this player by id are cheered, the other player\'s are not',
+  pr.targets.indexOf('g1') !== -1 && pr.targets.indexOf('all') !== -1 && pr.targets.indexOf('k2') !== -1 && same(pr.got, pr.want), pr);
+pr = playRun({ view: 'back' });
+check('camera behind the player: all cheered (left and right the player\'s way round)', allCheered(pr), pr);
+pr = playRun({ view: 'side' });
+check('camera at the side: jumps and ducks cheered, sideways moves left alone', pr.want.length >= 2 && same(pr.got, pr.want), pr);
+pr = playRun({ aspect: 4 / 3 });
+check('4:3 picture (a frame turned back upright, or a webcam): all cheered', allCheered(pr), pr);
+pr = playRun({ fps: 12 });
+check('a slow phone, 12 frames a second: all cheered', allCheered(pr), pr);
+pr = playRun({ fps: 8 });
+check('a very slow phone, 8 frames a second: all cheered', allCheered(pr), pr);
+pr = playRun({ who: NEAR, pre: walkBack, k: FAR_K, lift: FAR_LIFT });
+check('tagged at the phone, GO, walks back 2 m, then plays: all cheered', allCheered(pr), pr);
+pr = playRun({ who: TOO_NEAR, pre: [[0, {}], [3000, {}], [5500, { scale: 0.45, up: 1.5 }]], k: 0.45, lift: 1.5 });
+check('tagged while too close to calibrate, walks back, then plays: all cheered', allCheered(pr), pr);
 
 console.log('\n' + (checks - failures) + ' of ' + checks + ' checks passed');
 process.exit(failures ? 1 : 0);

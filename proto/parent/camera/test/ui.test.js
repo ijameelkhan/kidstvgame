@@ -193,5 +193,55 @@ check('tilt sensor: right edge up is 90, left edge up is 270, upright or missing
 
 check('results: the TV\'s count of real moves', U.cheersText(9) === '9 real moves' && U.cheersText(1) === '1 real move' && U.cheersText(0) === 'no moves seen' && U.cheersText(undefined) === 'no moves seen');
 
+console.log('Mirrored (selfie) preview: where a person is drawn is where a touch finds them, every way up');
+// A person on the picture's LEFT third. Mirrored, they are drawn on the stage's RIGHT. Follow box -> overlay -> screen -> touch -> back.
+const pbox = { x0: 0.18, y0: 0.25, x1: 0.36, y1: 0.9 }, other = { x0: 0.62, y0: 0.25, x1: 0.80, y1: 0.9 };
+const layouts = [
+  ['landscape viewport', 844, 390, 0, 0, { left: 0, top: -121.5, right: 844, bottom: 511.5 }],                 // 4:3 picture cover-cropped
+  ['landscape viewport, 16:9 picture', 844, 390, 0, 0, { left: 0, top: -42.4, right: 844, bottom: 432.4 }],
+  ['locked upright, turned 90, tall frame turned back', 390, 844, 90, 90, { left: -121.5, top: 0, right: 511.5, bottom: 844 }],
+  ['locked upright, turned 90, wide frame', 390, 844, 90, 0, { left: -42.4, top: 0, right: 432.4, bottom: 844 }],
+  ['locked upright, turned 270, tall frame turned back', 390, 844, 270, 270, { left: -121.5, top: 0, right: 511.5, bottom: 844 }],
+  ['locked upright, turned 270, wide frame', 390, 844, 270, 0, { left: -42.4, top: 0, right: 432.4, bottom: 844 }],
+  ['desktop window', 1200, 800, 0, 0, { left: 0, top: -50, right: 1200, bottom: 850 }]
+];
+for (const mirrored of [true, false]) {
+  for (const [name, vw, vh, turn, ft, rect] of layouts) {
+    const sr = U.stageRect(rect, vw, vh, turn), W = sr.width, H = sr.height;
+    const b1 = U.boxOnOverlay(pbox, W, H, mirrored, 44), b2 = U.boxOnOverlay(other, W, H, mirrored, 44);
+    // the centre of the drawn box, as a point on the screen
+    const sc = U.stageToScreen(sr.left + (b1.left + b1.right) / 2, sr.top + (b1.top + b1.bottom) / 2, vw, vh, turn);
+    const tp = U.tapToPicture(sc.x, sc.y, vw, vh, turn, rect, mirrored, ft);
+    const hitIdx = U.pickPerson(tp.x, tp.y, [b2, b1], 18);
+    const fr = U.pictureToFrame((pbox.x0 + pbox.x1) / 2, (pbox.y0 + pbox.y1) / 2, ft);
+    check((mirrored ? 'mirrored' : 'not mirrored') + ', ' + name + ': a touch on the drawn person finds that person',
+      hitIdx === 1 && near(tp.px, (pbox.x0 + pbox.x1) / 2) && near(tp.py, (pbox.y0 + pbox.y1) / 2) && near(tp.fx, fr.x) && near(tp.fy, fr.y) &&
+      sc.x >= 0 && sc.x <= vw && sc.y >= 0 && sc.y <= vh, { sc, tp, b1 });
+  }
+}
+let mb = U.boxOnOverlay(pbox, 800, 600, true, 44);
+check('mirrored: a person on the picture\'s left is drawn on the right, same height', near(mb.left, (1 - 0.36) * 800) && near(mb.right, (1 - 0.18) * 800) && near(mb.top, 150), mb);
+mb = U.boxOnOverlay({ x0: 0.5, y0: 0.5, x1: 0.51, y1: 0.52 }, 800, 600, true, 44);
+check('a tiny far-away person still gets a fingertip-sized box', near(mb.right - mb.left, 44) && near(mb.bottom - mb.top, 44), mb);
+// the visible window is symmetric, so "partly off screen" is the same whether or not the preview is mirrored
+const cw = U.coverWindow(640, 480, 844, 390);
+check('cover window is symmetric about the middle (mirror makes no difference to the out-of-view hint)', near(cw.x0, 1 - cw.x1) && near(cw.y0, 1 - cw.y1) &&
+  U.outOfView({ headX: 0.5, headY: cw.y0 - 0.02, hipY: 0.5 }, cw) === 'close' && U.outOfView({ headX: 0.5, headY: 0.4, hipY: 0.6 }, cw) === '');
+
+console.log('Hints for standing still, taps on nobody, the countdown');
+check('tagged and calibrating, nobody else to tap: "stand still for a second"', hint({ names: ['Grandpa'], tagged: [true], unsure: [false], peopleSeen: 1, freePeople: 0, stillName: 'Grandpa' }).text === 'Grandpa, stand still for a second…');
+check('someone still to tap comes first', hint({ tagged: [true, false], freePeople: 1, stillName: 'Aisha' }).text === 'Tap Omar');
+check('nobody to tap and somebody calibrating: stand still wins over "can\'t see Omar yet"', hint({ peopleSeen: 1, tagged: [true, false], freePeople: 0, stillName: 'Aisha' }).text === 'Aisha, stand still for a second…');
+let nh = hint({ peopleSeen: 0, note: 'Step back so I can see you' });
+check('a tap that landed on nobody the camera can follow: "Step back so I can see you" (yellow), even with nobody detected', nh.text === 'Step back so I can see you' && nh.kind === 'warn', nh);
+check('countdown shows and can be stopped', hint({ countdown: 7 }).text === 'Starting in 7 · tap to stop' && hint({ countdown: 0 }).text === 'Tap Aisha');
+check('in the run: player gone', U.runHint({ state: 'playing', leftMs: 60000, lostName: 'Grandpa' }).text === 'Can’t see Grandpa');
+check('in the run: player moved, between call-outs', U.runHint({ state: 'playing', leftMs: 60000, stillName: 'Grandpa' }).text === 'Grandpa, stand still for a second…' &&
+  U.runHint({ state: 'playing', leftMs: 60000, stillName: 'Grandpa', move: 'JUMP' }).text === '1:00 left · JUMP!');
+check('debug line', U.debugLine({ players: [{ name: 'Grandpa', state: 'ok' }], lastMove: 'jump', lastMoveAgoMs: 2100, scoring: '', windowOpen: true, windowMove: 'duck', fps: 14.6 }) ===
+  'calibrated ✓ · last move seen: jump 2 s ago · window open (duck) · 15 fps');
+check('debug line, not scoring', U.debugLine({ players: [{ name: 'A', state: 'lost' }, { name: 'B', state: 'ok', moved: true }], scoring: 'no run clock from the TV' }) ===
+  'A not in view · B moved, finding them again · no move seen yet · not scoring: no run clock from the TV');
+
 console.log('\n' + pass + ' of ' + (pass + fail) + ' checks passed');
 process.exit(fail ? 1 : 0);
