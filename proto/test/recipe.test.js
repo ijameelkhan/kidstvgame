@@ -355,7 +355,7 @@ Math.random = realRandom;
 (function () {
   var seen = {};
   SEEDS.forEach(function (seed) {
-    var st = Recipe.defaultSettings(); st.seed = seed;
+    var st = Recipe.defaultSettings(); st.seed = seed; st.lang = 'both';   // this check covers the wording in both languages
     Recipe.build(st).events.forEach(function (ev) {
       ev.say.forEach(function (sy) { seen[sy.text] = true; });
       seen['MAIN ' + ev.banner.main] = true;
