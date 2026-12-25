@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g11';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g12';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -873,7 +873,259 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- auto mode (pure part)
+  // Kids start a session of several runs with the TV remote only: Home -> Who's playing? -> How long?
+  // -> runs with a short break between them -> a final "time for a drink" screen. The session object
+  // below holds all of it; autoKey() is the whole remote logic, the wiring only acts on what it returns.
+  var AUTO_MAX_PICK = 3;           // the recipe has three lanes; a baby (rider) takes one of them
+  var AUTO_MAX_PEOPLE = 12;
+  var AUTO_ROW = 6;                // more people than this are shown in two rows
+  var AUTO_BREAK_MS = 10000;       // between runs: scores + "Next: ..." countdown
+  var AUTO_END_MS = 180000;        // the final screen goes home by itself after this long
+  var AUTO_MENU_MS = 180000;       // so does a menu nobody touches
+  var AUTO_FAMILY_WAIT_MS = 5000;  // longest wait for GET /api/family
+  // Run lengths in minutes (the recipe knows 1, 2 or 3). With loading, countdowns and breaks the
+  // sessions come to about 5, 10 and 15 minutes. Short first run to warm up, short last run(s) to cool down.
+  var AUTO_SIZES = [
+    { id: 'quick', label: 'Quick', minutes: [1, 1, 1], about: 5 },
+    { id: 'normal', label: 'Normal', minutes: [1, 2, 2, 2, 1], about: 10 },
+    { id: 'big', label: 'Big', minutes: [1, 2, 2, 2, 2, 2, 1, 1], about: 15 }
+  ];
+  var AUTO_COLORS = ['#FF6B6B', '#4FB7FF', '#2ED3A6', '#6C4DF6', '#FF9A3C', '#FF8FC7'];
+  var AUTO_HINTS = {
+    home: [['OK', 'Play']],
+    wait: [['Back', 'Home']],
+    who: [['<>', 'Move'], ['OK', 'Pick'], ['v', 'Start'], ['Back', 'Home']],
+    'long': [['<>', 'Move'], ['OK', 'Go'], ['Back', 'Who\u2019s playing']],
+    run: [['OK', 'Pause'], ['Back', 'Stop']],
+    next: [['OK', 'Go now'], ['Back', 'Stop']],
+    end: [['OK', 'Home']],
+    nofamily: [['OK', 'Try again'], ['Back', 'Home']]
+  };
+
+  // The family as GET /api/family answers it -> the people the picker shows (never trusts a field).
+  function autoPeople(resp, avatarIds) {
+    var out = [], seen = {};
+    var list = resp && Array.isArray(resp.family) ? resp.family : [];
+    for (var i = 0; i < list.length && out.length < AUTO_MAX_PEOPLE; i++) {
+      var p = list[i];
+      if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !p.id || seen[p.id]) { continue; }
+      var name = cleanText(p.name, PREPARE_NAME_MAX);
+      if (!name) { continue; }
+      seen[p.id] = true;
+      var one = {
+        id: p.id, name: name,
+        color: (typeof p.color === 'string' && /^#[0-9A-Fa-f]{6}$/.test(p.color)) ? p.color : AUTO_COLORS[out.length % AUTO_COLORS.length],
+        kind: p.kind === 'grownup' ? 'grownup' : 'kid',
+        mode: p.mode === 'funny' ? 'funny' : 'play',
+        level: (p.level === 2 || p.level === 3) ? p.level : 1,
+        lessons: []
+      };
+      if (Array.isArray(p.lessons)) {
+        for (var k = 0; k < p.lessons.length && k < 12; k++) { if (typeof p.lessons[k] === 'string') { one.lessons.push(p.lessons[k]); } }
+      }
+      if (typeof p.avatar === 'string' && (!avatarIds || !avatarIds.length || has(avatarIds, p.avatar))) { one.avatar = p.avatar; }
+      one.rider = one.avatar === 'baby';
+      out.push(one);
+    }
+    return out;
+  }
+
+  function autoCreate(people, settings) {
+    var s = (settings && typeof settings === 'object') ? settings : {};
+    var A = {
+      screen: 'who', people: people || [], focus: 0, onStart: false, picked: [], sizeFocus: 1,
+      lang: (s.lang === 'es' || s.lang === 'both') ? s.lang : 'en',
+      moves: Array.isArray(s.moves) ? s.moves.slice(0, 6) : [],
+      record: s.record === true,
+      runs: [], total: 0, index: -1, totals: {}, lastStars: {}, movedMs: 0, played: 0,
+      breakMs: 0, endMs: 0, idleMs: 0, next: null, label: '', lastTitle: ''
+    };
+    var ids = Array.isArray(s.playerIds) ? s.playerIds : [];
+    for (var i = 0; i < A.people.length && A.picked.length < AUTO_MAX_PICK; i++) {
+      if (has(ids, A.people[i].id)) { A.picked.push(A.people[i].id); }
+    }
+    for (var f = 0; f < A.people.length; f++) { if (has(A.picked, A.people[f].id)) { A.focus = f; break; } }
+    return A;
+  }
+
+  function autoCols(n) { return n > AUTO_ROW ? Math.ceil(n / 2) : n; }
+
+  function autoPicked(A) {
+    var out = [];
+    for (var i = 0; i < A.people.length; i++) { if (has(A.picked, A.people[i].id)) { out.push(A.people[i]); } }
+    return out;                                    // family order: everyone keeps their lane from run to run
+  }
+
+  // At least one picked person who is scored (a baby alone cannot play).
+  function autoCanStart(A) {
+    var ps = autoPicked(A);
+    for (var i = 0; i < ps.length; i++) { if (!ps[i].rider) { return true; } }
+    return false;
+  }
+
+  // One remote key: 'left' | 'right' | 'up' | 'down' | 'ok' | 'back'. Changes the session and returns
+  // what the wiring has to do: '' | 'home' | 'begin' | 'skip' | 'stop' | 'retry'.
+  function autoKey(A, key) {
+    if (!A) { return ''; }
+    var n = A.people.length, cols = autoCols(n);
+    if (A.screen === 'who') {
+      if (key === 'back') { return 'home'; }
+      if (A.onStart) {
+        if (key === 'up') { A.onStart = false; }
+        else if (key === 'ok' && autoCanStart(A)) { A.screen = 'long'; }
+        return '';
+      }
+      var row = A.focus < cols ? 0 : 1;
+      var lo = row ? cols : 0, hi = row ? n - 1 : cols - 1;
+      if (key === 'left') { A.focus = Math.max(lo, A.focus - 1); }
+      else if (key === 'right') { A.focus = Math.min(hi, A.focus + 1); }
+      else if (key === 'up') { if (row) { A.focus -= cols; } }
+      else if (key === 'down') {
+        if (!row && n > cols) { A.focus = Math.min(n - 1, A.focus + cols); }
+        else { A.onStart = true; }
+      } else if (key === 'ok' && n) {
+        var id = A.people[A.focus].id, at = A.picked.indexOf(id);
+        if (at !== -1) { A.picked.splice(at, 1); }
+        else if (A.picked.length < AUTO_MAX_PICK) { A.picked.push(id); }
+      }
+      return '';
+    }
+    if (A.screen === 'long') {
+      if (key === 'back' || key === 'up') { A.screen = 'who'; A.onStart = true; }   // Up too, for a remote whose Back the browser keeps
+      else if (key === 'left') { A.sizeFocus = Math.max(0, A.sizeFocus - 1); }
+      else if (key === 'right') { A.sizeFocus = Math.min(AUTO_SIZES.length - 1, A.sizeFocus + 1); }
+      else if (key === 'ok') { return 'begin'; }
+      return '';
+    }
+    if (A.screen === 'next') { return key === 'ok' ? 'skip' : (key === 'back' ? 'stop' : ''); }
+    if (A.screen === 'end') { return (key === 'ok' || key === 'back') ? 'home' : ''; }
+    if (A.screen === 'nofamily') { return key === 'ok' ? 'retry' : (key === 'back' ? 'home' : ''); }
+    if (A.screen === 'wait') { return key === 'back' ? 'home' : ''; }
+    return '';
+  }
+
+  // Lays out the session: a different place for every run (all places shuffled, none twice unless
+  // there are fewer places than runs), a fresh seed each, the lengths of the chosen size.
+  // envs: [{ id, name }]; rnd: () => 0..1.
+  function autoPlan(A, envs, rnd) {
+    var size = AUTO_SIZES[A.sizeFocus] || AUTO_SIZES[1];
+    var pool = (envs || []).slice(), i;
+    for (i = pool.length - 1; i > 0; i--) {
+      var j = Math.floor(rnd() * (i + 1));
+      var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+    }
+    if (!pool.length) { pool = [{ id: 'school', name: 'School' }]; }
+    A.runs = [];
+    for (i = 0; i < size.minutes.length; i++) {
+      var e = pool[i % pool.length];
+      A.runs.push({ env: e.id, name: e.name || e.id, minutes: size.minutes[i], seed: 1 + Math.floor(rnd() * 2147480000) });
+    }
+    A.total = A.runs.length;
+    A.index = -1;
+    return A.runs;
+  }
+
+  // Settings for RunPlayRecipe.build for run i of the session.
+  function autoSettings(A, i) {
+    var run = A.runs[i], ps = autoPicked(A), players = [];
+    for (var k = 0; k < ps.length; k++) {
+      var p = ps[k];
+      var one = { id: p.id, name: p.name, color: p.color, kind: p.kind, mode: p.mode, level: p.level, lessons: p.lessons.slice() };
+      if (p.avatar) { one.avatar = p.avatar; }
+      players.push(one);
+    }
+    return { env: run.env, minutes: run.minutes, lang: A.lang, moves: A.moves.slice(), seed: run.seed, players: players };
+  }
+
+  // Adds one run (finished, or stopped part-way) to the session totals.
+  function autoAddRun(A, recipe, score, tMs) {
+    var ps = recipePlayers(recipe);
+    A.lastStars = {};
+    for (var i = 0; i < ps.length; i++) {
+      if (isRider(ps[i])) { continue; }
+      var st = (score && score.stars && score.stars[ps[i].id]) || 0;
+      A.lastStars[ps[i].id] = st;
+      A.totals[ps[i].id] = (A.totals[ps[i].id] || 0) + st;
+    }
+    A.movedMs += Math.max(0, tMs || 0);
+    A.played++;
+    A.lastTitle = (recipe && recipe.title) || '';
+  }
+
+  function autoStatus(A) {
+    if (!A) { return { on: false, index: 0, total: 0, state: '' }; }
+    return { on: true, index: A.index + 1, total: A.total, state: A.screen };   // index: number of the current run, from 1
+  }
+
+  function autoLabel(A, recipe) {
+    return 'Run ' + (A.index + 1) + ' of ' + A.total + ' \u00B7 ' + ((recipe && recipe.title) || '');
+  }
+
+  // What the renderer's drawAuto() shows for the session (A null: the home screen).
+  function autoView(A, o) {
+    o = o || {};
+    var v = { screen: A ? A.screen : 'home', timeMs: o.timeMs || 0, parentUrl: o.parentUrl || '', phoneConnected: !!o.phoneConnected };
+    v.hints = AUTO_HINTS[v.screen] || null;
+    if (!A) { return v; }
+    var i, p, ps;
+    if (A.screen === 'wait') { v.screen = 'who'; v.loading = true; }
+    else if (A.screen === 'who') {
+      v.people = [];
+      var full = A.picked.length >= AUTO_MAX_PICK;
+      for (i = 0; i < A.people.length; i++) {
+        p = A.people[i];
+        var on = has(A.picked, p.id);
+        v.people.push({ name: p.name, color: p.color, kind: p.kind, avatar: p.avatar, rider: p.rider,
+          on: on, focus: !A.onStart && i === A.focus, dim: full && !on });
+      }
+      v.max = AUTO_MAX_PICK;
+      v.count = A.picked.length;
+      v.canStart = autoCanStart(A);
+      v.startFocus = A.onStart;
+    } else if (A.screen === 'long') {
+      v.sizes = [];
+      for (i = 0; i < AUTO_SIZES.length; i++) {
+        v.sizes.push({ label: AUTO_SIZES[i].label, sub: AUTO_SIZES[i].minutes.length + ' runs \u00B7 about ' + AUTO_SIZES[i].about + ' min' });
+      }
+      v.focus = A.sizeFocus;
+    } else if (A.screen === 'next' || A.screen === 'end') {
+      var fin = A.screen === 'end';
+      v.players = [];
+      ps = autoPicked(A);
+      for (i = 0; i < ps.length; i++) {
+        if (ps[i].rider) { continue; }
+        v.players.push({ name: ps[i].name, color: ps[i].color, kind: ps[i].kind, avatar: ps[i].avatar, idx: A.people.indexOf(ps[i]),
+          stars: (fin ? A.totals[ps[i].id] : A.lastStars[ps[i].id]) || 0 });
+      }
+      if (fin) {
+        var mins = Math.max(1, Math.round(A.movedMs / 60000));
+        v.summary = A.played + (A.played === 1 ? ' run' : ' runs') + ' \u00B7 ' + mins + (mins === 1 ? ' minute' : ' minutes') + ' of moving';
+      } else {
+        var nx = A.runs[A.index + 1];
+        v.title = A.lastTitle;
+        v.nextName = nx ? nx.name : '';
+        v.secs = Math.max(0, Math.ceil((AUTO_BREAK_MS - A.breakMs) / 1000));
+        v.frac = clamp(A.breakMs / AUTO_BREAK_MS, 0, 1);
+        v.done = A.index + 1;
+        v.total = A.total;
+      }
+    }
+    return v;
+  }
+
   var RunPlayGame = {
+    AUTO_SIZES: AUTO_SIZES,
+    AUTO_BREAK_MS: AUTO_BREAK_MS,
+    autoPeople: autoPeople,
+    autoCreate: autoCreate,
+    autoKey: autoKey,
+    autoCanStart: autoCanStart,
+    autoPlan: autoPlan,
+    autoSettings: autoSettings,
+    autoAddRun: autoAddRun,
+    autoStatus: autoStatus,
+    autoView: autoView,
     isValidRecId: isValidRecId,
     makeRecId: makeRecId,
     recCapacity: recCapacity,
@@ -943,6 +1195,8 @@
     parentUrl: '',
     phoneConnected: false,
     demoPending: false,
+    auto: null,               // auto mode session (kids with the remote), or null
+    autoEnabled: false, autoSeq: 0, autoPre: 0,
     errorCount: 0,
     debug: false
   };
@@ -1010,6 +1264,7 @@
       audio.ctxState = audio.wa.ctx ? String(audio.wa.ctx.state) : 'none';
       audio.musicInfo = musicInfo();
       extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
+      extra.auto = autoStatus(app.auto);
     } catch (e) { extra = null; }
     if (extra && app.recId) {
       extra.recId = app.recId;                   // lets a phone video be matched to the saved log
@@ -1153,13 +1408,19 @@
       app.phoneConnected = parents > 0;
       if (grew && (app.state === 'ready' || app.state === 'playing' || app.state === 'paused')) { sendRunInfo(); }
     } else if (msg.type === 'run') {
-      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true, msg.camera === true, msg.music !== false); }
+      if (isValidRecipe(msg.recipe)) {
+        if (app.auto) { app.auto = null; app.autoPre++; }      // the phone takes over from an auto session
+        startRun(msg.recipe, msg.record === true, msg.camera === true, msg.music !== false);
+      }
+    } else if (msg.type === 'auto') {
+      onAutoMessage(msg);
     } else if (msg.type === 'music') {
       onMusicMessage(msg);
     } else if (msg.type === 'cheer') {
       onCheer(msg.playerId, msg.move);
     } else if (msg.type === 'prepare') {
       // camera scoring: the runners wait on the TV until the grown-up presses GO on the phone
+      if (app.auto) { autoQuit(true); }          // the phone takes over from an auto session
       if (app.state === 'idle' || app.state === 'results' || app.state === 'prepare') {
         var prep = null;
         try { prep = sanitizePrepare(msg, knownEnvIds(), knownAvatarIds()); } catch (eP) { prep = null; }
@@ -1169,7 +1430,7 @@
       recNote('msg', { msg: 'control', action: String(msg.action || '') });
       if (msg.action === 'pause') { pauseRun(); }
       else if (msg.action === 'resume') { resumeRun(); }
-      else if (msg.action === 'stop') { stopRun(); }
+      else if (msg.action === 'stop') { if (app.auto) { autoQuit(true); } else { stopRun(); } }
     } else if (msg.type === 'quality') {
       // picture quality from the Mac: the renderer saves it; a reload applies it
       var changed = false;
@@ -2323,6 +2584,204 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- auto mode (wiring)
+  // app.auto is the session (null: none). While a menu, the break or the final screen is up, tick()
+  // only draws that; during a run everything is the normal run code - same loading bar, same audio.
+  // The phone always wins: a 'run' or 'prepare' from it ends the session.
+  function autoEnvs() {
+    var ids = knownEnvIds(), out = [], C = window.RunPlayContent, known = (C && C.ENVS) || null;
+    for (var i = 0; i < ids.length; i++) {
+      var name = ids[i], ok = !known;
+      for (var k = 0; known && k < known.length; k++) {
+        if (known[k].id === ids[i]) { ok = true; name = (known[k].title && known[k].title.en) || ids[i]; }
+      }
+      if (ok) { out.push({ id: ids[i], name: name }); }      // only places both the renderer and the recipe know
+    }
+    return out;
+  }
+
+  function autoBuild(i) {
+    try {
+      var recipe = window.RunPlayRecipe.build(autoSettings(app.auto, i));
+      return isValidRecipe(recipe) ? recipe : null;
+    } catch (e) { noteError(e); return null; }
+  }
+
+  // Fetches the next run's voice clips during the break (2 at a time, nothing kept here): the Mac
+  // then has them made and cached, so the next loading bar is short. Never touches the audio code.
+  function autoPreload(recipe) {
+    var token = ++app.autoPre;
+    var urls = [];
+    try { urls = sayUrls(recipe, false); } catch (e) { urls = []; }
+    var next = 0;
+    function pump() {
+      if (token !== app.autoPre || next >= urls.length || typeof XMLHttpRequest === 'undefined') { return; }
+      var url = urls[next++];
+      var done = false;
+      function fin() { if (done) { return; } done = true; setTimeout(pump, 0); }
+      try {
+        var x = new XMLHttpRequest();
+        x.open('GET', url, true);
+        x.onerror = fin; x.onabort = fin; x.ontimeout = fin;
+        x.onreadystatechange = function () { if (x.readyState === 4) { fin(); } };
+        x.send(null);
+      } catch (e2) { fin(); }
+    }
+    pump(); pump();
+  }
+
+  function autoOpen() {
+    // HOOK (not built yet): the parent limit - longest session allowed and a rest time before auto
+    // mode may start again - belongs here: read it from the family settings and show a "have a rest"
+    // screen instead of the picker.
+    var A = autoCreate([], null);
+    A.screen = 'wait';
+    A.token = ++app.autoSeq;
+    app.auto = A;
+    var token = A.token;
+    function answer(resp) {
+      var cur = app.auto;
+      if (!cur || cur.token !== token || cur.screen !== 'wait') { return; }
+      var people = [];
+      try { people = autoPeople(resp, knownAvatarIds()); } catch (e) { people = []; }
+      if (!people.length) { cur.screen = 'nofamily'; }
+      else {
+        var made = autoCreate(people, resp.settings);
+        made.token = token;
+        app.auto = made;
+      }
+      sendStatus();
+    }
+    xhrJson('GET', '/api/family', null, answer);
+    setTimeout(function () { answer(null); }, AUTO_FAMILY_WAIT_MS);
+    sendStatus();
+  }
+
+  function autoStartRun(i) {
+    var A = app.auto;
+    if (!A) { return; }
+    var recipe = (A.next && A.nextIndex === i) ? A.next : autoBuild(i);
+    A.next = null;
+    app.autoPre++;                               // stop a preload that is still going
+    if (!recipe) { autoQuit(false); return; }
+    A.index = i;
+    A.screen = 'run';
+    A.label = autoLabel(A, recipe);
+    startRun(recipe, A.record, false, true);
+  }
+
+  function autoBegin() {
+    var A = app.auto;
+    if (!A || !autoCanStart(A)) { return; }
+    autoPlan(A, autoEnvs(), Math.random);
+    autoStartRun(0);
+  }
+
+  // Called by finishRun() while the session's run is still the current one.
+  function autoAfterRun(endedBy) {
+    var A = app.auto;
+    autoAddRun(A, app.recipe, app.score, app.tMs);
+    A.next = null;
+    if (endedBy === 'finished' && A.index + 1 < A.total) {
+      A.next = autoBuild(A.index + 1);
+      A.nextIndex = A.index + 1;
+    }
+    if (A.next) {
+      A.screen = 'next';
+      A.breakMs = 0;
+      autoPreload(A.next);
+    } else {
+      A.screen = 'end';
+      A.endMs = 0;
+    }
+  }
+
+  // Ends the session. home: straight to the first screen (the phone or the Mac asked); otherwise the
+  // final screen with the totals, when at least one run was played.
+  function autoQuit(home) {
+    var A = app.auto;
+    if (!A) { return; }
+    app.autoPre++;
+    A.next = null;
+    var wasReady = app.state === 'ready';
+    if (A.screen === 'run' && (app.state === 'playing' || app.state === 'paused')) {
+      recNote('control', { action: 'stop' });
+      finishRun('stopped');                      // -> the final screen
+      if (!home) { return; }
+    }
+    if (!home && A.played > 0) {
+      cancelWarm();
+      app.loading = false;
+      stopAudio();
+      A.screen = 'end';
+      A.endMs = 0;
+      setState('results');
+    } else {
+      app.auto = null;
+      goIdle();
+    }
+    if (wasReady) { endRecording('stopped'); }
+  }
+
+  function autoPress(k) {
+    var A = app.auto;
+    if (!A) { return; }
+    A.idleMs = 0;
+    var before = A.screen;
+    var act = autoKey(A, k);
+    if (act === 'home') {
+      app.auto = null;
+      if (app.state !== 'idle') { goIdle(); } else { sendStatus(); }
+    } else if (act === 'begin') { autoBegin(); }
+    else if (act === 'skip') { autoStartRun(A.index + 1); }
+    else if (act === 'stop') { autoQuit(false); }
+    else if (act === 'retry') { autoOpen(); }
+    else if (A.screen !== before) { sendStatus(); }
+  }
+
+  function autoKeyName(code) {
+    if (code === 37) { return 'left'; }
+    if (code === 39) { return 'right'; }
+    if (code === 38) { return 'up'; }
+    if (code === 40) { return 'down'; }
+    if (code === 13) { return 'ok'; }
+    if (code === 10009 || code === 27 || code === 8) { return 'back'; }
+    return '';
+  }
+
+  function autoDraw(now) {
+    Render.drawAuto(autoView(app.auto, { timeMs: now, parentUrl: app.parentUrl, phoneConnected: app.phoneConnected }));
+  }
+
+  // One frame of a menu, the break or the final screen.
+  function autoTick(dt, now) {
+    var A = app.auto;
+    if (A.screen === 'next') {
+      A.breakMs += dt;
+      app.statusMs += dt;
+      if (A.breakMs >= AUTO_BREAK_MS) { autoStartRun(A.index + 1); return; }
+      if (app.statusMs >= 1000) { sendStatus(); }
+    } else if (A.screen === 'end') {
+      A.endMs += dt;
+      if (A.endMs >= AUTO_END_MS) { app.auto = null; goIdle(); return; }
+    } else {
+      A.idleMs += dt;
+      if (A.idleMs >= AUTO_MENU_MS) { app.auto = null; sendStatus(); return; }
+    }
+    autoDraw(now);
+  }
+
+  function onAutoMessage(msg) {
+    if (!app.autoEnabled) { return; }
+    if (msg.action === 'stop') { autoQuit(true); }
+    else if (msg.action === 'key') {             // lets the Mac press a remote key (testing without the remote)
+      var k = String(msg.key || '');
+      if (!/^(left|right|up|down|ok|back)$/.test(k)) { return; }
+      if (app.auto && app.auto.screen !== 'run') { autoPress(k); }
+      else if (!app.auto && app.state === 'idle' && k === 'ok') { autoOpen(); }
+    }
+  }
+
   function startRun(recipe, record, camera, music) {
     app.prep = null;
     app.camera = camera === true;
@@ -2374,11 +2833,13 @@
   function finishRun(endedBy) {
     stopAudio();
     app.resultsMs = 0;
+    if (app.auto && app.auto.screen === 'run') { try { autoAfterRun(endedBy || 'finished'); } catch (eA) { noteError(eA); app.auto = null; } }
     setState('results');
     endRecording(endedBy || 'finished');           // uploads after the results screen is up
   }
 
   function stopRun() {
+    if (app.auto) { autoQuit(false); return; }   // Back during an auto session: the final screen
     if (app.state === 'playing' || app.state === 'paused') {
       recNote('control', { action: 'stop' });
       finishRun('stopped');
@@ -2401,7 +2862,9 @@
 
   // ---------------------------------------------------------------- input
   function onEnter() {
-    if (app.state === 'idle') {
+    if (app.state === 'idle' && app.autoEnabled) {
+      if (!app.auto) { autoOpen(); }
+    } else if (app.state === 'idle') {
       if (app.recipe) { startRun(app.recipe, app.lastRecord, app.lastCamera, app.lastMusic); }
       else { startDemo(); }
     } else if (app.state === 'results') {
@@ -2418,12 +2881,21 @@
     if (firstKey) {
       // the first key press only turns sound on (plus the ?demo=1 shortcut)
       if (app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
-      if (code === 10009 && inRun) { if (e.preventDefault) { e.preventDefault(); } stopRun(); }
+      if (code === 10009 && inRun) { if (e.preventDefault) { e.preventDefault(); } stopRun(); return; }
+      // auto mode: the first OK also opens "Who's playing?" (sound and full screen are already asked for)
+      if (!(app.autoEnabled && !app.demo && (app.auto || (code === 13 && app.state === 'idle')))) { return; }
+    }
+    if (app.auto && app.auto.screen !== 'run') {
+      var ak = autoKeyName(code);                // menus, the break, the final screen: arrows, OK, Back
+      if (ak) { if (e.preventDefault) { e.preventDefault(); } autoPress(ak); }
       return;
     }
+    var back = code === 10009 || (app.autoEnabled && (code === 27 || code === 8));
     if (code === 13) {
-      onEnter();
-    } else if (code === 10009) {
+      if (app.auto && app.state === 'playing') { pauseRun(); }
+      else if (app.auto && app.state === 'paused') { resumeRun(); }
+      else { onEnter(); }
+    } else if (back) {
       if (inRun) { if (e.preventDefault) { e.preventDefault(); } stopRun(); }
     } else if (app.demo && code >= 49 && code <= 51) {
       // demo only: keys 1-3 stand in for the camera seeing that runner do the called move
@@ -2442,7 +2914,9 @@
     var firstKey = !audio.keySeen;
     audio.keySeen = true;
     try { tryUnlock(); } catch (err) { audio.lastError = 'unlock: ' + describeError(err); }
-    if (firstKey && app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); }
+    if (firstKey && app.demoPending && app.state === 'idle') { app.demoPending = false; startDemo(); return; }
+    // a remote in pointer mode sends OK as a click: on the first screen that opens the picker too
+    if (app.autoEnabled && !app.demo && !app.auto && app.state === 'idle') { autoOpen(); }
   }
 
   // ---------------------------------------------------------------- loop
@@ -2451,6 +2925,15 @@
     app.lastNow = now;
     if (!(dt > 0)) { dt = 0; }
     if (dt > MAX_DT_MS) { dt = MAX_DT_MS; }
+
+    if (app.auto) {
+      if (app.auto.screen === 'run' && (app.state === 'idle' || app.state === 'results' || app.state === 'prepare')) {
+        app.auto = null;                         // safety net: a session without its run
+      } else if (app.auto.screen !== 'run') {
+        autoTick(dt, now);
+        return;
+      }
+    }
 
     if (app.state === 'prepare') {
       app.prepMs += dt;
@@ -2512,7 +2995,8 @@
         var r0 = rec ? perfNow() : 0;
         Render.drawReady({
           title: app.recipe.title || '', env: app.recipe.env,
-          players: app.recipe.players, count: [3, 2, 1, 'GO'][step]
+          players: app.recipe.players, count: [3, 2, 1, 'GO'][step],
+          runLabel: app.auto ? app.auto.label : '', hints: app.auto ? AUTO_HINTS.run : null
         });
         if (rec) { app.drawMs = perfNow() - r0; }
         return;
@@ -2544,10 +3028,11 @@
       app.score.paused = app.state === 'paused';
       app.score.wallMs = now;
       var fr = computeFrame(app.recipe, app.tMs, app.score);
+      if (app.auto) { fr.runLabel = app.auto.label; fr.hints = AUTO_HINTS.run; }
       var d0 = rec ? perfNow() : 0;
       Render.drawPlay(fr);
       if (rec) { app.drawMs = perfNow() - d0; }
-    } else if (app.state === 'results') {
+    } else if (app.state === 'results' && !app.auto) {
       app.resultsMs += dt;
       if (app.resultsMs >= RESULTS_MS) { goIdle(); }
       else {
@@ -2564,7 +3049,9 @@
       }
     }
 
-    if (app.state === 'idle') {
+    if (app.state === 'idle' && app.autoEnabled) {
+      autoDraw(now);
+    } else if (app.state === 'idle') {
       Render.drawIdle({
         parentUrl: app.parentUrl,
         phoneConnected: app.phoneConnected,
@@ -2608,6 +3095,8 @@
     app.demoPending = /[?&]demo=1(&|$)/.test(search);
     app.demo = app.demoPending;
     app.debug = /[?&]debug=1(&|$)/.test(search);
+    // auto mode needs the renderer's screens; ?auto=0 gives the old first screen back
+    app.autoEnabled = typeof Render.drawAuto === 'function' && !/[?&]auto=0(&|$)/.test(search);
     app.parentUrl = window.location.protocol + '//' + window.location.host + '/parent/';
 
     var canvas = document.getElementById('stage');

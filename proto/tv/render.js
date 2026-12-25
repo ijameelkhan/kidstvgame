@@ -1587,6 +1587,7 @@
     drawRunners(g, players, FEET, t, true);        // name tags stay on top
 
     drawHud(g, frame.hud, players);
+    if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), frame.hints, 256); }   // auto mode: below the banner
     if (frame.banner) { drawBanner(g, frame.banner); }
     if (frame.paused) { drawPaused(g); }
     end();
@@ -1629,6 +1630,7 @@
     circle(g, VX, 360, 112, go ? MINT : YEL, 12);
     circle(g, VX, 360, 90, null, 6, '#fff');
     text(g, label, VX, 360, go ? 96 : 150, go ? '#fff' : INK);
+    if (o.runLabel) { drawRunLabel(g, String(o.runLabel), o.hints, 28); }   // auto mode
     end();
   }
 
@@ -1858,9 +1860,273 @@
     end();
   }
 
+  /* ---- auto mode (kids start runs with the TV remote) ----------------------
+     drawAuto(view): view.screen = home | who | long | next | end | nofamily.
+     Everything a screen shows comes in the view; the game owns the logic. */
+  var GREEN = '#23C55E', GREEN_OFF = '#B9B6C7';
+
+  function paintAutoDay(g) {
+    g.fillStyle = '#BFE6FF';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#A9DD8F';
+    g.fillRect(0, 562, W, H - 562);
+  }
+  function paintAutoHome(g) {
+    paintAutoDay(g);
+    circle(g, 1690, 170, 86, YEL, 10);
+    oval(g, VX, 640, 1100, 150, '#8FD07A', 10);
+    g.fillStyle = '#A9DD8F';
+    g.fillRect(0, 640, W, H - 640);
+    poly(g, [VX, 520, 1460, H + 20, 460, H + 20], '#F2D28B', 10);
+  }
+  function paintAutoNight(g) {
+    var steps = 12;
+    for (var i = 0; i < steps; i++) {
+      var u = i / (steps - 1);
+      var r = Math.round(44 + (71 - 44) * u), gg = Math.round(42 + (64 - 42) * u), b = Math.round(85 + (127 - 85) * u);
+      g.fillStyle = 'rgb(' + r + ',' + gg + ',' + b + ')';
+      g.fillRect(0, Math.floor(H * i / steps), W, Math.ceil(H / steps) + 1);
+    }
+    var dots = [[210, 150, 7], [520, 80, 5], [1500, 120, 7], [1760, 300, 5], [140, 620, 5], [1820, 760, 7], [330, 930, 5], [1600, 960, 5]];
+    for (var d = 0; d < dots.length; d++) { circle(g, dots[d][0], dots[d][1], dots[d][2], '#fff', 0); }
+  }
+
+  /* Hint strip, bottom-left: [[key, label], ...] */
+  function drawHints(g, hints, y, size) {
+    if (!hints || !hints.length) { return; }
+    var s = size || 34, pad = 22, gap = 14, i;
+    var hgt = s * 1.9, wsum = pad;
+    function keyW(k) { return k === '<>' ? s * 2.5 : (k === 'v' ? s * 1.5 : tw(g, k, s * 0.9) + s); }
+    for (i = 0; i < hints.length; i++) {
+      wsum += keyW(String(hints[i][0])) + gap + tw(g, String(hints[i][1]), s) + gap * 2;
+    }
+    wsum += pad - gap * 2;
+    var x = 40;
+    box(g, x, y, wsum, hgt, hgt / 2, 'rgba(255,255,255,0.88)', 5);
+    var cx = x + pad;
+    for (i = 0; i < hints.length; i++) {
+      var key = String(hints[i][0]), kw = keyW(key), my = y + hgt / 2, a = s * 0.36;
+      box(g, cx, y + hgt * 0.16, kw, hgt * 0.68, 12, INK, 0);
+      if (key === '<>') {                          // arrows are drawn: a TV font may not have the glyphs
+        poly(g, [cx + kw * 0.2, my, cx + kw * 0.2 + a * 1.3, my - a, cx + kw * 0.2 + a * 1.3, my + a], '#fff', 0);
+        poly(g, [cx + kw * 0.8, my, cx + kw * 0.8 - a * 1.3, my - a, cx + kw * 0.8 - a * 1.3, my + a], '#fff', 0);
+      } else if (key === 'v') {
+        poly(g, [cx + kw / 2, my + a * 0.8, cx + kw / 2 - a, my - a * 0.6, cx + kw / 2 + a, my - a * 0.6], '#fff', 0);
+      } else {
+        text(g, key, cx + kw / 2, my, s * 0.9, '#fff');
+      }
+      cx += kw + gap;
+      text(g, String(hints[i][1]), cx, y + hgt / 2, s, INK, 'left');
+      cx += tw(g, String(hints[i][1]), s) + gap * 2;
+    }
+  }
+
+  /* "Run 2 of 5 · Candy Run" chip (+ hints) over a run or its Ready screen. */
+  function drawRunLabel(g, label, hints, y) {
+    if (!label) { return; }
+    var s = fitSize(g, label, 36, 560);
+    var w = tw(g, label, s) + 56;
+    box(g, 30, y, w, 62, 26, '#fff', 6);
+    text(g, label, 30 + w / 2, y + 31, s, INK);
+    if (hints) { drawHints(g, hints, y + 74, 26); }
+  }
+
+  function focusRing(g, x, y, w, h, r) {
+    box(g, x - 9, y - 9, w + 18, h + 18, r + 9, null, 14, '#fff');
+    box(g, x - 22, y - 22, w + 44, h + 44, r + 22, null, 14, PUR);
+  }
+
+  function playTri(g, x, y, s, fill) {
+    poly(g, [x - s * 0.4, y - s * 0.5, x + s * 0.5, y, x - s * 0.4, y + s * 0.5], fill, 0);
+  }
+
+  function greenButton(g, label, cy, size, on, focused) {
+    var w = tw(g, label, size) + size * 2.6, h = size * 1.85, x = VX - w / 2, y = cy - h / 2;
+    if (focused) { focusRing(g, x, y, w, h, h / 2); }
+    box(g, x, y, w, h, h / 2, on ? GREEN : GREEN_OFF, Math.max(8, size * 0.14));
+    playTri(g, x + size * 0.95, cy, size * 0.62, '#fff');
+    text(g, label, VX + size * 0.45, cy, size, '#fff');
+  }
+
+  function qrCard(g, url, x, y, QR, lines) {
+    var qr = getQr(url, Math.floor(QR * scale));
+    var hgt = QR + 40 + lines.length * 36 + 14;
+    panel(g, x, y, QR + 40, hgt, 30, '#fff', 8, 10);
+    if (qr) {
+      var dx = Math.round(ox + (x + 20 + QR / 2) * scale - qr.width / 2);
+      var dy = Math.round(oy + (y + 20 + QR / 2) * scale - qr.height / 2);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(qr, dx, dy);
+      g.imageSmoothingEnabled = true;
+      g.setTransform(scale, 0, 0, scale, ox, oy);
+    } else if (url) {
+      text(g, 'On a phone, open', x + 20 + QR / 2, y + QR / 2 - 10, 26, GREY3);
+      text(g, url, x + 20 + QR / 2, y + QR / 2 + 36, fitSize(g, url, 30, QR - 10), INK);
+    }
+    for (var i = 0; i < lines.length; i++) {
+      text(g, lines[i], x + 20 + QR / 2, y + QR + 44 + i * 36, fitSize(g, lines[i], 28, QR + 16), INK);
+    }
+  }
+
+  /* One person: coloured disc with the face, name underneath. */
+  function autoPerson(g, p, idx, cx, cy, r, nameSize) {
+    var k = p.focus ? 1.1 : 1, rr2 = r * k;
+    if (p.focus) {                                 // the focus ring is never dimmed
+      circle(g, cx, cy, rr2 + 19, null, 14, '#fff');
+      circle(g, cx, cy, rr2 + 33, null, 14, PUR);
+    } else if (p.on) {
+      circle(g, cx, cy, rr2 + 16, null, 14, GREEN);
+    }
+    g.globalAlpha = p.dim ? 0.5 : 1;
+    circle(g, cx, cy, rr2 + 4, p.color || PUR, 9);
+    face(g, p, idx, cx, cy, rr2 * 0.8);
+    var nm = String(p.name || '');
+    text(g, nm, cx, cy + r * 1.1 + 42 + nameSize * 0.75, fitSize(g, nm, nameSize, r * 2.7), INK);
+    if (p.rider) { text(g, 'rides along', cx, cy + r * 1.1 + 42 + nameSize * 1.7, nameSize * 0.72, '#3B3760'); }
+    g.globalAlpha = 1;
+    if (p.on) { tick(g, cx + rr2 * 0.74, cy - rr2 * 0.74, Math.max(24, r * 0.3)); }
+  }
+
+  /* Row of "face, name, star N" for the between-runs and end panels. */
+  function scoreRow(g, players, cy) {
+    var n = Math.min(3, players.length), pitch = 360;
+    for (var i = 0; i < n; i++) {
+      var p = players[i], cx = VX + (i - (n - 1) / 2) * pitch;
+      circle(g, cx, cy, 70, p.color || PUR, 8);
+      face(g, p, typeof p.idx === 'number' ? p.idx : i, cx, cy, 56);
+      var nm = String(p.name || ''), num = String(p.stars || 0);
+      var ns = fitSize(g, nm, 46, 200);
+      var wn = tw(g, nm, ns), wnum = tw(g, num, 50), full = wn + 16 + 50 + 10 + wnum;
+      var x = cx - full / 2;
+      text(g, nm, x, cy + 116, ns, INK, 'left');
+      star(g, x + wn + 16 + 25, cy + 114, 26, YEL, 5);
+      text(g, num, x + wn + 16 + 50 + 10, cy + 116, 50, INK, 'left');
+    }
+  }
+
+  function drawAuto(o) {
+    if (!ctx) { return; }
+    last = { fn: drawAuto, arg: o };
+    trail.live = false;
+    o = o || {};
+    var g = ctx, i, s = String(o.screen || 'home');
+    var t = o.timeMs || 0;
+
+    if (s === 'home') {
+      begin('autohome', paintAutoHome);
+      pip(g, VX - 330, 150, 78, false);
+      text(g, 'RunPlay', VX + 50, 150, 136, INK);
+      text(g, 'with Pip', VX + 50, 258, 50, '#3B3760');
+      var pulse = 22 + 8 * Math.sin(t / 380);
+      var bl = 'Press OK to play', bs = 84;
+      var bw = tw(g, bl, bs) + bs * 2.6, bh = bs * 1.85;
+      box(g, VX - bw / 2 - pulse, 690 - bh / 2 - pulse, bw + pulse * 2, bh + pulse * 2, bh / 2 + pulse, 'rgba(255,255,255,0.75)', 0);
+      greenButton(g, bl, 690, bs, true, false);
+      qrCard(g, String(o.parentUrl || ''), 1556, 640, 280, ['Grown-ups: scan', 'to set up a run']);
+    } else if (s === 'who') {
+      begin('autoday', paintAutoDay);
+      text(g, 'Who\u2019s playing?', VX, 112, 92, INK);
+      var people = o.people || [];
+      if (o.loading) {
+        text(g, 'Finding your family\u2026', VX, 480, 64, '#3B3760');
+      } else {
+        text(g, 'Pick up to ' + (o.max || 3), VX, 198, 44, '#3B3760');
+        var n = people.length, rows = n > 6 ? 2 : 1;
+        var cols = rows === 1 ? n : Math.ceil(n / 2);
+        var r = rows === 1 ? 104 : 76, pitch = Math.min(rows === 1 ? 306 : 290, 1780 / Math.max(1, cols));
+        if (pitch < r * 2.5) { r = pitch / 2.5; }
+        var ns = rows === 1 ? 44 : 30;
+        for (var pass = 0; pass < 2; pass++) {       // the focused one last, on top
+          for (i = 0; i < n; i++) {
+            if (!!people[i].focus !== (pass === 1)) { continue; }
+            var row = i < cols ? 0 : 1, col = row ? i - cols : i;
+            var inRow = row ? n - cols : cols;
+            var cx = VX + (col - (inRow - 1) / 2) * pitch;
+            var cy = rows === 1 ? 440 : (row ? 640 : 330);
+            autoPerson(g, people[i], i, cx, cy, r, ns);
+          }
+        }
+        var cnt = o.count || 0;
+        greenButton(g, cnt ? ('Start with ' + cnt) : 'Pick someone', rows === 1 ? 850 : 900, rows === 1 ? 64 : 54, !!o.canStart, !!o.startFocus);
+      }
+    } else if (s === 'long') {
+      begin('autoday', paintAutoDay);
+      text(g, 'How long?', VX, 112, 92, INK);
+      var sizes = o.sizes || [], cwid = 500, chgt = 380, gap = 60;
+      var x0 = VX - (sizes.length * cwid + (sizes.length - 1) * gap) / 2;
+      for (i = 0; i < sizes.length; i++) {
+        var z = sizes[i], x = x0 + i * (cwid + gap), y = 320, f = o.focus === i;
+        if (f) { x -= 15; y -= 12; }
+        var ww = f ? cwid + 30 : cwid, hh = f ? chgt + 24 : chgt;
+        if (f) { focusRing(g, x, y, ww, hh, 56); }
+        panel(g, x, y, ww, hh, 56, '#fff', 9, f ? 0 : 12);
+        for (var st = 0; st <= i; st++) { star(g, x + ww / 2 + (st - i / 2) * 104, y + 110, 50, YEL, 8); }
+        text(g, String(z.label || ''), x + ww / 2, y + 232, 70, INK);
+        text(g, String(z.sub || ''), x + ww / 2, y + 312, fitSize(g, String(z.sub || ''), 38, ww - 50), '#4A4660');
+      }
+    } else if (s === 'next' || s === 'end') {
+      begin('autonight', paintAutoNight);
+      var pw = 1420, ph = s === 'next' ? 690 : 720, px = VX - pw / 2, py = s === 'next' ? 150 : 130;
+      panel(g, px, py, pw, ph, 70, '#fff', 9, 14);
+      var players = o.players || [];
+      if (s === 'next') {
+        var head = String(o.title || 'Run') + ' \u2014 done!';
+        text(g, head, VX, py + 92, fitSize(g, head, 76, pw - 120), INK);
+        scoreRow(g, players, py + 250);
+        box(g, px + 70, py + 440, pw - 140, 130, 46, '#F1EEFF', 0);
+        var line = 'Next: ' + String(o.nextName || '') + '  \u00B7  Catch your breath!';
+        var ls = fitSize(g, line, 48, pw - 140 - 200);
+        var lw2 = tw(g, line, ls), ringX = VX - lw2 / 2 - 20;
+        circle(g, ringX, py + 505, 46, '#fff', 12, '#D9D2FB');
+        var frac = clamp(o.frac || 0, 0, 1);
+        if (frac > 0.001) {
+          g.beginPath();
+          g.arc(ringX, py + 505, 46, -1.5708, -1.5708 + 6.2832 * frac);
+          g.strokeStyle = PUR; g.lineWidth = 12; g.stroke();
+        }
+        text(g, String(o.secs === undefined ? '' : o.secs), ringX, py + 505, 46, INK);
+        text(g, line, ringX + 46 + 34, py + 505, ls, INK, 'left');
+        var total = o.total || 0, dw = 74, dg = 20, dx0 = VX - (total * dw + (total - 1) * dg) / 2;
+        for (i = 0; i < total; i++) {
+          box(g, dx0 + i * (dw + dg), py + 612, dw, 26, 13, i < (o.done || 0) ? GREEN : (i === (o.done || 0) ? PUR : '#D9D6E6'), 0);
+        }
+      } else {
+        // a water drop
+        g.beginPath();
+        g.moveTo(VX, py + 44);
+        g.quadraticCurveTo(VX + 62, py + 124, VX + 44, py + 156);
+        g.arc(VX, py + 138, 47, 0.39, 2.75);
+        g.quadraticCurveTo(VX - 62, py + 124, VX, py + 44);
+        g.closePath();
+        g.fillStyle = SKY; g.fill();
+        g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+        var h3 = 'Great running! Time for a drink.';
+        text(g, h3, VX, py + 262, fitSize(g, h3, 72, pw - 120), INK);
+        scoreRow(g, players, py + 400);
+        box(g, px + 70, py + 580, pw - 140, 100, 46, '#EAF8EE', 0);
+        var sum = String(o.summary || '');
+        text(g, sum, VX, py + 630, fitSize(g, sum, 48, pw - 220), INK);
+      }
+    } else {                                       // nofamily
+      begin('autoday', paintAutoDay);
+      panel(g, 150, 190, 1060, 560, 70, '#fff', 9, 14);
+      pip(g, 290, 320, 78, false);
+      text(g, 'Ask a grown-up', 400, 290, 78, INK, 'left');
+      text(g, 'to set up the family', 400, 380, 62, INK, 'left');
+      text(g, 'on the phone.', 400, 458, 62, INK, 'left');
+      text(g, 'Scan the code, add who plays,', 230, 590, 44, '#4A4660', 'left');
+      text(g, 'then press OK here to try again.', 230, 650, 44, '#4A4660', 'left');
+      qrCard(g, String(o.parentUrl || ''), 1330, 190, 400, ['Grown-ups: scan me']);
+    }
+    drawHints(g, o.hints, 986, 34);
+    end();
+  }
+
   var api = {
     init: init,
     drawIdle: drawIdle,
+    drawAuto: drawAuto,
     drawReady: drawReady,
     drawPlay: drawPlay,
     drawResults: drawResults,

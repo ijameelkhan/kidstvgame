@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>RunPlay auto mode: screenshots</title></head>
+<body style="margin:0;background:#1F2140">
+<!-- Dev only. Walks the real TV page through an auto session and saves a PNG of each screen.
+     Needs a server that serves the prototype, answers GET /api/family and takes POST /save/<name>.png
+     and POST /done (proto/tools/run-video-server.js does, started with RUNPLAY_FAMILY_FILE=<a test family>).
+     Open /tv/dev/auto-shots.html there in headless Chrome with a 1920x1080 window. -->
+<iframe id="tv" src="/tv/index.html" style="border:0;width:1920px;height:1080px;display:block"></iframe>
+<script>
+(async function () {
+  var out = [];
+  function w(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  try {
+    var frame = document.getElementById('tv');
+    await new Promise(function (r) { if (frame.contentDocument && frame.contentDocument.readyState === 'complete' && frame.contentWindow.RunPlayGame) { r(); } else { frame.onload = r; } });
+    await w(800);
+    var win = frame.contentWindow, doc = frame.contentDocument, G = win.RunPlayGame, app = G._app;
+    function k(c) { var e = new win.Event('keydown', { bubbles: true }); e.keyCode = c; e.which = c; doc.dispatchEvent(e); }
+    async function shot(n, now) {
+      if (!now) { await w(250); }
+      var b = await new Promise(function (r) { doc.getElementById('stage').toBlob(r, 'image/png'); });
+      await fetch('/save/' + n + '.png', { method: 'POST', body: b });
+      out.push('shot ' + n);
+    }
+    async function until(fn, ms, what) { var t0 = Date.now(); while (!fn() && Date.now() - t0 < ms) { await w(50); } if (!fn()) { throw new Error('not reached: ' + what); } }
+    var OK = 13, L = 37, U = 38, R = 39, D = 40, BACK = 10009;
+
+    await shot('1-home');
+    k(OK); await until(function () { return app.auto && app.auto.screen === 'who'; }, 6000, 'who');
+    k(R); k(R); k(R); k(R); k(R); k(OK); k(L); k(L);          // + the baby, focus on a dimmed face
+    await shot('2-who');
+    k(D); await shot('2b-who-start');
+    k(OK); await shot('3-long');
+    k(L); k(OK);
+    out.push('session: ' + JSON.stringify(G.autoStatus(app.auto)) + ' players ' + app.recipe.players.map(function (p) { return p.name + (p.rider ? '(rider)' : ''); }).join(','));
+    await w(2500); await shot('4a-ready');
+    await until(function () { return app.state === 'playing'; }, 20000, 'playing');
+    var ev = app.recipe.events[0];
+    await until(function () { return app.tMs > ev.t + 900; }, 20000, 'first call-out');
+    await shot('4-run', true);
+    k(OK); await w(200); out.push('OK in a run -> ' + app.state); await shot('4b-paused'); k(OK);
+    app.tMs = app.recipe.durationMs - 600;                    // jump to the end of the run
+    await until(function () { return app.auto.screen === 'next'; }, 8000, 'break');
+    await w(2200); await shot('5-next');
+    var t0 = Date.now();
+    await until(function () { return app.state === 'ready'; }, 12000, 'run 2 by itself');
+    out.push('run 2 started by itself ' + (Date.now() - t0 + 2200) + ' ms into the break: ' + app.auto.label);
+    t0 = Date.now();
+    await until(function () { return app.state === 'playing'; }, 20000, 'run 2 playing');
+    out.push('run 2 loading + countdown ' + (Date.now() - t0) + ' ms, clips decoded ' + G._audio.wa.decoded);
+    app.tMs = app.recipe.durationMs - 600;
+    await until(function () { return app.auto.screen === 'next'; }, 8000, 'break 2');
+    await w(400); k(OK); await w(100);
+    out.push('OK in the break -> ' + app.state + ' ' + app.auto.label);
+    await until(function () { return app.state === 'playing'; }, 20000, 'run 3 playing');
+    app.tMs = app.recipe.durationMs - 600;
+    await until(function () { return app.auto.screen === 'end'; }, 8000, 'end');
+    await shot('6-end');
+    k(OK); await w(200); out.push('OK on the end screen -> ' + app.state + ', session ' + app.auto);
+
+    // the Mac and the phone
+    k(OK); await until(function () { return app.auto && app.auto.screen === 'who'; }, 6000, 'who again');
+    k(D); k(OK); k(OK);
+    await until(function () { return app.state === 'playing'; }, 20000, 'playing again');
+    G._onMessage({ type: 'auto', action: 'stop' }); await w(200);
+    out.push('auto stop message -> ' + app.state + ', session ' + app.auto);
+    G._onMessage({ type: 'auto', action: 'key', key: 'ok' });
+    await until(function () { return app.auto && app.auto.screen === 'who'; }, 6000, 'who by message');
+    var recipe = win.RunPlayRecipe.build(win.RunPlayRecipe.defaultSettings());
+    G._onMessage({ type: 'run', recipe: recipe }); await w(200);
+    out.push('phone run over the picker -> ' + app.state + ' "' + app.recipe.title + '", session ' + app.auto);
+    await until(function () { return app.state === 'playing'; }, 20000, 'phone run playing');
+    await w(500); await shot('8-phone-run', true);
+    G._onMessage({ type: 'control', action: 'stop' }); await w(300);
+    out.push('phone stop -> ' + app.state);
+    await shot('9-phone-results');
+    k(OK); await w(200);
+    out.push('errors ' + app.errorCount + ', audio path ' + G._audio.path);
+    await fetch('/done', { method: 'POST', body: JSON.stringify({ ok: true, log: out }) });
+  } catch (e) {
+    out.push('FAILED ' + (e && e.stack || e));
+    await fetch('/done', { method: 'POST', body: JSON.stringify({ ok: false, log: out }) });
+  }
+  document.title = 'done';
+})();
+</script>
+</body>
+</html>

@@ -332,3 +332,48 @@ adjustable offset; the file never leaves the browser).
 - `parent/replay/stats.js` = pure helpers (`summarize`, `callouts`, time mapping), tested by `parent/replay/test/stats.test.js`;
   `parent/replay/test/make-sample.js` prints a synthetic log for trying the viewer without a TV.
 
+
+## Auto mode — kids start runs with the TV remote (Agent GAME, build g12)
+
+No phone needed. The TV's first screen is a big **Press OK to play** button with the phone QR in the corner. The first
+OK still unlocks sound and asks for full screen, and then opens the picker. Mockup: `mockups/auto-mode.html`.
+
+Screens (drawn by `RunPlayRender.drawAuto(view)`, `view.screen` = `home | who | long | next | end | nofamily`):
+1. **home** — OK opens "Who's playing?".
+2. **who** — `GET /api/family`; everyone with avatar and name. Left/right move (up/down too when there are two rows,
+   i.e. more than 6 people), OK picks or un-picks, Down goes to "Start with N", Back goes home. At most 3 picked. A
+   member with avatar `baby` shows "rides along" and **counts as one of the three** (the recipe has three lanes);
+   a baby alone cannot start. `settings.playerIds` from the phone are pre-picked. No family, an empty one, a failed
+   request or no answer in 5 s → **nofamily** ("Ask a grown-up to set up the family on the phone" + QR; OK tries
+   again, Back goes home).
+3. **long** — Quick 3 runs (1+1+1 min), Normal 5 runs (1+2+2+2+1 min, focused), Big 8 runs (1+2+2+2+2+2+1+1 min):
+   about 5 / 10 / 15 minutes with loading, countdowns and breaks. OK starts; Back (or Up) returns to the picker.
+4. **runs** — each recipe is built on the TV with `RunPlayRecipe.build` from the picked people (their own level,
+   lessons, avatar, kind, mode), `settings.lang` (default `en`), `settings.moves`, a fresh random seed and a different
+   place each run (all places the renderer and the content both know, shuffled, none twice). Started through the same
+   `startRun` as a phone run: same loading bar, audio and music; no camera, no judges; recorded when
+   `settings.record` is true. A "Run 2 of 5 · Candy Run" chip is passed to the renderer as `runLabel` (+ `hints`)
+   on the Ready screen and in the play frame. OK pauses / resumes (auto runs only), Back stops the session.
+5. **next** — after each run but the last: that run's stars, "Next: <place>" with a 10 s countdown ring and progress
+   dots. The next run's clips are fetched meanwhile (plain GETs, so the Mac has them cached). OK starts at once.
+   Back ends the session.
+6. **end** — "Great running! Time for a drink.", total stars per player, "N runs · M minutes of moving". OK → home;
+   it also goes home by itself after 3 minutes. Never restarts by itself.
+
+Back (key 10009; Escape / Backspace on a desktop) during a run or the break goes to **end** when at least one run was
+played, else home. A menu nobody touches for 3 minutes goes home.
+
+Phone and Mac:
+- A `run` or `prepare` message ends the session and takes over as before. `control stop` ends the session (home).
+- `{ type: 'auto', action: 'stop' }` ends the session (home). `{ type: 'auto', action: 'key', key }` with `key` =
+  `left | right | up | down | ok | back` presses a remote key in the menus / break / end screen (testing from the Mac;
+  it cannot unlock sound).
+- Every `status` carries `auto: { on, index, total, state }`: `index` = number of the current run from 1 (0 before the
+  first), `state` = `wait | who | long | run | next | end | nofamily`. `status.state` stays one of the known values:
+  `idle` in the menus, the usual run states during a run, `results` on the break and end screens.
+- `?auto=0` on the TV URL (or a renderer without `drawAuto`) gives the old first screen and the old Enter behaviour.
+
+Not built: the parent limit (longest session, rest time before auto mode may start again) — see the HOOK comment in
+`autoOpen()` in `tv/game.js`. The on-screen texts are English only. Pure logic (`autoPeople`, `autoCreate`, `autoKey`,
+`autoPlan`, `autoSettings`, `autoAddRun`, `autoStatus`, `autoView`) is exported; tests: `node tv/dev/auto.test.js`.
+`tv/dev/auto-shots.html` walks the real page through a session and saves a PNG per screen (dev only).

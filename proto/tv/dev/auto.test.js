@@ -1,0 +1,439 @@
+// Auto mode (kids start a session with the TV remote): drives tv/game.js with a fake page, no browser.
+//   node proto/tv/dev/auto.test.js
+'use strict';
+var assert = require('assert');
+var path = require('path');
+
+// ---- fake clock, timers, network, page
+var now = 1000000;
+Date.now = function () { return now; };
+var timers = [];
+global.setTimeout = function (fn, ms) { var t = { fn: fn, at: now + (ms || 0), dead: false }; timers.push(t); return t; };
+global.clearTimeout = function (t) { if (t) { t.dead = true; } };
+function runTimers() {
+  for (var i = 0; i < timers.length; i++) { var t = timers[i]; if (!t.dead && t.at <= now) { t.dead = true; t.fn(); } }
+  if (timers.length > 4000) { timers = timers.filter(function (x) { return !x.dead; }); }
+}
+function FakeAudio() { this.paused = true; this.volume = 1; }
+FakeAudio.prototype.load = function () {};
+FakeAudio.prototype.pause = function () {};
+FakeAudio.prototype.play = function () { return Promise.reject({ name: 'NotAllowedError', message: 'no sound in this test' }); };
+global.Audio = FakeAudio;
+
+var FAMILY = {
+  ok: true, rev: 3, savedAt: 1,
+  family: [
+    { id: 'a1', name: 'Ana', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2, lessons: ['letters'], avatar: 'doll' },
+    { id: 'b2', name: 'Ben', color: '#4FB7FF', kind: 'kid', mode: 'play', level: 1, lessons: ['numbers'], avatar: 'prince' },
+    { id: 'c3', name: 'Cleo', color: '#2ED3A6', kind: 'kid', mode: 'play', level: 1, lessons: ['colors'], avatar: 'princess' },
+    { id: 'd4', name: 'Dad', color: '#6C4DF6', kind: 'grownup', mode: 'funny', level: 3, lessons: ['animals'], avatar: 'giant' },
+    { id: 'e5', name: 'Bibi', color: '#FF8FC7', kind: 'kid', mode: 'play', level: 1, lessons: [], avatar: 'baby' }
+  ],
+  settings: { playerIds: ['b2'], lang: 'en', minutes: 2, record: false }
+};
+var familyAnswer = FAMILY;      // null: the request fails; 'hang': never answers
+var sent = [], fetched = [], familyGets = 0;
+function FakeXHR() {}
+FakeXHR.prototype.open = function (m, url) { this.method = m; this.url = url; };
+FakeXHR.prototype.setRequestHeader = function () {};
+FakeXHR.prototype.send = function (body) {
+  var x = this;
+  function done(status, text) { x.readyState = 4; x.status = status; x.responseText = text || ''; if (x.onreadystatechange) { x.onreadystatechange(); } }
+  if (x.url === '/api/send') { var m = JSON.parse(body); if (m.msg.type === 'status') { sent.push(m.msg); } return; }
+  if (x.url === '/api/info') { return; }
+  if (x.url === '/api/family') {
+    familyGets++;
+    if (familyAnswer === 'hang') { return; }
+    setTimeout(function () { if (familyAnswer) { done(200, JSON.stringify(familyAnswer)); } else { done(500, ''); } }, 30);
+    return;
+  }
+  fetched.push({ url: x.url, at: now });
+  setTimeout(function () { done(200, ''); }, 5);
+};
+global.XMLHttpRequest = FakeXHR;
+var es = null;
+global.EventSource = function () { es = this; };
+
+function nop() {}
+var fakeCtx = { save: nop, restore: nop, setTransform: nop, fillRect: nop, beginPath: nop, moveTo: nop, lineTo: nop,
+  quadraticCurveTo: nop, closePath: nop, fill: nop, stroke: nop, arc: nop, fillText: nop };
+var canvas = { width: 1920, height: 1080, getContext: function () { return fakeCtx; } };
+var listeners = {}, frameFn = null, reloads = 0;
+global.document = {
+  readyState: 'complete', fullscreenElement: null, documentElement: {}, body: { appendChild: function () {} },
+  getElementById: function (id) { return id === 'stage' ? canvas : null; },
+  createElement: function () { return { style: {} }; },
+  addEventListener: function (n, fn) { listeners[n] = fn; }
+};
+var Content = require(path.join(__dirname, '..', '..', 'shared', 'content.js'));
+var ENV_IDS = Content.ENVS.map(function (e) { return e.id; });
+var autoViews = [], idleDraws = 0, playFrames = [], readyDraws = [], resultsDraws = 0;
+var render = {
+  init: nop,
+  drawIdle: function () { idleDraws++; },
+  drawAuto: function (v) { autoViews.push(v); if (autoViews.length > 2000) { autoViews.splice(0, 1500); } },
+  drawReady: function (o) { readyDraws.push(o); if (readyDraws.length > 500) { readyDraws.splice(0, 400); } },
+  drawPlay: function (f) { playFrames.push(f); if (playFrames.length > 500) { playFrames.splice(0, 400); } },
+  drawResults: function () { resultsDraws++; },
+  quality: function () { return { scale: 0.667 }; },
+  setQuality: function () { return false; },
+  AVATARS: Content.AVATARS,
+  envIds: function () { return ENV_IDS; }
+};
+global.window = {
+  location: { search: '', protocol: 'http:', host: 'tv.test', reload: function () { reloads++; } },
+  requestAnimationFrame: function (fn) { frameFn = fn; },
+  RunPlayRender: render,
+  RunPlayContent: Content,
+  RunPlayRecipe: require(path.join(__dirname, '..', '..', 'shared', 'recipe.js'))
+};
+
+var G = require('../game.js');
+var app = G._app;
+var STEP = 40;
+function flush() { return new Promise(function (r) { setImmediate(r); }); }
+async function advance(ms) {
+  for (var i = 0, n = Math.ceil(ms / STEP); i < n; i++) { now += STEP; runTimers(); var f = frameFn; if (f) { f(); } if (i % 25 === 0) { await flush(); } }
+  await flush();
+}
+async function until(fn, maxMs, what) {
+  var left = maxMs || 20000;
+  while (!fn() && left > 0) { await advance(STEP); left -= STEP; }
+  assert.ok(fn(), 'not reached in time: ' + (what || fn));
+}
+var prevented = 0;
+function key(code) { listeners.keydown({ keyCode: code, preventDefault: function () { prevented++; } }); }
+var LEFT = 37, UP = 38, RIGHT = 39, DOWN = 40, OK = 13, BACK = 10009;
+function msg(m) { es.onmessage({ data: JSON.stringify(m) }); }
+function view() { return autoViews[autoViews.length - 1]; }
+function status() { return sent[sent.length - 1]; }
+var passed = 0;
+function ok(name) { passed++; console.log('ok   - ' + name); }
+function screen() { return app.auto ? app.auto.screen : (app.state === 'idle' ? 'home' : app.state); }
+
+// ---- pure functions
+(function () {
+  var people = G.autoPeople(FAMILY, Content.AVATARS.map(function (a) { return a.id; }));
+  assert.strictEqual(people.length, 5);
+  assert.strictEqual(people[4].rider, true);
+  assert.deepStrictEqual(G.autoPeople({ family: [{ id: 'x', name: '' }, null, { name: 'NoId' }, { id: 'y', name: 'Yo', color: 'red', avatar: 'dragon', level: 9 }] }, ['kid']),
+    [{ id: 'y', name: 'Yo', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 1, lessons: [], rider: false }]);
+  assert.deepStrictEqual(G.autoPeople(null), []);
+  assert.deepStrictEqual(G.autoPeople({ family: null }), []);
+  ok('family answer is cleaned (bad entries dropped, unknown avatar and colour replaced)');
+
+  var A = G.autoCreate(people, FAMILY.settings);
+  assert.deepStrictEqual(A.picked, ['b2'], 'the phone\'s last players are pre-selected');
+  assert.strictEqual(A.focus, 1);
+  assert.strictEqual(G.autoKey(A, 'left'), ''); assert.strictEqual(A.focus, 0);
+  G.autoKey(A, 'left'); assert.strictEqual(A.focus, 0, 'stops at the left end');
+  G.autoKey(A, 'ok'); assert.deepStrictEqual(A.picked, ['b2', 'a1']);
+  G.autoKey(A, 'right'); G.autoKey(A, 'right'); G.autoKey(A, 'ok');
+  assert.deepStrictEqual(A.picked, ['b2', 'a1', 'c3']);
+  G.autoKey(A, 'right'); G.autoKey(A, 'ok');
+  assert.deepStrictEqual(A.picked, ['b2', 'a1', 'c3'], 'a fourth pick is refused');
+  var v = G.autoView(A, {});
+  assert.strictEqual(v.people[3].dim, true); assert.strictEqual(v.people[3].focus, true); assert.strictEqual(v.count, 3);
+  G.autoKey(A, 'ok'); G.autoKey(A, 'left'); G.autoKey(A, 'ok');
+  assert.deepStrictEqual(A.picked, ['b2', 'a1'], 'OK on a picked face takes it out again');
+  for (var i = 0; i < 9; i++) { G.autoKey(A, 'right'); }
+  assert.strictEqual(A.focus, 4, 'stops at the right end');
+  ok('picker: arrows move, OK toggles, never more than three');
+
+  var B = G.autoCreate(people, null);
+  assert.deepStrictEqual(B.picked, []);
+  G.autoKey(B, 'down'); assert.strictEqual(B.onStart, true);
+  assert.strictEqual(G.autoKey(B, 'ok'), ''); assert.strictEqual(B.screen, 'who', 'Start does nothing with nobody picked');
+  G.autoKey(B, 'up'); assert.strictEqual(B.onStart, false);
+  for (i = 0; i < 4; i++) { G.autoKey(B, 'right'); }
+  G.autoKey(B, 'ok');
+  assert.deepStrictEqual(B.picked, ['e5']);
+  assert.strictEqual(G.autoCanStart(B), false, 'a baby alone cannot start a session');
+  G.autoKey(B, 'left'); G.autoKey(B, 'ok');
+  assert.strictEqual(G.autoCanStart(B), true);
+  assert.strictEqual(G.autoView(B, {}).people[4].rider, true);
+  G.autoKey(B, 'down'); G.autoKey(B, 'ok');
+  assert.strictEqual(B.screen, 'long');
+  assert.strictEqual(B.sizeFocus, 1, 'Normal is focused');
+  G.autoKey(B, 'right'); G.autoKey(B, 'right'); assert.strictEqual(B.sizeFocus, 2);
+  G.autoKey(B, 'back'); assert.strictEqual(B.screen, 'who');
+  G.autoKey(B, 'ok'); G.autoKey(B, 'left'); G.autoKey(B, 'left'); G.autoKey(B, 'left');
+  assert.strictEqual(B.sizeFocus, 0);
+  assert.strictEqual(G.autoKey(B, 'ok'), 'begin');
+  ok('picker -> Start -> How long?: disabled Start, baby rule, Back, sizes');
+
+  var twelve = [];
+  for (i = 0; i < 9; i++) { twelve.push({ id: 'p' + i, name: 'P' + i }); }
+  var C = G.autoCreate(G.autoPeople({ family: twelve }), null);          // 9 people: rows of 5 and 4
+  G.autoKey(C, 'right'); G.autoKey(C, 'down'); assert.strictEqual(C.focus, 6);
+  G.autoKey(C, 'left'); G.autoKey(C, 'left'); assert.strictEqual(C.focus, 5, 'stays in its row');
+  G.autoKey(C, 'up'); assert.strictEqual(C.focus, 0);
+  for (i = 0; i < 9; i++) { G.autoKey(C, 'right'); }
+  assert.strictEqual(C.focus, 4);
+  G.autoKey(C, 'down'); assert.strictEqual(C.focus, 8, 'down from above a gap lands on the last face');
+  G.autoKey(C, 'down'); assert.strictEqual(C.onStart, true);
+  ok('two rows of faces: every face and Start can be reached with arrows');
+
+  var seq = 0;
+  function rnd() { seq = (seq * 9301 + 49297) % 233280; return seq / 233280; }
+  var envs = Content.ENVS.map(function (e) { return { id: e.id, name: e.title.en }; });
+  G.AUTO_SIZES.forEach(function (size, si) {
+    var D = G.autoCreate(people, FAMILY.settings);
+    D.sizeFocus = si;
+    var runs = G.autoPlan(D, envs, rnd);
+    assert.strictEqual(runs.length, [3, 5, 8][si]);
+    var seenEnv = {}, seenSeed = {};
+    runs.forEach(function (r) { assert.ok(!seenEnv[r.env], 'no place twice'); seenEnv[r.env] = 1; assert.ok(!seenSeed[r.seed]); seenSeed[r.seed] = 1; assert.ok(r.minutes === 1 || r.minutes === 2); });
+    var st = G.autoSettings(D, 0);
+    assert.deepStrictEqual(st.players, [{ id: 'b2', name: 'Ben', color: '#4FB7FF', kind: 'kid', mode: 'play', level: 1, lessons: ['numbers'], avatar: 'prince' }]);
+    assert.strictEqual(st.lang, 'en');
+    var recipe = window.RunPlayRecipe.build(st);
+    assert.ok(G.isValidRecipe(recipe));
+    assert.strictEqual(recipe.durationMs, runs[0].minutes * 60000);
+    assert.strictEqual(recipe.env, runs[0].env);
+  });
+  assert.deepStrictEqual(G.autoStatus(null), { on: false, index: 0, total: 0, state: '' });
+  ok('session plan: 3 / 5 / 8 runs, a different place and seed each, recipes build from the family');
+})();
+
+// ---- the page
+(async function () {
+  await advance(200);
+  assert.strictEqual(app.autoEnabled, true);
+  assert.strictEqual(view().screen, 'home');
+  assert.strictEqual(idleDraws, 0, 'the home screen replaces the old idle screen');
+  assert.deepStrictEqual(view().hints, [['OK', 'Play']]);
+
+  // family cannot be loaded -> friendly screen, OK tries again, Back goes home
+  familyAnswer = null;
+  key(OK);                                    // the very first key: unlocks sound AND opens the picker
+  assert.strictEqual(screen(), 'wait');
+  await advance(200);
+  assert.strictEqual(screen(), 'nofamily');
+  assert.strictEqual(view().screen, 'nofamily');
+  assert.strictEqual(status().auto.state, 'nofamily');
+  assert.strictEqual(status().state, 'idle');
+  key(OK); await advance(200);
+  assert.strictEqual(familyGets, 2, 'OK asks again');
+  assert.strictEqual(screen(), 'nofamily');
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'home');
+  assert.deepStrictEqual(status().auto, { on: false, index: 0, total: 0, state: '' });
+  familyAnswer = { ok: true, family: null, settings: null, rev: 0 };
+  key(OK); await advance(200);
+  assert.strictEqual(screen(), 'nofamily', 'nothing saved yet counts as no family');
+  key(BACK);
+  familyAnswer = 'hang';
+  key(OK); await advance(1000);
+  assert.strictEqual(view().loading, true);
+  await advance(4500);
+  assert.strictEqual(screen(), 'nofamily', 'a request that never answers is given up after 5 s');
+  key(BACK);
+  familyAnswer = FAMILY;
+  ok('family missing, empty or unreachable: friendly screen, never a dead end');
+
+  // navigation through the menus
+  key(OK); await advance(200);
+  assert.strictEqual(screen(), 'who');
+  assert.strictEqual(view().people.length, 5);
+  assert.strictEqual(view().people[1].on, true, 'the phone\'s last player is pre-selected');
+  assert.strictEqual(view().count, 1);
+  key(LEFT); key(OK); await advance(80);       // + Ana
+  assert.strictEqual(view().count, 2);
+  key(RIGHT); key(RIGHT); key(RIGHT); key(RIGHT); key(OK); await advance(80);   // + the baby
+  assert.strictEqual(view().count, 3);
+  assert.strictEqual(view().people[4].rider, true);
+  key(LEFT); key(OK); await advance(80);
+  assert.strictEqual(view().count, 3, 'a fourth is refused');
+  assert.strictEqual(view().people[3].dim, true);
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'home', 'Back on the picker goes home');
+  key(OK); await advance(200);
+  assert.strictEqual(view().count, 1, 'a new visit starts from the saved players again');
+  key(LEFT); key(OK);
+  key(DOWN); await advance(80);
+  assert.strictEqual(view().startFocus, true);
+  key(OK); await advance(80);
+  assert.strictEqual(screen(), 'long');
+  assert.strictEqual(view().focus, 1);
+  assert.deepStrictEqual(view().sizes.map(function (s) { return s.sub; }), ['3 runs \u00B7 about 5 min', '5 runs \u00B7 about 10 min', '8 runs \u00B7 about 15 min']);
+  key(27); await advance(80);                  // Escape = Back on a desktop
+  assert.strictEqual(screen(), 'who');
+  key(OK); key(LEFT); await advance(80);
+  assert.strictEqual(view().focus, 0);
+  assert.ok(prevented > 10, 'arrow keys are kept from the browser');
+  ok('remote keys walk Home -> Who\'s playing? -> How long? and back');
+
+  // a Quick session: three runs by themselves
+  fetched.length = 0;
+  key(OK);
+  assert.strictEqual(app.state, 'ready');
+  assert.strictEqual(screen(), 'run');
+  assert.deepStrictEqual(status().auto, { on: true, index: 1, total: 3, state: 'run' });
+  assert.strictEqual(app.auto.total, 3);
+  var plan = app.auto.runs.map(function (r) { return r.env; });
+  assert.strictEqual(plan.filter(function (e, i) { return plan.indexOf(e) === i; }).length, 3, 'three different places');
+  assert.ok(fetched.length > 0, 'the run warms its clips through the normal loading path');
+  assert.strictEqual(app.recipe.players.length, 2);
+  assert.strictEqual(app.recipe.players[0].name, 'Ana');
+  assert.strictEqual(app.camera, false);
+  await until(function () { return app.state === 'playing'; }, 20000, 'first run playing');
+  assert.ok(/^Run 1 of 3 \u00B7 /.test(readyDraws[readyDraws.length - 1].runLabel));
+  await advance(400);
+  var fr = playFrames[playFrames.length - 1];
+  assert.strictEqual(fr.runLabel, 'Run 1 of 3 \u00B7 ' + app.recipe.title);
+  assert.deepStrictEqual(fr.hints, [['OK', 'Pause'], ['Back', 'Stop']]);
+  key(OK); assert.strictEqual(app.state, 'paused', 'OK pauses an auto run');
+  await advance(400);
+  key(OK); assert.strictEqual(app.state, 'playing');
+  var titles = [app.recipe.title], seeds = [app.recipe.id];
+  var beforeBreak = fetched.length;
+  await until(function () { return screen() === 'next'; }, 70000, 'break after run 1');
+  assert.strictEqual(app.state, 'results');
+  assert.strictEqual(resultsDraws, 0, 'the plain results screen is never shown in a session');
+  await advance(1200);
+  var v = view();
+  assert.strictEqual(v.screen, 'next');
+  assert.strictEqual(v.title, titles[0]);
+  assert.strictEqual(v.total, 3); assert.strictEqual(v.done, 1);
+  assert.strictEqual(v.players.length, 2);
+  assert.ok(v.players[0].stars > 0, 'every call-out earns a star, as in a run without the camera');
+  assert.ok(v.secs <= 9 && v.secs >= 8, 'countdown is running: ' + v.secs);
+  assert.strictEqual(v.nextName, app.auto.runs[1].name);
+  assert.ok(fetched.length > beforeBreak, 'the next run\'s clips are fetched during the break');
+  assert.strictEqual(status().auto.state, 'next');
+  var firstStars = v.players[0].stars;
+  await until(function () { return app.state === 'ready'; }, 12000, 'run 2 starts by itself');
+  assert.ok(app.auto.breakMs >= G.AUTO_BREAK_MS - 100, 'after the full break');
+  titles.push(app.recipe.title);
+  assert.deepStrictEqual(status().auto, { on: true, index: 2, total: 3, state: 'run' });
+  await until(function () { return screen() === 'next'; }, 80000, 'break after run 2');
+  await advance(1000);
+  assert.strictEqual(view().done, 2);
+  key(OK);                                     // OK skips the wait
+  assert.strictEqual(app.state, 'ready', 'OK starts the next run at once');
+  assert.ok(app.auto.breakMs < 2000);
+  titles.push(app.recipe.title);
+  assert.strictEqual(titles.filter(function (t, i) { return titles.indexOf(t) === i; }).length, 3, 'three different runs: ' + titles.join(', '));
+  await until(function () { return screen() === 'end'; }, 80000, 'final screen');
+  await advance(200);
+  v = view();
+  assert.strictEqual(v.screen, 'end');
+  assert.strictEqual(v.summary, '3 runs \u00B7 3 minutes of moving');
+  assert.ok(v.players[0].stars > firstStars, 'totals add up over the session');
+  assert.strictEqual(v.players.length, 2);
+  assert.deepStrictEqual(v.hints, [['OK', 'Home']]);
+  await advance(30000);
+  assert.strictEqual(screen(), 'end', 'it does not start again by itself');
+  key(OK); await advance(80);
+  assert.strictEqual(screen(), 'home');
+  assert.strictEqual(app.state, 'idle');
+  assert.strictEqual(status().auto.on, false);
+  ok('a session of 3 runs advances by itself, different place each, OK skips the wait, ends on the break screen');
+
+  // Back stops the session
+  async function startSession() {
+    key(OK); await advance(200);
+    assert.strictEqual(screen(), 'who');
+    key(DOWN); key(OK); key(OK);
+    assert.strictEqual(screen(), 'run');
+  }
+  await startSession();
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'home', 'Back before anything was played goes home');
+  await startSession();
+  await until(function () { return app.state === 'playing'; }, 20000);
+  await advance(20000);
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'end', 'Back during a run shows the final screen');
+  assert.strictEqual(view().summary, '1 run \u00B7 1 minute of moving');
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'home');
+  await startSession();
+  await until(function () { return screen() === 'next'; }, 90000);
+  key(BACK); await advance(80);
+  assert.strictEqual(screen(), 'end', 'Back in the break shows the final screen');
+  await advance(15000);
+  assert.strictEqual(screen(), 'end', 'and no further run starts');
+  key(OK); await advance(80);
+  ok('Back stops the session from a run and from the break');
+
+  // the phone and the Mac
+  var phoneRecipe = window.RunPlayRecipe.build(window.RunPlayRecipe.defaultSettings());
+  key(OK); await advance(200);
+  msg({ type: 'run', recipe: phoneRecipe });
+  assert.strictEqual(app.auto, null);
+  assert.strictEqual(app.state, 'ready');
+  assert.strictEqual(app.recipe.title, phoneRecipe.title);
+  await until(function () { return app.state === 'playing'; }, 20000);
+  await advance(300);
+  assert.strictEqual(playFrames[playFrames.length - 1].runLabel, undefined, 'a phone run has no session label');
+  key(OK); assert.strictEqual(app.state, 'playing', 'OK does not pause a phone run (as before)');
+  msg({ type: 'control', action: 'stop' }); await advance(80);
+  assert.strictEqual(app.state, 'results');
+  assert.ok(resultsDraws > 0, 'a phone run ends on the normal results screen');
+  key(OK); await advance(80);
+  assert.strictEqual(screen(), 'home');
+
+  await startSession();
+  await until(function () { return app.state === 'playing'; }, 20000);
+  msg({ type: 'run', recipe: phoneRecipe });
+  assert.strictEqual(app.auto, null, 'a phone run takes over in the middle of an auto run');
+  assert.strictEqual(app.state, 'ready');
+  assert.strictEqual(status().auto.on, false);
+  await until(function () { return app.state === 'results'; }, 140000, 'phone run finishes normally');
+  await advance(21000);
+  assert.strictEqual(screen(), 'home', 'results go home after 20 s as before');
+
+  await startSession();
+  await until(function () { return screen() === 'next'; }, 90000);
+  msg({ type: 'run', recipe: phoneRecipe });
+  assert.strictEqual(app.auto, null);
+  await advance(12000);
+  assert.strictEqual(app.recipe.title, phoneRecipe.title, 'the break does not start an auto run over the phone\'s run');
+  msg({ type: 'control', action: 'stop' }); await advance(80); key(OK); await advance(80);
+
+  await startSession();
+  await until(function () { return app.state === 'playing'; }, 20000);
+  msg({ type: 'prepare', title: 'Camera Run', env: 'school', players: [{ name: 'Ana', color: '#FF6B6B' }] });
+  assert.strictEqual(app.auto, null);
+  assert.strictEqual(app.state, 'prepare', 'prepare takes over');
+  msg({ type: 'control', action: 'stop' }); await advance(80);
+  assert.strictEqual(screen(), 'home');
+
+  await startSession();
+  await until(function () { return app.state === 'playing'; }, 20000);
+  msg({ type: 'control', action: 'pause' }); assert.strictEqual(app.state, 'paused');
+  msg({ type: 'control', action: 'resume' }); assert.strictEqual(app.state, 'playing');
+  msg({ type: 'control', action: 'stop' }); await advance(80);
+  assert.strictEqual(screen(), 'home', 'control stop ends the session');
+  await startSession();
+  await until(function () { return app.state === 'playing'; }, 20000);
+  msg({ type: 'auto', action: 'stop' }); await advance(80);
+  assert.strictEqual(screen(), 'home', '{type:auto, action:stop} ends the session');
+  msg({ type: 'auto', action: 'stop' });        // nothing to stop: no error
+  msg({ type: 'auto', action: 'key', key: 'ok' }); await advance(200);
+  assert.strictEqual(screen(), 'who', 'the Mac can press a remote key');
+  msg({ type: 'auto', action: 'key', key: 'back' }); await advance(80);
+  assert.strictEqual(screen(), 'home');
+  key(OK); await advance(200);
+  msg({ type: 'reload' });
+  assert.strictEqual(reloads, 1);
+  key(BACK);
+  ok('phone run / prepare take over, control stop and the auto stop message end the session');
+
+  listeners.click({}); await advance(200);
+  assert.strictEqual(screen(), 'who', 'a click on the first screen (remote in pointer mode) opens the picker');
+  listeners.click({}); await advance(80);
+  assert.strictEqual(screen(), 'who', 'a click in a menu changes nothing');
+  key(BACK); await advance(80);
+
+  // a menu left alone goes home
+  key(OK); await advance(200);
+  await advance(181000);
+  assert.strictEqual(screen(), 'home');
+  ok('a menu nobody touches goes back to the first screen');
+
+  assert.strictEqual(app.errorCount, 0, 'no frame errors');
+  console.log('\n' + passed + ' passed, 0 failed');
+})().catch(function (e) { console.error(e); process.exit(1); });
