@@ -129,7 +129,7 @@
     return {
       tab: 'run',
       family: family,
-      run: { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves },
+      run: { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves, record: last.record === true },
       editing: null,        // { draft, isNew, error, confirmRemove }
       conn: 'connecting',   // 'connecting' | 'open' | 'lost'
       tvCount: 0,
@@ -258,7 +258,7 @@
     state.sending = true;
     state.sendError = '';
     render();
-    post('tv', { type: 'run', recipe: recipe }).then(function (out) {
+    post('tv', { type: 'run', recipe: recipe, record: state.run.record === true }).then(function (out) {
       state.sending = false;
       if (!out || !out.delivered) {
         state.sendError = TV_MISSING;
@@ -700,6 +700,19 @@
       errBox = h('div', { 'class': 'error', role: 'alert', style: 'margin:0 0 12px', text: state.sendError });
       wrap.appendChild(errBox);
     }
+    // "Record this run": the TV keeps a run log (frame times, call-out timing) and saves it on the Mac.
+    var recOn = r.record === true;
+    wrap.appendChild(h('label', { 'class': 'recswitch' + (recOn ? ' on' : '') }, [
+      h('input', {
+        type: 'checkbox', 'data-act': 'record', checked: recOn ? 'checked' : null,
+        onchange: function (e) { r.record = !!e.target.checked; persist(); render(); }
+      }),
+      h('span', { 'class': 'recknob', 'aria-hidden': 'true' }),
+      h('span', { 'class': 'rectext' }, [
+        h('b', { text: 'Record this run' }),
+        h('small', { text: 'Saves a run log on the TV side for diagnosis' })
+      ])
+    ]));
     wrap.appendChild(btn('btn', { 'data-act': 'send', disabled: !can, onclick: function () { sendRun(0); } },
       state.sending ? 'Sending…' : 'Send to TV'));
     if (!players.length && state.family.length) {

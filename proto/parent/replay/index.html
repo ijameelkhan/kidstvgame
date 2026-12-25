@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunPlay — run recordings</title>
+<link rel="stylesheet" href="replay.css">
+</head>
+<body>
+<header class="top">
+  <h1>Run recordings</h1>
+  <p class="sub">Logs saved by the TV when “Record this run” is on. Nothing here is uploaded anywhere.</p>
+</header>
+<div class="layout">
+  <aside class="side">
+    <div class="side-head">
+      <h2>Recordings</h2>
+      <button id="refresh" class="mini" type="button">Refresh</button>
+    </div>
+    <ul id="list" class="reclist"></ul>
+    <p id="list-empty" class="muted" hidden>No recordings yet. Switch on “Record this run” on the phone, play a run, and it appears here when the run ends.</p>
+  </aside>
+  <main class="main">
+    <p id="msg" class="notice" hidden></p>
+    <section id="rec" hidden>
+      <div class="rec-head">
+        <h2 id="rec-title"></h2>
+        <span id="rec-sub" class="muted"></span>
+      </div>
+      <div id="summary" class="tiles"></div>
+
+      <section class="card">
+        <div class="bar">
+          <h3>Timeline</h3>
+          <div class="tools">
+            <button id="t-prev" class="mini" type="button" title="Previous frame (←)">◀ frame</button>
+            <button id="t-play" class="mini strong" type="button" title="Play / pause (space)">Play</button>
+            <button id="t-next" class="mini" type="button" title="Next frame (→)">frame ▶</button>
+            <label class="mini-label">Speed
+              <select id="t-speed"><option value="1">1×</option><option value="0.5">0.5×</option><option value="0.25">0.25×</option><option value="0.1">0.1×</option></select>
+            </label>
+            <button id="t-worst" class="mini" type="button">Go to worst frame</button>
+            <button id="t-in" class="mini" type="button" title="Zoom in">＋</button>
+            <button id="t-out" class="mini" type="button" title="Zoom out">－</button>
+            <button id="t-fit" class="mini" type="button">Fit</button>
+          </div>
+        </div>
+        <canvas id="timeline" class="timeline" height="300"></canvas>
+        <div id="readout" class="readout"></div>
+        <div class="legend">
+          <span><i class="sw bar-ok"></i>frame time</span>
+          <span><i class="sw bar-warn"></i>over 25 ms</span>
+          <span><i class="sw bar-bad"></i>over 50 ms</span>
+          <span><i class="dot good"></i>voice on time</span>
+          <span><i class="dot warn"></i>150–400 ms late</span>
+          <span><i class="dot bad"></i>later, failed or silent</span>
+          <span><i class="tri"></i>error</span>
+          <span class="muted">Scroll to zoom, drag to pan, click to move the cursor, double-click to fit.</span>
+        </div>
+      </section>
+
+      <div class="two">
+        <section class="card">
+          <div class="bar"><h3>Replay on this computer</h3><span id="stage-note" class="muted"></span></div>
+          <div class="stagebox"><iframe id="stage" src="stage.html" title="Replay of the run"></iframe></div>
+          <p class="muted small">Redrawn from the logged recipe with the TV’s own drawing code, at the cursor’s run time. It shows what the TV was asked to draw, not what the panel actually showed.</p>
+        </section>
+        <section class="card">
+          <div class="bar"><h3>Phone video</h3><span id="video-note" class="muted"></span></div>
+          <div id="drop" class="drop">
+            <video id="video" controls playsinline hidden></video>
+            <div id="drop-empty">
+              <p><b>Add a video file</b></p>
+              <p class="muted small">Drop a recording from the phone here, or choose a file. It plays from this computer only — nothing is uploaded.</p>
+              <input id="file" type="file" accept="video/*">
+            </div>
+          </div>
+          <div id="sync" class="sync" hidden>
+            <label>Video starts at log time
+              <input id="offset" type="number" step="0.05" value="0"> s
+            </label>
+            <div class="nudges">
+              <button class="mini" type="button" data-nudge="-1">−1 s</button>
+              <button class="mini" type="button" data-nudge="-0.1">−0.1</button>
+              <button class="mini" type="button" data-nudge="0.1">+0.1</button>
+              <button class="mini" type="button" data-nudge="1">+1 s</button>
+            </div>
+            <button id="sync-start" class="mini strong" type="button" title="Pause the video on the moment the run starts (GO disappears), then press this">Set run start here</button>
+            <button id="video-clear" class="mini" type="button">Remove video</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="bar"><h3>Call-outs</h3><span class="muted">How long after its moment each voice clip really started</span></div>
+        <div class="tablewrap">
+          <table id="callouts">
+            <thead><tr><th>#</th><th>Run time</th><th>Call-out</th><th>For</th><th class="num">Voice late by</th><th class="num">Clips</th><th>Result</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="bar"><h3>Events</h3><label class="mini-label"><input id="ev-all" type="checkbox"> show clip events too</label></div>
+        <div class="tablewrap short">
+          <table id="events"><thead><tr><th>Log time</th><th>Event</th><th>Detail</th></tr></thead><tbody></tbody></table>
+        </div>
+      </section>
+
+      <details class="card">
+        <summary>TV details</summary>
+        <pre id="meta" class="meta"></pre>
+      </details>
+    </section>
+  </main>
+</div>
+<script src="stats.js"></script>
+<script src="replay.js"></script>
+</body>
+</html>

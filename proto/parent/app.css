@@ -263,3 +263,24 @@ h2.title { font-size: 28px; font-weight: 800; letter-spacing: -.4px; line-height
 .resrow .nm { flex: 1; min-width: 0; font-size: 18px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resrow .stars { font-size: 20px; font-weight: 800; color: #B98300; white-space: nowrap; }
 .resrow .oops { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+
+/* "Record this run" switch on the Run screen */
+.recswitch {
+  display: flex; align-items: center; gap: 14px; min-height: 56px; margin: 0 0 14px;
+  padding: 10px 14px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); cursor: pointer;
+  position: relative;
+}
+.recswitch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.recknob {
+  flex: none; position: relative; width: 54px; height: 32px; border-radius: 16px;
+  background: #D9D3C6; transition: background .15s;
+}
+.recknob::after {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%;
+  background: #fff; transition: transform .15s;
+}
+.recswitch.on .recknob { background: #FF6B6B; }
+.recswitch.on .recknob::after { transform: translateX(22px); }
+.recswitch input:focus-visible + .recknob { outline: 3px solid #6C4DF6; outline-offset: 2px; }
+.rectext b { display: block; font-size: 16px; }
+.rectext small { display: block; font-size: 13px; opacity: .7; }

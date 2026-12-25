@@ -32,7 +32,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g5';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g6';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var PURPLE = '#6C4DF6';
 
@@ -477,7 +477,113 @@
       r.players instanceof Array && r.players.length > 0 && r.durationMs > 0;
   }
 
+  // ---------------------------------------------------------------- run log ("Record this run")
+  // Cheap by design: frame numbers go into preallocated typed arrays; nothing is allocated per frame
+  // and nothing is sent until the run is over.
+  var REC_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  var REC_MAX_FRAMES = 400000;
+  var REC_MAX_EVENTS = 4000;
+
+  function isValidRecId(id) { return typeof id === 'string' && REC_ID_RE.test(id); }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  // e.g. "run-20261225-231502-k3f9" (local time + 4 random characters)
+  function makeRecId(nowMs, rnd) {
+    var d = new Date(nowMs);
+    var r = Math.floor((typeof rnd === 'number' ? rnd : Math.random()) * 1679616) % 1679616;
+    var tailPart = ('0000' + r.toString(36)).slice(-4);
+    return 'run-' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' +
+      pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()) + '-' + tailPart;
+  }
+
+  // Frames to preallocate: run length + 30 s of warm-up / countdown, with room for a 150 Hz screen
+  // (a 60 Hz TV uses well under half). Five Float32 arrays: about 0.6 MB for a 3-minute run.
+  function recCapacity(durationMs) {
+    var n = Math.ceil((((durationMs > 0 ? durationMs : 0) + 30000) / 1000) * 150) + 600;
+    return n > REC_MAX_FRAMES ? REC_MAX_FRAMES : n;
+  }
+
+  function recBuffer(n) {
+    if (typeof Float32Array !== 'undefined') { return new Float32Array(n); }
+    var a = new Array(n);
+    for (var i = 0; i < n; i++) { a[i] = 0; }
+    return a;
+  }
+
+  // meta: { id, build, userAgent, canvas, dpr, fullscreen, video, recStartedAt, ... } copied onto the log
+  function createRunLog(recipe, meta) {
+    var cap = recCapacity(recipe && recipe.durationMs);
+    var log = {
+      v: 1, id: '', build: AUDIO_BUILD, recipe: recipe || null,
+      startedAt: 0,            // Date.now() at run t = 0 (to line a phone video up with the log)
+      runStartMs: -1,          // log time (ms since recording began) at run t = 0
+      endedBy: '',
+      cap: cap, n: 0, dropped: 0,
+      at: recBuffer(cap),      // ms since recording began
+      dt: recBuffer(cap),      // ms since the previous frame
+      draw: recBuffer(cap),    // ms spent inside the renderer call
+      work: recBuffer(cap),    // ms spent in the whole frame callback
+      runT: recBuffer(cap),    // run clock (ms), -1 outside play
+      events: [], droppedEvents: 0
+    };
+    if (meta) {
+      for (var k in meta) {
+        if (Object.prototype.hasOwnProperty.call(meta, k)) { log[k] = meta[k]; }
+      }
+    }
+    return log;
+  }
+
+  // Returns false (and counts a drop) once the preallocated space is used up; never throws.
+  function recFrame(log, at, dt, draw, work, runT) {
+    var i = log.n;
+    if (i >= log.cap) { log.dropped++; return false; }
+    log.at[i] = at; log.dt[i] = dt; log.draw[i] = draw; log.work[i] = work; log.runT[i] = runT;
+    log.n = i + 1;
+    return true;
+  }
+
+  function recEvent(log, at, type, data) {
+    if (log.events.length >= REC_MAX_EVENTS) { log.droppedEvents++; return false; }
+    var e = data || {};
+    e.at = Math.round(at * 10) / 10;
+    e.type = type;
+    log.events.push(e);
+    return true;
+  }
+
+  function roundedArray(buf, n) {
+    var out = new Array(n);
+    for (var i = 0; i < n; i++) { out[i] = Math.round(buf[i] * 10) / 10; }
+    return out;
+  }
+
+  // Plain JSON-ready object: frame arrays become ordinary arrays rounded to 0.1 ms.
+  function serializeRunLog(log) {
+    var out = {};
+    for (var k in log) {
+      if (!Object.prototype.hasOwnProperty.call(log, k)) { continue; }
+      if (k === 'at' || k === 'dt' || k === 'draw' || k === 'work' || k === 'runT' || k === 'n' || k === 'cap' || k === 'dropped') { continue; }
+      if (k.charAt(0) === '_') { continue; }          // private bookkeeping
+      out[k] = log[k];
+    }
+    out.frames = {
+      n: log.n, cap: log.cap, dropped: log.dropped,
+      at: roundedArray(log.at, log.n), dt: roundedArray(log.dt, log.n), draw: roundedArray(log.draw, log.n),
+      work: roundedArray(log.work, log.n), runT: roundedArray(log.runT, log.n)
+    };
+    return out;
+  }
+
   var RunPlayGame = {
+    isValidRecId: isValidRecId,
+    makeRecId: makeRecId,
+    recCapacity: recCapacity,
+    createRunLog: createRunLog,
+    recFrame: recFrame,
+    recEvent: recEvent,
+    serializeRunLog: serializeRunLog,
     computeFrame: computeFrame,
     createState: createState,
     scoreStep: scoreStep,
@@ -507,6 +613,7 @@
   if (typeof module !== 'undefined') { module.exports = RunPlayGame; }
   if (typeof window === 'undefined' || typeof document === 'undefined') { return; }
   window.RunPlayGame = RunPlayGame;
+  if (window.RUNPLAY_NO_BOOT) { return; }        // pure functions only (the replay viewer): never act as a TV
 
   // ================================================================ browser wiring
   var app = {
@@ -518,6 +625,8 @@
     countSaid: -1,
     warming: false,
     warmMs: 0,
+    parentCount: 0,
+    recId: '', recSaved: null, recError: '', lastRecord: false, drawMs: 0,
     loading: false,           // ready state, before the countdown clock starts
     load: { shown: false, disp: 0, holdMs: 0 },
     resultsMs: 0,
@@ -550,6 +659,7 @@
 
   function noteError(e) {
     app.errorCount++;
+    recNote('error', { where: 'frame', message: describeError(e) });
     if (typeof console !== 'undefined' && console.error && app.errorCount <= 20) { console.error(e); }
     if (app.debug) {
       try {
@@ -588,6 +698,11 @@
     app.statusMs = 0;
     var extra = null;
     try { extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen() }; } catch (e) { extra = null; }
+    if (extra && app.recId) {
+      extra.recId = app.recId;                   // lets a phone video be matched to the saved log
+      if (app.recSaved !== null) { extra.recSaved = app.recSaved; }
+      if (app.recError) { extra.recError = app.recError; }
+    }
     if (extra && app.state === 'ready' && app.loading) {
       extra.loading = { shown: !!app.load.shown, pct: Math.round(clamp(app.load.disp, 0, 1) * 100) };
     }
@@ -595,9 +710,99 @@
     xhrJson('POST', '/api/send', { to: 'parent', msg: msg }, null);
   }
 
+  // Tells parent pages (the camera scoring page) which run is on: sent at every run start, and
+  // again when another parent page connects mid-run. A failed send never affects the run.
+  function sendRunInfo() {
+    try {
+      if (!app.recipe) { return; }
+      xhrJson('POST', '/api/send', { to: 'parent', msg: { type: 'runinfo', recipe: app.recipe, recId: app.recId || null } }, null);
+    } catch (e) { /* ignore */ }
+  }
+
   function setState(s) {
     app.state = s;
+    recNote('state', { state: s, tMs: Math.round(app.tMs || 0) });
     sendStatus();
+  }
+
+  // ---------------------------------------------------------------- run recording (wiring)
+  var rec = null;                                // the log of the run being recorded, or null
+
+  function perfNow() {
+    var p = window.performance;
+    return p && typeof p.now === 'function' ? p.now() : Date.now();
+  }
+
+  function recNote(type, data) {
+    if (!rec) { return; }
+    try { recEvent(rec, perfNow() - rec._t0, type, data); } catch (e) { /* logging never breaks the run */ }
+  }
+
+  function beginRecording(recipe) {
+    try {
+      var c = badge.canvas || {};
+      var sc = window.screen || {};
+      var log = createRunLog(recipe, {
+        id: makeRecId(Date.now()),
+        build: AUDIO_BUILD,
+        userAgent: String((window.navigator && window.navigator.userAgent) || ''),
+        canvas: { width: c.width || 0, height: c.height || 0, cssWidth: c.clientWidth || 0, cssHeight: c.clientHeight || 0 },
+        window: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+        screen: { width: sc.width || 0, height: sc.height || 0 },
+        dpr: window.devicePixelRatio || 1,
+        fullscreen: isFullscreen(),
+        video: false,                            // the TV picture is not captured; see CONTRACT.md
+        recStartedAt: Date.now()
+      });
+      log._t0 = perfNow();
+      log._lastP = log._t0;
+      rec = log;
+      app.recId = log.id;
+      app.recSaved = null;
+      app.recError = '';
+    } catch (e) {
+      rec = null;
+      app.recId = '';
+    }
+  }
+
+  function uploadLog(log) {
+    function done(ok, why) {
+      if (app.recId !== log.id) { return; }
+      app.recSaved = ok;
+      app.recError = ok ? '' : String(why || 'upload failed');
+      statusSoon();
+    }
+    try {
+      var body = JSON.stringify(serializeRunLog(log));
+      var x = new XMLHttpRequest();
+      x.open('POST', '/api/recordings?id=' + encodeURIComponent(log.id) + '&kind=log&ext=json', true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) { return; }
+        if (x.status >= 200 && x.status < 300) { done(true, ''); }
+        else { done(false, 'server answered ' + x.status); }
+      };
+      x.send(body);
+    } catch (e) {
+      done(false, describeError(e));
+    }
+  }
+
+  // Closes the log and uploads it in one request, a moment later (after the next screen is up).
+  function endRecording(endedBy) {
+    if (!rec) { return; }
+    var log = rec;
+    try {
+      recEvent(log, perfNow() - log._t0, 'end', { endedBy: endedBy, tMs: Math.round(app.tMs || 0) });
+      log.endedBy = endedBy;
+      log.endTMs = Math.round(app.tMs || 0);
+      log.audio = audioReport(audio, Date.now(), false);
+      log.fullscreenAtEnd = isFullscreen();
+      log.errorCount = app.errorCount;
+    } catch (e) { /* keep going: upload what we have */ }
+    rec = null;
+    setTimeout(function () { uploadLog(log); }, 600);
   }
 
   // Ask the browser for true full screen (no address bar). Only allowed inside a key press or click.
@@ -619,10 +824,15 @@
   function onMessage(msg) {
     if (!msg || typeof msg !== 'object') { return; }
     if (msg.type === 'presence') {
-      app.phoneConnected = (msg.parent || 0) > 0;
+      var parents = Number(msg.parent) || 0;
+      var grew = parents > app.parentCount;
+      app.parentCount = parents;
+      app.phoneConnected = parents > 0;
+      if (grew && (app.state === 'ready' || app.state === 'playing' || app.state === 'paused')) { sendRunInfo(); }
     } else if (msg.type === 'run') {
-      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe); }
+      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true); }
     } else if (msg.type === 'control') {
+      recNote('msg', { msg: 'control', action: String(msg.action || '') });
       if (msg.action === 'pause') { pauseRun(); }
       else if (msg.action === 'resume') { resumeRun(); }
       else if (msg.action === 'stop') { stopRun(); }
@@ -630,7 +840,11 @@
       window.location.reload();
     } else if (msg.type === 'judge') {
       if ((app.state === 'playing' || app.state === 'paused') && app.recipe && app.score) {
-        if (applyJudge(app.recipe, app.score, msg.playerId, app.tMs)) { sendStatus(); }
+        var applied = applyJudge(app.recipe, app.score, msg.playerId, app.tMs);
+        recNote('judge', { playerId: String(msg.playerId || ''), tMs: Math.round(app.tMs), applied: applied });
+        if (applied) { sendStatus(); }
+      } else {
+        recNote('judge', { playerId: String(msg.playerId || ''), tMs: Math.round(app.tMs || 0), applied: false, ignored: app.state });
       }
     }
   }
@@ -663,7 +877,8 @@
     mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
     lastError: '', lastSrc: '', unlockTries: 0, unlockAt: 0,
     warm: { total: 0, ok: 0, failed: 0, ms: 0 }, warmStart: 0,
-    runBase: { callouts: 0, started: 0, failed: 0 }
+    runBase: { callouts: 0, started: 0, failed: 0 },
+    tagK: '', tagI: -1         // what the current clip belongs to: 'count' step or 'callout' event index
   };
 
   function audioEl() {
@@ -690,7 +905,10 @@
   function noteStarted(seq) {
     if (seq !== audio.seq || audio.clipStarted) { return; }
     audio.clipStarted = true;
-    if (audio.clipKind === 'say') { audio.started++; }
+    if (audio.clipKind === 'say') {
+      audio.started++;
+      recNote('clipStart', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1, src: tail(audio.lastSrc, 40) });
+    }
     setUnlocked(true);
   }
 
@@ -700,7 +918,10 @@
     var name = err && err.name ? String(err.name) : '';
     if (name === 'AbortError') { return false; }  // we changed src or paused; not a failure
     audio.lastError = describeError(err);
-    if (audio.clipKind === 'say') { audio.failed++; }
+    if (audio.clipKind === 'say') {
+      audio.failed++;
+      recNote('clipFail', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1, error: audio.lastError, src: tail(audio.lastSrc, 40) });
+    }
     else { audio.unlockAt = 0; }                  // let the next key press retry at once
     if (name === 'NotAllowedError') { setUnlocked(false); }
     return true;
@@ -724,7 +945,10 @@
     audio.cur = el;
     el.onended = function () {
       if (seq !== audio.seq) { return; }
-      if (kind === 'say') { audio.ended++; }
+      if (kind === 'say') {
+        audio.ended++;
+        recNote('clipEnd', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1 });
+      }
       clipDone(seq);
     };
     el.onerror = function () {
@@ -758,7 +982,10 @@
 
   function armWatchdog(seq) {
     clearAudioTimer();
-    audio.timer = setTimeout(function () { clipDone(seq); }, 9000);   // a stuck clip never blocks the next one
+    audio.timer = setTimeout(function () {
+      if (seq === audio.seq) { recNote('clipTimeout', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1 }); }
+      clipDone(seq);
+    }, 9000);   // a stuck clip never blocks the next one
   }
 
   function clipDone(seq) {
@@ -967,14 +1194,19 @@
   function finishWarm(token) {
     if (token !== audio.preloadToken) { return; }
     if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
-    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; }
+    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; noteWarmEnd(); }
     app.warming = false;
+  }
+
+  function noteWarmEnd() {
+    var w = audio.warm;                           // cut: stopped before every clip had answered (12 s cap, stop, new run)
+    recNote('warmEnd', { total: w.total, ok: w.ok, failed: w.failed, ms: w.ms, cut: w.ok + w.failed < w.total });
   }
 
   function cancelWarm() {
     audio.preloadToken++;
     if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
-    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; }
+    if (app.warming) { audio.warm.ms = Date.now() - audio.warmStart; noteWarmEnd(); }
     app.warming = false;
   }
 
@@ -985,6 +1217,7 @@
     var stats = { total: urls.length, ok: 0, failed: 0, ms: 0 };
     audio.warm = stats;
     audio.warmStart = Date.now();
+    recNote('warmStart', { total: urls.length });
     if (!urls.length || typeof XMLHttpRequest === 'undefined') { return; }
     app.warming = true;
     app.warmMs = 0;
@@ -1018,8 +1251,11 @@
     for (var k = 0; k < WARM_PARALLEL; k++) { pump(); }
   }
 
-  function startRun(recipe) {
+  function startRun(recipe, record) {
     stopAudio();
+    if (rec) { endRecording('replaced'); }
+    app.lastRecord = !!record;
+    if (record) { beginRecording(recipe); } else { app.recId = ''; app.recSaved = null; app.recError = ''; }
     app.recipe = recipe;
     app.score = createState(recipe);
     app.tMs = 0;
@@ -1031,37 +1267,47 @@
     app.loading = true;
     app.load = { shown: false, disp: 0, holdMs: 0 };
     setState('ready');
+    sendRunInfo();
   }
 
   function startDemo() {
     try {
       var R = window.RunPlayRecipe;
       var recipe = R.build(R.defaultSettings());
-      if (isValidRecipe(recipe)) { startRun(recipe); }
+      if (isValidRecipe(recipe)) { startRun(recipe, false); }
     } catch (e) { noteError(e); }
   }
 
   function pauseRun() {
     if (app.state !== 'playing') { return; }
+    recNote('control', { action: 'pause' });
     pauseAudio();
     setState('paused');
   }
 
   function resumeRun() {
     if (app.state !== 'paused') { return; }
+    recNote('control', { action: 'resume' });
     resumeAudio();
     setState('playing');
   }
 
-  function finishRun() {
+  function finishRun(endedBy) {
     stopAudio();
     app.resultsMs = 0;
     setState('results');
+    endRecording(endedBy || 'finished');           // uploads after the results screen is up
   }
 
   function stopRun() {
-    if (app.state === 'playing' || app.state === 'paused') { finishRun(); }
-    else if (app.state === 'ready') { goIdle(); }
+    if (app.state === 'playing' || app.state === 'paused') {
+      recNote('control', { action: 'stop' });
+      finishRun('stopped');
+    } else if (app.state === 'ready') {
+      recNote('control', { action: 'stop' });
+      goIdle();
+      endRecording('stopped');
+    }
   }
 
   function goIdle() {
@@ -1074,7 +1320,7 @@
   // ---------------------------------------------------------------- input
   function onEnter() {
     if (app.state === 'idle') {
-      if (app.recipe) { startRun(app.recipe); }
+      if (app.recipe) { startRun(app.recipe, app.lastRecord); }
       else { startDemo(); }
     } else if (app.state === 'results') {
       goIdle();
@@ -1145,17 +1391,22 @@
       var step = Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
         app.tMs = 0;
+        if (rec) { rec.runStartMs = Math.round((perfNow() - rec._t0) * 10) / 10; rec.startedAt = Date.now(); }
         setState('playing');
       } else {
         if (!app.loading && step > app.countSaid) {
           // say the number on the frame it appears; a new number cuts off a late one
           app.countSaid = step;
+          audio.tagK = 'count'; audio.tagI = step;
+          recNote('count', { step: step, label: String([3, 2, 1, 'GO'][step]) });
           try { playSay([countdownSay(app.recipe)[step]], true); } catch (eSay) { noteError(eSay); }
         }
+        var r0 = rec ? perfNow() : 0;
         Render.drawReady({
           title: app.recipe.title || '', env: app.recipe.env,
           players: app.recipe.players, count: [3, 2, 1, 'GO'][step]
         });
+        if (rec) { app.drawMs = perfNow() - r0; }
         return;
       }
     }
@@ -1168,11 +1419,13 @@
       for (var i = app.saidIndex + 1; i < evs.length && evs[i].t <= app.tMs; i++) { latest = i; }
       if (latest >= 0) {
         app.saidIndex = latest;
+        audio.tagK = 'callout'; audio.tagI = latest;
+        recNote('callout', { i: latest, t: evs[latest].t, tMs: Math.round(app.tMs * 10) / 10, clips: (evs[latest].say || []).length });
         try { playSay(evs[latest].say); } catch (e) { noteError(e); }
       }
       if (app.tMs >= app.recipe.durationMs) {
         app.tMs = app.recipe.durationMs;
-        finishRun();
+        finishRun('finished');
       } else {
         app.statusMs += dt;
         if (app.statusMs >= 1000) { sendStatus(); }
@@ -1182,7 +1435,10 @@
     if (app.state === 'playing' || app.state === 'paused') {
       app.score.paused = app.state === 'paused';
       app.score.wallMs = now;
-      Render.drawPlay(computeFrame(app.recipe, app.tMs, app.score));
+      var fr = computeFrame(app.recipe, app.tMs, app.score);
+      var d0 = rec ? perfNow() : 0;
+      Render.drawPlay(fr);
+      if (rec) { app.drawMs = perfNow() - d0; }
     } else if (app.state === 'results') {
       app.resultsMs += dt;
       if (app.resultsMs >= RESULTS_MS) { goIdle(); }
@@ -1215,9 +1471,16 @@
 
   function loop() {
     scheduleFrame();                             // first, so one bad frame never ends the loop
+    var p0 = rec ? perfNow() : 0;
+    app.drawMs = 0;
     try { tick(Date.now()); } catch (e) { noteError(e); }
     try { drawLoadingPanel(); } catch (e3) { /* never break the loop over the overlay */ }
     try { drawSoundBadge(); } catch (e2) { /* the badge is a nicety */ }
+    if (rec && p0) {                             // one row of numbers per frame, no allocation
+      recFrame(rec, p0 - rec._t0, p0 - rec._lastP, app.drawMs, perfNow() - p0,
+        (app.state === 'playing' || app.state === 'paused') ? app.tMs : -1);
+      rec._lastP = p0;
+    }
   }
 
   // ---------------------------------------------------------------- boot
@@ -1255,6 +1518,18 @@
     xhrJson('GET', '/api/info', null, function (info) {
       if (info && info.parentUrl) { app.parentUrl = info.parentUrl; }
     });
+    // page-level errors go into the run log while a run is being recorded
+    try {
+      window.addEventListener('error', function (ev) {
+        recNote('error', {
+          where: 'window', message: String((ev && ev.message) || 'error').slice(0, 200),
+          source: tail((ev && ev.filename) || '', 60), line: (ev && ev.lineno) || 0
+        });
+      }, false);
+      window.addEventListener('unhandledrejection', function (ev) {
+        recNote('error', { where: 'promise', message: describeError(ev && ev.reason) });
+      }, false);
+    } catch (eListen) { /* ignore */ }
     connectEvents();
     sendStatus();
     app.lastNow = Date.now();

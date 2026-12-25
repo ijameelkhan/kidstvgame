@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RunPlay replay stage</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1F2140; }
+  #stage { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
+  #err { position: fixed; inset: 0; display: none; padding: 16px; color: #FFF8EC; font: 14px Arial, sans-serif; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<div id="err"></div>
+<script>
+// Loads the TV's own scripts and draws single frames on request from the replay viewer.
+// RUNPLAY_NO_BOOT keeps tv/game.js to its pure functions: this page never connects as a TV.
+window.RUNPLAY_NO_BOOT = true;
+(function () {
+  'use strict';
+  var stage = { ready: false, error: '', draw: draw };
+  window.RunPlayStage = stage;
+
+  function fail(text) {
+    stage.error = text;
+    var e = document.getElementById('err');
+    e.textContent = text;
+    e.style.display = 'block';
+    try { parent.postMessage({ type: 'runplay-stage', ready: false, error: text }, location.origin); } catch (x) { /* ignore */ }
+  }
+
+  function load(src) {
+    return new Promise(function (resolve) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { resolve(true); };
+      s.onerror = function () { resolve(false); };     // e.g. an environment file that is not there yet
+      document.body.appendChild(s);
+    });
+  }
+
+  async function boot() {
+    var html = await (await fetch('/tv/index.html', { cache: 'no-store' })).text();
+    var srcs = [];
+    var re = /<script[^>]+src="([^"]+)"/g;
+    var m;
+    while ((m = re.exec(html))) { if (!/\/tv\/game\.js(\?|$)/.test(m[1])) { srcs.push(m[1]); } }
+    for (var i = 0; i < srcs.length; i++) { await load(srcs[i]); }
+    await load('/tv/game.js');
+    if (!window.RunPlayRender || !window.RunPlayGame) { return fail('Could not load the TV drawing code.'); }
+    window.RunPlayRender.init(document.getElementById('stage'));
+    stage.ready = true;
+    parent.postMessage({ type: 'runplay-stage', ready: true }, location.origin);
+  }
+
+  function scoreState(recipe, tMs, judges) {
+    var G = window.RunPlayGame;
+    var st = G.createState(recipe);
+    var js = (judges || []).slice().sort(function (a, b) { return a.tMs - b.tMs; });
+    for (var i = 0; i < js.length; i++) {
+      if (js[i].tMs <= tMs) { G.applyJudge(recipe, st, js[i].playerId, js[i].tMs); }
+    }
+    G.scoreStep(recipe, st, tMs);
+    return st;
+  }
+
+  // o = { mode: 'play' | 'ready' | 'results', recipe, tMs, wallMs, paused, count, judges }
+  function draw(o) {
+    if (!stage.ready || !o || !o.recipe) { return false; }
+    var R = window.RunPlayRender, G = window.RunPlayGame, recipe = o.recipe, st, i;
+    if (o.mode === 'play') {
+      st = scoreState(recipe, o.tMs, o.judges);
+      st.paused = !!o.paused;
+      st.wallMs = o.wallMs;
+      R.drawPlay(G.computeFrame(recipe, o.tMs, st));
+    } else if (o.mode === 'results') {
+      st = scoreState(recipe, o.tMs, o.judges);
+      var list = [];
+      for (i = 0; i < recipe.players.length; i++) {
+        var p = recipe.players[i];
+        list.push({ name: p.name, color: p.color, kind: p.kind, avatar: p.avatar, stars: st.stars[p.id] || 0, oops: st.oops[p.id] || 0 });
+      }
+      R.drawResults({ title: recipe.title || '', players: list });
+    } else {
+      R.drawReady({ title: recipe.title || '', env: recipe.env, players: recipe.players, count: o.count || 3 });
+    }
+    return true;
+  }
+
+  boot().catch(function (e) { fail('Replay could not start: ' + (e && e.message ? e.message : e)); });
+})();
+</script>
+</body>
+</html>

@@ -30,6 +30,10 @@ FakeAudio.prototype.play = function () {
 };
 global.Audio = FakeAudio;
 
+var infos = [];              // runinfo messages for parent pages
+var infoThrows = false;
+var uploads = [];            // run logs posted to /api/recordings
+var uploadStatus = 200;
 var sent = [];                  // status messages posted to /api/send
 var warmUrls = [];
 var warmHold = [];              // pending warm requests when holdWarm is on
@@ -39,7 +43,17 @@ FakeXHR.prototype.open = function (m, url) { this.method = m; this.url = url; };
 FakeXHR.prototype.setRequestHeader = function () {};
 FakeXHR.prototype.send = function (body) {
   var x = this;
-  if (x.url === '/api/send') { sent.push(JSON.parse(body).msg); return; }
+  if (x.url === '/api/send') {
+    var m = JSON.parse(body);
+    if (m.msg.type === 'runinfo') { infos.push(m); if (infoThrows) { throw new Error('send failed'); } return; }
+    sent.push(m.msg); return;
+  }
+  if (x.url.indexOf('/api/recordings') === 0) {
+    uploads.push({ url: x.url, body: body });
+    x.readyState = 4; x.status = uploadStatus;
+    setTimeout(function () { if (x.onreadystatechange) { x.onreadystatechange(); } }, 5);
+    return;
+  }
   if (x.url === '/api/info') { return; }
   warmUrls.push(x.url);
   function done() { x.readyState = 4; x.status = 200; if (x.onreadystatechange) { x.onreadystatechange(); } }
@@ -262,6 +276,87 @@ function recipe() {
   assert.strictEqual(app.errorCount, 0);
   assert.strictEqual(panelDraws, panelTotal, 'quick warm-ups never showed the panel');
   console.log('ok   - broken clips never throw into the frame loop; cached runs skip the loading panel');
+
+  // ---- "Record this run": log built during the run, uploaded once after results
+  key(10009); await advance(100);              // stop whatever is running
+  if (app.state === 'results') { key(13); await advance(100); }
+  assert.strictEqual(app.state, 'idle');
+  policy = 'allow';
+  uploads.length = 0;
+  infos.length = 0;
+  es.onmessage({ data: JSON.stringify({ type: 'presence', tv: 1, parent: 1 }) });
+  assert.strictEqual(infos.length, 0, 'no runinfo while idle');
+  es.onmessage({ data: JSON.stringify({ type: 'run', recipe: recipe() }) });
+  await advance(300);
+  assert.ok(!('recId' in lastStatus()), 'no recId when record is off');
+  assert.strictEqual(infos.length, 1, 'runinfo at run start');
+  assert.strictEqual(infos[0].to, 'parent');
+  assert.deepStrictEqual([infos[0].msg.type, infos[0].msg.recipe.title, infos[0].msg.recId], ['runinfo', 'Test Run', null]);
+  es.onmessage({ data: JSON.stringify({ type: 'presence', tv: 1, parent: 2 }) });   // camera page opens mid-run
+  assert.strictEqual(infos.length, 2, 'runinfo again when another parent connects');
+  es.onmessage({ data: JSON.stringify({ type: 'presence', tv: 1, parent: 1 }) });   // one leaves: nothing
+  es.onmessage({ data: JSON.stringify({ type: 'presence', tv: 2, parent: 1 }) });
+  assert.strictEqual(infos.length, 2);
+  infoThrows = true;                           // a failing send must not stop the run from starting
+  es.onmessage({ data: JSON.stringify({ type: 'run', recipe: recipe(), record: true }) });
+  await advance(200);
+  infoThrows = false;
+  var recId = lastStatus().recId;
+  assert.ok(G.isValidRecId(recId), 'status carries a valid recId: ' + recId);
+  assert.strictEqual(app.state, 'ready', 'run started although the runinfo send threw');
+  assert.strictEqual(infos[infos.length - 1].msg.recId, recId, 'runinfo carries the recording id');
+  console.log('ok   - runinfo: sent at run start and when a parent joins mid-run; failures ignored');
+  await advance(4000 + 4400);                  // countdown, first call-out
+  players[players.length - 1].onended && players[players.length - 1].onended();
+  es.onmessage({ data: JSON.stringify({ type: 'judge', playerId: 'p1' }) });
+  es.onmessage({ data: JSON.stringify({ type: 'control', action: 'pause' }) });
+  await advance(300);
+  es.onmessage({ data: JSON.stringify({ type: 'control', action: 'resume' }) });
+  await advance(1200);
+  assert.strictEqual(lastStatus().recId, recId);
+  assert.strictEqual(uploads.length, 0, 'nothing is sent during the run');
+  es.onmessage({ data: JSON.stringify({ type: 'control', action: 'stop' }) });
+  await advance(100);
+  assert.strictEqual(app.state, 'results');
+  assert.strictEqual(uploads.length, 0, 'upload waits until the results screen is up');
+  await advance(800);
+  assert.strictEqual(uploads.length, 1, 'exactly one upload');
+  assert.strictEqual(uploads[0].url, '/api/recordings?id=' + recId + '&kind=log&ext=json');
+  var saved = JSON.parse(uploads[0].body);
+  assert.strictEqual(saved.id, recId);
+  assert.strictEqual(saved.build, G.AUDIO_BUILD);
+  assert.strictEqual(saved.video, false);
+  assert.strictEqual(saved.endedBy, 'stopped');
+  assert.strictEqual(saved.recipe.title, 'Test Run');
+  assert.ok(saved.startedAt > 0 && saved.runStartMs > 3900, 'run start recorded: ' + saved.runStartMs);
+  assert.ok(saved.frames.n > 150 && saved.frames.at.length === saved.frames.n && saved.frames.runT.length === saved.frames.n);
+  assert.ok(saved.frames.runT[0] === -1 && saved.frames.runT[saved.frames.n - 1] > 5000);
+  var types = {};
+  saved.events.forEach(function (e) { types[e.type] = (types[e.type] || 0) + 1; });
+  ['state', 'warmStart', 'warmEnd', 'count', 'callout', 'clipStart', 'clipEnd', 'judge', 'control', 'msg', 'end'].forEach(function (t) {
+    assert.ok(types[t] > 0, 'log has a "' + t + '" event: ' + JSON.stringify(types));
+  });
+  assert.strictEqual(types.count, 4);
+  var co = saved.events.filter(function (e) { return e.type === 'callout'; })[0];
+  assert.strictEqual(co.t, 4000);
+  var cs = saved.events.filter(function (e) { return e.type === 'clipStart' && e.k === 'callout'; })[0];
+  assert.ok(cs.at >= co.at && cs.at - co.at < 200, 'clip start is timed against its call-out');
+  assert.strictEqual(lastStatus().recSaved, true, 'status reports the saved log');
+  console.log('ok   - recorded run: one log upload after results, with frames, events and run start (' + saved.frames.n + ' frames, ' + uploads[0].body.length + ' bytes)');
+
+  // a failed upload is reported, and never breaks anything
+  key(13); await advance(100);
+  uploadStatus = 500;
+  es.onmessage({ data: JSON.stringify({ type: 'run', recipe: recipe(), record: true }) });
+  await advance(300);
+  key(10009); await advance(900);              // stop during the countdown still saves the log
+  assert.strictEqual(app.state, 'idle');
+  assert.strictEqual(uploads.length, 2);
+  assert.strictEqual(JSON.parse(uploads[1].body).endedBy, 'stopped');
+  assert.strictEqual(lastStatus().recSaved, false);
+  assert.ok(/500/.test(lastStatus().recError));
+  assert.strictEqual(app.errorCount, 0);
+  console.log('ok   - stop during the countdown still uploads; a failed upload is reported in status');
 
   console.log('\nwiring test passed');
   process.exit(0);

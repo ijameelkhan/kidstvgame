@@ -207,3 +207,68 @@ Mobile-first single page for iPhone Safari (also fine on a laptop), big tap targ
   Show a clear error if the POST fails or `delivered` is 0 ("TV is not connected — open the TV page first").
 - **Now playing**: title, progress bar and time from `status`, current banner text, Pause/Resume and Stop buttons,
   and one big button per player "<name> got it wrong" that sends `judge`. Show live stars/oops per player; show final results when state is `results`.
+
+## Run recordings — "Record this run" (Agent GAME)
+A run log for diagnosing a run played on the real TV. **The TV picture and sound are not captured** — the log holds
+numbers and events only. A phone-camera video of the room is recorded separately (camera page) and lined up with the
+log in the viewer by hand.
+
+Messages:
+- phone → tv: `run` gains a top-level `record: true|false` (not inside the recipe). The phone's Run screen has the switch
+  "Record this run" (remembered in `runplay.lastSettings.record`, default off); it also applies to the 1-minute test and
+  Play again. A replay started with the remote's OK reuses the last run's flag; the demo run is never recorded.
+- tv → phone: `status` carries `recId` from the start of a recorded run until the next run starts, then `recSaved: true|false`
+  (and `recError`) once the upload has finished. Unknown fields are ignored by the phone.
+- tv → phone: `{ "type": "runinfo", "recipe": <Recipe>, "recId": "<id>" | null }` at every run start (phone-sent runs,
+  replays, the demo run), and again whenever the parent count in `presence` grows while a run is ready/playing/paused,
+  so a camera page opened mid-run can join.
+
+TV side (`tv/game.js`): while recording, each frame writes five numbers into preallocated `Float32Array`s (no per-frame
+allocation, no network). After the run ends (results, stop, or replaced by a new run) the log is uploaded in **one**
+`POST`, about 0.6 s after the next screen is up. If the arrays fill up, later frames are counted in `frames.dropped`.
+
+```
+Log = {
+  v: 1, id: 'run-20261225-231502-k3f9',        // /^[A-Za-z0-9_-]{6,64}$/, made by the TV: local time + 4 random chars
+  build: 'g6', userAgent, canvas: { width, height, cssWidth, cssHeight }, window: {width,height}, screen: {width,height},
+  dpr, fullscreen, fullscreenAtEnd, video: false,
+  recipe: <Recipe>,                             // the full recipe, so the run can be redrawn
+  recStartedAt: 1798224019090,                  // Date.now() when recording began (the `run` message arrived)
+  runStartMs: 5361.6,                           // log time at run t = 0 (-1 if play was never reached)
+  startedAt: 1798224024452,                     // Date.now() at run t = 0 — use this to line a phone video up
+  endedBy: 'finished' | 'stopped' | 'replaced', endTMs, errorCount,
+  audio: { ...same object as status.audio, at the end... },
+  frames: { n, cap, dropped,
+    at:   [..],   // ms since recording began ("log time"), 0.1 ms steps
+    dt:   [..],   // ms since the previous frame
+    draw: [..],   // ms inside the RunPlayRender.drawReady / drawPlay call
+    work: [..],   // ms for the whole frame callback (game logic + drawing + overlays)
+    runT: [..] }, // run clock in ms; -1 before play
+  events: [ { at: <log time>, type, ... } ]     // in time order
+}
+```
+Event types: `state {state,tMs}` · `warmStart {total}` · `warmEnd {total,ok,failed,ms,cut}` · `count {step,label}` ·
+`callout {i,t,tMs,clips}` (event index, its scheduled run time, the run clock when it fired) ·
+`clipStart {k:'count'|'callout',i,j,src}` / `clipEnd {k,i,j}` / `clipFail {k,i,j,error}` / `clipTimeout {k,i,j}` ·
+`control {action}` (acted on) · `msg {msg:'control',action}` (received from the phone) · `judge {playerId,tMs,applied}` ·
+`error {where:'frame'|'window'|'promise',message,source,line}` · `end {endedBy,tMs}`.
+A call-out's voice lateness = its first `clipStart.at` − (`callout.at` − (`tMs` − `t`)).
+
+Server (`server.js`):
+- `POST /api/recordings?id=<id>&kind=log&ext=json` — raw body streamed to `proto/recordings/<id>.json` (written to a
+  temp file, then renamed). `id` must match `/^[A-Za-z0-9_-]{6,64}$/`; only `kind=log`, `ext=json`; 20 MB cap (413);
+  empty body 400. Returns `{ ok, id, bytes, file }`.
+- `GET /api/recordings` → `{ ok, recordings: [ { id, file, bytes, time, title, env, durationMs, frames, build, endedBy, ok } ] }`,
+  newest first (`time` = `startedAt`, else `recStartedAt`, else the file time; `ok:false` = unreadable JSON).
+- `GET /recordings/<id>.json` → the saved log. Nothing else is served from that folder. `recordings/` is git-ignored.
+
+Viewer: `/parent/replay/` (desktop browser, modern JS; `?id=<id>` opens one recording). Summary tiles, a zoomable
+frame-time timeline with call-out / countdown / judge / error markers, a call-out table with voice lateness, an event
+list, "Replay on this computer", and "Add a video file" (a local phone video played next to the timeline with an
+adjustable offset; the file never leaves the browser).
+- `parent/replay/stage.html` (in an iframe) loads the scripts listed in `/tv/index.html` and then `/tv/game.js` with
+  `window.RUNPLAY_NO_BOOT = true`, which makes `game.js` define `RunPlayGame` (pure functions) and stop: no EventSource,
+  no key handlers, no status messages. **Anything that loads `tv/game.js` outside the TV page must set that flag first.**
+- `parent/replay/stats.js` = pure helpers (`summarize`, `callouts`, time mapping), tested by `parent/replay/test/stats.test.js`;
+  `parent/replay/test/make-sample.js` prints a synthetic log for trying the viewer without a TV.
+

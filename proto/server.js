@@ -23,6 +23,10 @@ const FFMPEG_BIN = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bi
 const LAME_BIN = fs.existsSync('/opt/homebrew/bin/lame') ? '/opt/homebrew/bin/lame' : 'lame';
 let ffmpegBroken = false; // set when ffmpeg cannot run at all; we then go straight to lame
 const AUDIO_CACHE = 'public, max-age=86400';
+const REC_DIR = path.join(ROOT, 'recordings');
+const REC_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+const REC_FILE_RE = /^([A-Za-z0-9_-]{6,64})\.json$/;
+const MAX_LOG_BODY = 20 * 1024 * 1024;
 
 const STATIC_ROOTS = {
   tv: path.join(ROOT, 'tv'),
@@ -423,6 +427,113 @@ async function handleSay(req, res, url) {
   await sendFile(req, res, out.file, 'audio/mpeg', AUDIO_CACHE, { 'X-Cache': out.cached ? 'HIT' : 'MISS' });
 }
 
+// ---------- run recordings (logs uploaded by the TV page; see CONTRACT.md) ----------
+
+// POST /api/recordings?id=<id>&kind=log&ext=json  -> streams the raw body to recordings/<id>.json
+function handleRecordingUpload(req, res, url) {
+  const id = url.searchParams.get('id') || '';
+  const kind = url.searchParams.get('kind') || 'log';
+  const ext = url.searchParams.get('ext') || 'json';
+  if (!REC_ID_RE.test(id)) throw httpError(400, 'id must match [A-Za-z0-9_-]{6,64}');
+  if (kind !== 'log' || ext !== 'json') throw httpError(400, 'only kind=log with ext=json is supported');
+  const declared = Number(req.headers['content-length'] || 0);
+  if (declared > MAX_LOG_BODY) throw httpError(413, 'Recording log is too large (20 MB max)');
+
+  return new Promise((resolve, reject) => {
+    fs.mkdirSync(REC_DIR, { recursive: true });
+    const tmp = path.join(REC_DIR, `.${id}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+    const out = fs.createWriteStream(tmp);
+    let total = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      req.unpipe(out);
+      out.destroy();
+      fsp.rm(tmp, { force: true }).catch(() => {});
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_LOG_BODY) fail(httpError(413, 'Recording log is too large (20 MB max)'));
+    });
+    req.on('error', () => fail(httpError(400, 'Upload was interrupted')));
+    req.on('aborted', () => fail(httpError(400, 'Upload was interrupted')));
+    out.on('error', (e) => fail(httpError(500, 'Could not save the recording: ' + e.message)));
+    out.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (total === 0) {
+        fsp.rm(tmp, { force: true }).catch(() => {});
+        return reject(httpError(400, 'Empty body'));
+      }
+      fsp.rename(tmp, path.join(REC_DIR, `${id}.json`)).then(() => {
+        recMetaCache.delete(id);
+        console.log(`[rec] saved ${id}.json (${total} bytes)`);
+        sendJson(res, 200, { ok: true, id, bytes: total, file: `/recordings/${id}.json` });
+        resolve();
+      }, (e) => reject(httpError(500, 'Could not save the recording: ' + e.message)));
+    });
+    req.pipe(out);
+  });
+}
+
+const recMetaCache = new Map(); // id -> { key: 'mtime:size', meta }
+
+async function recordingMeta(id, file, st) {
+  const key = `${st.mtimeMs}:${st.size}`;
+  const hit = recMetaCache.get(id);
+  if (hit && hit.key === key) return hit.meta;
+  const meta = { id, file: `/recordings/${id}.json`, bytes: st.size, time: Math.round(st.mtimeMs), title: '', env: '', durationMs: 0, frames: 0, build: '', endedBy: '', ok: false };
+  try {
+    const log = JSON.parse(await fsp.readFile(file, 'utf8'));
+    const recipe = (log && log.recipe) || {};
+    meta.title = String(recipe.title || '').slice(0, 80);
+    meta.env = String(recipe.env || '').slice(0, 40);
+    meta.durationMs = Number(recipe.durationMs) || 0;
+    meta.frames = Number(log && log.frames && log.frames.n) || 0;
+    meta.build = String((log && log.build) || '').slice(0, 20);
+    meta.endedBy = String((log && log.endedBy) || '').slice(0, 20);
+    if (Number(log && log.startedAt) > 0) meta.time = Number(log.startedAt);
+    else if (Number(log && log.recStartedAt) > 0) meta.time = Number(log.recStartedAt);
+    meta.ok = true;
+  } catch (e) { /* unreadable log: still listed, marked ok:false */ }
+  recMetaCache.set(id, { key, meta });
+  return meta;
+}
+
+// GET /api/recordings -> { ok, recordings: [ { id, file, bytes, time, title, env, durationMs, frames, build, endedBy, ok } ] } newest first
+async function handleRecordingList(res) {
+  let names = [];
+  try { names = await fsp.readdir(REC_DIR); } catch (e) { names = []; }
+  const list = [];
+  for (const name of names) {
+    const m = REC_FILE_RE.exec(name);
+    if (!m) continue;
+    const file = path.join(REC_DIR, name);
+    let st;
+    try { st = await fsp.stat(file); } catch (e) { continue; }
+    if (!st.isFile()) continue;
+    list.push(await recordingMeta(m[1], file, st));
+  }
+  list.sort((a, b) => b.time - a.time);
+  sendJson(res, 200, { ok: true, recordings: list });
+}
+
+// GET /recordings/<id>.json
+async function serveRecording(req, res, rawPath) {
+  const name = rawPath.slice('/recordings/'.length);
+  if (!REC_FILE_RE.test(name)) return sendError(res, 404, 'Not found');
+  const file = path.join(REC_DIR, name);
+  try {
+    const st = await fsp.lstat(file);
+    if (!st.isFile()) return sendError(res, 404, 'Not found');
+  } catch (e) {
+    return sendError(res, 404, 'Not found');
+  }
+  return sendFile(req, res, file, 'application/json; charset=utf-8', 'no-store');
+}
+
 // ---------- router ----------
 
 async function route(req, res) {
@@ -460,6 +571,11 @@ async function route(req, res) {
       if (!isGet) return sendError(res, 405, 'Use GET');
       return handleSay(req, res, url);
     }
+    if (pathname === '/api/recordings') {
+      if (req.method === 'POST') return handleRecordingUpload(req, res, url);
+      if (!isGet) return sendError(res, 405, 'Use GET or POST');
+      return handleRecordingList(res);
+    }
     return sendError(res, 404, 'Unknown API endpoint');
   }
 
@@ -482,6 +598,7 @@ async function route(req, res) {
     res.writeHead(204, { 'Cache-Control': 'no-store' });
     return res.end();
   }
+  if (rawPath.startsWith('/recordings/')) return serveRecording(req, res, rawPath);
   return serveStatic(req, res, rawPath);
 }
 

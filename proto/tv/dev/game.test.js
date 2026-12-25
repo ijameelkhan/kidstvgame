@@ -537,6 +537,75 @@ test('audioReport and status extras', function () {
   assert.ok(!('audio' in G.buildStatus('idle', null, 0, null)));
 });
 
+// ---------------------------------------------------------------- run log recorder
+test('recording id: generated ids are valid, junk is rejected', function () {
+  var id = G.makeRecId(new Date(2026, 11, 25, 23, 5, 9).getTime(), 0.5);
+  assert.ok(/^run-20261225-230509-[0-9a-z]{4}$/.test(id), id);
+  assert.strictEqual(G.isValidRecId(id), true);
+  assert.strictEqual(G.isValidRecId(G.makeRecId(Date.now())), true);
+  assert.strictEqual(G.isValidRecId(G.makeRecId(Date.now(), 0.9999999)), true);
+  assert.notStrictEqual(G.makeRecId(1000, 0.1), G.makeRecId(1000, 0.2));
+  ['', 'abc', '../../etc/passwd', 'run 1', 'a/b/c/d/e/f', 'run.json', new Array(66).join('x'), null, 12345678].forEach(function (bad) {
+    assert.strictEqual(G.isValidRecId(bad), false, String(bad));
+  });
+});
+
+test('recorder: preallocated for the run length, and overflow never throws', function () {
+  assert.strictEqual(G.recCapacity(60000), 90 * 150 + 600);
+  assert.ok(G.recCapacity(180000) >= 210 * 144, 'room for a 144 Hz screen');
+  assert.ok(G.recCapacity(1e12) <= 400000);
+  assert.ok(G.recCapacity(-5) > 0);
+  var r = fixture(); r.durationMs = 1000;
+  var log = G.createRunLog(r, { id: 'run-test-0001', build: 'gX', userAgent: 'node' });
+  assert.ok(log.at instanceof Float32Array && log.at.length === log.cap);
+  assert.strictEqual(log.id, 'run-test-0001');
+  var cap = log.cap;
+  for (var i = 0; i < cap + 500; i++) {
+    var ok = G.recFrame(log, i * 16.7, 16.7, 4.21, 5.55, i < 10 ? -1 : i * 16.7);
+    assert.strictEqual(ok, i < cap);
+  }
+  assert.strictEqual(log.n, cap);
+  assert.strictEqual(log.dropped, 500);
+  for (var e = 0; e < 5000; e++) { G.recEvent(log, e, 'state', { state: 'x' }); }
+  assert.strictEqual(log.events.length, 4000);
+  assert.strictEqual(log.droppedEvents, 1000);
+});
+
+test('recorder: serialized log is plain JSON with frame arrays rounded to 0.1 ms', function () {
+  var r = fixture();
+  var log = G.createRunLog(r, { id: 'run-test-0002', video: false, recStartedAt: 1234 });
+  log._t0 = 99; log._lastP = 100;                             // private bookkeeping must not be uploaded
+  G.recFrame(log, 0, 0, 3.14159, 4.26, -1);
+  G.recFrame(log, 16.666, 16.666, 3.07, 4.44, 0);
+  G.recFrame(log, 33.349, 16.683, 2.96, 4.01, 16.683);
+  G.recEvent(log, 16.666, 'state', { state: 'playing', tMs: 0 });
+  log.runStartMs = 16.7; log.startedAt = 1250; log.endedBy = 'stopped';
+  var out = JSON.parse(JSON.stringify(G.serializeRunLog(log)));
+  assert.strictEqual(out.v, 1);
+  assert.strictEqual(out.id, 'run-test-0002');
+  assert.strictEqual(out.build, G.AUDIO_BUILD);
+  assert.strictEqual(out.video, false);
+  assert.strictEqual(out.startedAt, 1250);
+  assert.strictEqual(out.recipe.title, 'School Run');
+  assert.deepStrictEqual(out.frames.at, [0, 16.7, 33.3]);
+  assert.deepStrictEqual(out.frames.dt, [0, 16.7, 16.7]);
+  assert.deepStrictEqual(out.frames.draw, [3.1, 3.1, 3]);
+  assert.deepStrictEqual(out.frames.runT, [-1, 0, 16.7]);
+  assert.strictEqual(out.frames.n, 3);
+  assert.deepStrictEqual(out.events, [{ state: 'playing', tMs: 0, at: 16.7, type: 'state' }]);
+  assert.ok(!('_t0' in out) && !('at' in out) && !('cap' in out));
+});
+
+test('recorder: per-frame cost is tiny', function () {
+  var r = fixture(); r.durationMs = 180000;
+  var log = G.createRunLog(r, {});
+  var n = log.cap, t0 = process.hrtime.bigint();
+  for (var i = 0; i < n; i++) { G.recFrame(log, i * 16.7, 16.7, 4, 5, i * 16.7); }
+  var ns = Number(process.hrtime.bigint() - t0) / n;
+  console.log('       recFrame: ' + ns.toFixed(0) + ' ns per frame (' + n + ' frames)');
+  assert.ok(ns < 20000, 'recFrame took ' + ns + ' ns');
+});
+
 test('recipe validation rejects junk', function () {
   assert.strictEqual(G.isValidRecipe(fixture()), true);
   assert.strictEqual(G.isValidRecipe(null), false);
