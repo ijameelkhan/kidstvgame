@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g9';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g10';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -98,6 +98,13 @@
 
   function isTargeted(ev, pid) { return ev.target === 'all' || ev.target === pid; }
   function isFunnyOops(ev, pid) { return has(ev.funnyOops, pid); }
+  // A rider (the baby in her pram) rolls along with everybody but is never scored, judged or cheered.
+  function isRider(p) { return !!p && (p.rider === true || p.avatar === 'baby'); }
+  function isRiderId(recipe, pid) {
+    var ps = recipePlayers(recipe);
+    for (var i = 0; i < ps.length; i++) { if (ps[i].id === pid) { return isRider(ps[i]); } }
+    return false;
+  }
 
   // Index of the event whose banner is up at tMs (t <= tMs < hitT + 1200), or -1.
   function activeEventIndex(recipe, tMs) {
@@ -151,6 +158,7 @@
       var ev = evs[idx];
       for (var i = 0; i < ps.length; i++) {
         var pid = ps[i].id;
+        if (isRider(ps[i])) { continue; }
         var funny = isFunnyOops(ev, pid);
         if (!funny && !isTargeted(ev, pid)) { continue; }
         var rec = eventRecord(state, idx, pid);
@@ -174,7 +182,7 @@
     var evs = recipeEvents(recipe);
     var i, ev, rec;
     scoreStep(recipe, state, tMs);
-    if (!(playerId in state.stars)) { return false; }
+    if (!(playerId in state.stars) || isRiderId(recipe, playerId)) { return false; }
     for (i = evs.length - 1; i >= 0; i--) {         // already hit: turn the star into an oops
       ev = evs[i];
       if (ev.hitT > tMs || tMs > ev.hitT + JUDGE_GRACE_MS) { continue; }
@@ -205,6 +213,7 @@
     var ps = recipePlayers(recipe);
     var out = [];
     for (var i = 0; i < ps.length; i++) {
+      if (isRider(ps[i])) { continue; }          // not a scored player
       var row = {
         id: ps[i].id, name: ps[i].name,
         stars: (state && state.stars[ps[i].id]) || 0,
@@ -244,7 +253,7 @@
     if (!Object.prototype.hasOwnProperty.call(CHEER_MOVES, move)) { return false; }
     var ps = recipePlayers(recipe);
     var found = false;
-    for (var i = 0; i < ps.length; i++) { if (ps[i].id === playerId) { found = true; } }
+    for (var i = 0; i < ps.length; i++) { if (ps[i].id === playerId && !isRider(ps[i])) { found = true; } }
     if (!found) { return false; }
     var idx = lastCalledIndex(recipe, tMs);      // the phone's message may arrive a little after the move
     if (idx < 0) { return false; }
@@ -366,9 +375,10 @@
         highlight: false, mark: null
       };
       if (ev) {
-        var targeted = isTargeted(ev, p.id);
-        var funny = isFunnyOops(ev, p.id);
-        fp.highlight = ev.target === p.id;
+        var rider = isRider(p);
+        var targeted = rider ? ev.target === 'all' : isTargeted(ev, p.id);
+        var funny = !rider && isFunnyOops(ev, p.id);
+        fp.highlight = !rider && ev.target === p.id;
         if (ev.type === 'question') { applyQuestionEvent(fp, ev, rel, targeted, funny); }
         else { applyMoveEvent(fp, ev, rel, targeted, funny); }
       }
@@ -383,6 +393,10 @@
           fp.pose = 'oops';
           fp.poseT = clamp((tMs - fl.fromMs) / (fl.untilMs - fl.fromMs), 0, 1);
         }
+      }
+      if (isRider(p)) {                       // rolls along: no marks, never an oops
+        fp.mark = null;
+        if (fp.pose === 'oops') { fp.pose = 'run'; fp.poseT = 0; }
       }
       players.push(fp);
     }
@@ -481,6 +495,7 @@
     if (camera === true) {                         // praise clips: only for runs with camera scoring
       var ps = recipePlayers(recipe);
       for (var k = 0; k < ps.length && k < 3; k++) {
+        if (isRider(ps[k])) { continue; }
         var pu = sayUrl(praiseSay(recipe, ps[k]));
         if (!seen[pu]) { seen[pu] = true; urls.push(pu); }
       }
@@ -2285,6 +2300,7 @@
         var ps = app.recipe.players;
         var list = [];
         for (var k = 0; k < ps.length; k++) {
+          if (isRider(ps[k])) { continue; }      // rode along: no results card
           list.push({
             name: ps[k].name, color: ps[k].color, kind: ps[k].kind, avatar: ps[k].avatar,
             stars: app.score.stars[ps[k].id] || 0, oops: app.score.oops[ps[k].id] || 0

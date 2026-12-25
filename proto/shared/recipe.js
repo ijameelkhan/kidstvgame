@@ -279,6 +279,8 @@ var RunPlayRecipe = (function () {
       p.lang = lang;
       // avatar is passed through for the TV; anything that is not a known id is dropped (default look)
       if (p.avatar !== undefined && !(typeof p.avatar === 'string' && byId(C.AVATARS || [], p.avatar))) { delete p.avatar; }
+      // a baby rides along: not on camera (same mode the camera page checks), never called by name, never an oops
+      if (p.avatar === 'baby') { p.mode = 'funny'; p.rider = true; }
     });
 
     var moves = [];
@@ -288,10 +290,10 @@ var RunPlayRecipe = (function () {
     if (wanted.indexOf('dodge') !== -1) { moves.push('dodge'); }
     if (!moves.length) { moves = ['jump', 'duck', 'dodge']; }
 
-    var funnyIds = players.filter(function (p) { return p.mode === 'funny'; })
+    var funnyIds = players.filter(function (p) { return p.mode === 'funny' && !p.rider; })
                           .map(function (p) { return p.id; });
     var allLevel = groupLevel(players);
-    var rotation = shuffle(rng, players), rotPos = 0;
+    var rotation = shuffle(rng, players).filter(function (p) { return !p.rider; }), rotPos = 0;
     var lessonOrder = {}, lessonPos = {}, lastAnswer = {};
     players.forEach(function (p) {
       lessonOrder[p.id] = shuffle(rng, validLessons(p));

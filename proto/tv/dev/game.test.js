@@ -639,6 +639,34 @@ test('cheer: valid once per player per call-out, capped per second, shown for 90
   assert.deepStrictEqual(G.sayUrls(r, 'yes'), plain, 'only a real true turns it on');
 });
 
+test('baby rider: rolls along with everybody, never scored, judged, cheered or shown an oops', function () {
+  function P(id, av) { var p = { id: id, name: id.toUpperCase(), color: '#FF6B6B', kind: 'kid', mode: 'play', lang: 'en', level: 1, lessons: [] }; if (av) { p.avatar = av; p.mode = 'funny'; p.rider = true; } return p; }
+  function E(t, target, over) { var e = { t: t, hitT: t + 3000, type: 'move', target: target, move: 'jump', banner: { top: '', main: 'JUMP', sub: '' }, say: [], funnyOops: [], trick: false }; for (var k in (over || {})) { e[k] = over[k]; } return e; }
+  // the third event is hostile on purpose: a recipe that wrongly lists the baby as a funny oops
+  var r = { v: 1, title: 'T', env: 'school', durationMs: 40000, players: [P('a'), P('b', 'baby')],
+    events: [E(2000, 'all'), E(8000, 'a'), E(14000, 'all', { funnyOops: ['b'] }), E(20000, 'b')] };
+  var st = G.createState(r);
+  var f = G.computeFrame(r, 5000, st);                         // hitT of the first 'all' jump
+  assert.strictEqual(f.players[1].pose, 'jump', 'the pram hops with everybody');
+  assert.strictEqual(f.players[1].mark, null);
+  assert.strictEqual(f.players[0].pose, 'jump');
+  f = G.computeFrame(r, 11000, st);
+  assert.strictEqual(f.players[1].pose, 'run', 'a call-out for someone else: keeps rolling');
+  f = G.computeFrame(r, 17000, st);
+  assert.ok(f.players[1].pose !== 'oops' && f.players[1].mark === null, 'never an oops, even if the recipe says so');
+  f = G.computeFrame(r, 23000, st);
+  assert.ok(f.players[1].pose === 'run' && !f.players[1].highlight, 'never the highlighted target');
+  G.scoreStep(r, st, 39000);
+  assert.deepStrictEqual([st.stars.a, st.oops.a, st.stars.b, st.oops.b, st.hearts], [3, 0, 0, 0, 3], 'no stars, no oops, no hearts lost for the baby');
+  assert.strictEqual(G.applyJudge(r, st, 'b', 17500), false, 'cannot be judged');
+  assert.strictEqual(G.applyCheer(r, st, 'b', 'jump', 15000), false, 'cannot be cheered');
+  assert.deepStrictEqual(G.buildStatus('playing', r, 39000, st).scores.map(function (x) { return x.id; }), ['a'], 'not in the scores');
+  assert.strictEqual(G.sayUrls(r, true).filter(function (u) { return /Great%20job/.test(u); }).length, 1, 'no praise clip for the baby');
+  // avatar alone (old recipe without the rider flag) is enough
+  delete r.players[1].rider; r.players[1].mode = 'play';
+  assert.deepStrictEqual(G.buildStatus('playing', r, 0, G.createState(r)).scores.map(function (x) { return x.id; }), ['a']);
+});
+
 // ---------------------------------------------------------------- run log recorder
 test('recording id: generated ids are valid, junk is rejected', function () {
   var id = G.makeRecId(new Date(2026, 11, 25, 23, 5, 9).getTime(), 0.5);

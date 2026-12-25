@@ -142,7 +142,7 @@
   var LANG_NOTES = { en: 'Pip speaks English.', es: 'Pip habla español.', both: 'Pip says it in English, then in Spanish.' };
   function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
   // looks a runner can pick (ids from RunPlayContent.AVATARS; the TV draws them)
-  var AVATAR_ICONS = { kid: '\uD83C\uDFC3', robot: '\uD83E\uDD16', hero: '\uD83E\uDDB8', fairy: '\uD83E\uDDDA', grandparent: '\uD83D\uDC74' };
+  var AVATAR_ICONS = { kid: '\uD83C\uDFC3', robot: '\uD83E\uDD16', hero: '\uD83E\uDDB8', fairy: '\uD83E\uDDDA', grandparent: '\uD83D\uDC74', giant: '\uD83E\uDDD4', princess: '\uD83D\uDC78', prince: '\uD83E\uDD34', doll: '\uD83C\uDF8E', bear: '\uD83D\uDC3B', baby: '\uD83D\uDC76' };
   var AVATARS = Array.isArray(Content.AVATARS) ? Content.AVATARS : [];
   function isAvatar(id) { return typeof id === 'string' && AVATARS.some(function (a) { return a.id === id; }); }
   // what the TV shows: the picked avatar, else the default look for a kid or a grown-up
@@ -793,7 +793,7 @@
     m.appendChild(h('p', { 'class': 'sub', text: 'Everyone who might run. Tap a runner to change their lessons and level.' }));
     state.family.forEach(function (p) {
       var pills = [h('span', { 'class': 'pill' + (p.kind === 'grownup' ? ' g' : ''),
-        text: p.kind === 'grownup' ? (p.mode === 'funny' ? 'Grown-up · Funny runner' : 'Grown-up · Playing along') : 'Kid' }),
+        text: p.avatar === 'baby' ? 'Rides along' : (p.kind === 'grownup' ? (p.mode === 'funny' ? 'Grown-up · Funny runner' : 'Grown-up · Playing along') : 'Kid') }),
         h('span', { 'class': 'pill', text: labelOf(LEVELS, p.level) })];
       var look = avatarOf(p);
       if (look) { pills.push(h('span', { 'class': 'pill look', text: (AVATAR_ICONS[look.id] || '') + ' ' + title(look) })); }

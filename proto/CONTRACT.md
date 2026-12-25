@@ -84,6 +84,13 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
   1.5 s (or the clip's length), and the last praise was more than 6 s ago; it never delays or cuts a call-out.
   Run log: `cheer {playerId, move, runT, applied}`; a spoken praise shows as `clipSched`/`clipStart`/`clipEnd` with `k:'praise'`.
   `/tv/?demo=1`: keys 1–3 send a cheer for runner 1–3; `/tv/render-demo.html` has a "cheer" scene.
+- Avatars (`C.AVATARS`, `player.avatar`): `kid`, `robot`, `hero`, `fairy`, `grandparent`, `giant`, `princess`, `prince`,
+  `doll`, `bear`, `baby`. A giant is drawn about 1.2× a runner of the same kind.
+  `baby` is a pram and makes the player a RIDER: `RunPlayRecipe.build` puts `mode: 'funny'` (so the camera page lists her
+  as not on camera) and `rider: true` on that recipe player (settings are not changed), never targets her by name or with
+  a question, and never lists her in `funnyOops`. On the TV a rider (rider flag or avatar `baby`) moves with
+  `target: 'all'` call-outs, is never scored, judged, cheered or shown an oops, loses no hearts, is left out of
+  `status.scores` and the results cards, and her score chip reads "rides along".
 - Mac → tv: `{ "type": "quality", "scale": 0.75, "desync": false }` — picture quality for a slow TV. The TV calls
   `RunPlayRender.setQuality({ scale, desync, save: true })`; if that returns true (the saved setting changed) the page
   reloads to apply it. A renderer without `setQuality`, or one that throws, leaves the page untouched.

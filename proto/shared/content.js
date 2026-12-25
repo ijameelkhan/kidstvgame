@@ -37,7 +37,13 @@ var RunPlayContent = (function () {
     { id: 'robot', title: { en: 'Robot', es: 'Robot' } },
     { id: 'hero', title: { en: 'Superhero', es: 'Superhéroe' } },
     { id: 'fairy', title: { en: 'Fairy', es: 'Hada' } },
-    { id: 'grandparent', title: { en: 'Grandparent', es: 'Abuelo' } }
+    { id: 'grandparent', title: { en: 'Grandparent', es: 'Abuelo' } },
+    { id: 'giant', title: { en: 'Giant', es: 'Gigante' } },
+    { id: 'princess', title: { en: 'Princess', es: 'Princesa' } },
+    { id: 'prince', title: { en: 'Prince', es: 'Príncipe' } },
+    { id: 'doll', title: { en: 'Doll', es: 'Muñeca' } },
+    { id: 'bear', title: { en: 'Mama Bear', es: 'Mamá Osa' } },
+    { id: 'baby', title: { en: 'Baby', es: 'Bebé' } }
   ];
 
   var LANGS = [

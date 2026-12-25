@@ -384,7 +384,7 @@ Math.random = realRandom;
 })();
 
 // ---------- avatars ----------
-var AVATAR_IDS = ['kid', 'robot', 'hero', 'fairy', 'grandparent'];
+var AVATAR_IDS = ['kid', 'robot', 'hero', 'fairy', 'grandparent', 'giant', 'princess', 'prince', 'doll', 'bear', 'baby'];
 ok(deepEq(Content.AVATARS.map(function (a) { return a.id; }), AVATAR_IDS), 'AVATARS ids');
 Content.AVATARS.forEach(function (a) { ok(a.title.en && a.title.es, 'avatar ' + a.id + ' titles'); });
 ok(Recipe.defaultSettings().players.every(function (p) { return !('avatar' in p); }), 'default players have no avatar');
@@ -396,8 +396,32 @@ AVATAR_IDS.forEach(function (id) {
   ok(!('avatar' in r.players[1]), 'a player without an avatar stays without one');
   ok(st.players[0].avatar === id, 'settings keep their avatar');
   var plain = S([P('p1', 'Aisha'), P('p2', 'Zayn')]);
-  ok(deepEq(Recipe.build(plain).events, r.events), 'avatar ' + id + ' does not change the events');
+  if (id !== 'baby') { ok(deepEq(Recipe.build(plain).events, r.events), 'avatar ' + id + ' does not change the events'); }
+  if (id !== 'baby') { ok(r.players[0].mode === 'play' && !('rider' in r.players[0]), 'avatar ' + id + ' leaves the mode alone'); }
 });
+// a baby rides along: reported like a funny runner (not on camera), never named, never an oops
+[1, 2, 3, 7, 11, 23].forEach(function (seed) {
+  [1, 2, 3].forEach(function (minutes) {
+    var st = S([P('p1', 'Aisha'), P('b', 'Gulalai', { avatar: 'baby', lessons: ['numbers', 'letters'] }), P('g', 'Grandpa', { kind: 'grownup', mode: 'funny' })], { seed: seed, minutes: minutes });
+    var r = Recipe.build(st);
+    var baby = r.players[1];
+    ok(baby.mode === 'funny' && baby.rider === true && baby.avatar === 'baby', 'baby is a rider with mode funny');
+    ok(st.players[1].mode === 'play' && !('rider' in st.players[1]), 'settings are not changed');
+    ok(r.players[0].mode === 'play' && r.players[2].mode === 'funny' && !r.players[2].rider, 'other players keep their mode');
+    ok(r.events.length > 3, 'events are built');
+    r.events.forEach(function (ev) {
+      ok(ev.target !== 'b', 'baby is never the target');
+      ok(ev.funnyOops.indexOf('b') === -1, 'baby never has a funny oops');
+      ok(JSON.stringify([ev.banner, ev.say]).indexOf('Gulalai') === -1 && JSON.stringify(ev.banner).indexOf('GULALAI') === -1, 'Pip never says the baby\'s name');
+    });
+    ok(r.events.some(function (ev) { return ev.target === 'p1'; }) && r.events.some(function (ev) { return ev.target === 'g'; }), 'the others are still called by name');
+    ok(r.events.some(function (ev) { return ev.funnyOops.indexOf('g') !== -1; }) || minutes === 1, 'the funny grown-up still goes wrong');
+  });
+});
+(function () {
+  var only = Recipe.build(S([P('b', 'Gulalai', { avatar: 'baby' })]));
+  ok(only.events.length > 0 && only.events.every(function (ev) { return ev.target === 'all' && ev.type === 'move'; }), 'a baby alone only gets everybody moves');
+})();
 [null, '', 'dragon', 'KID', 3, {}, ['robot'], 'toString', 'constructor'].forEach(function (bad) {
   var st = S([P('p1', 'Aisha', { avatar: bad })]);
   var r = null;
