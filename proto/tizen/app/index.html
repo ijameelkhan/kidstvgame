@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RunPlay</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2c2a55; color: #fff; font-family: sans-serif; overflow: hidden; }
+  #box { position: absolute; left: 0; right: 0; top: 34%; text-align: center; }
+  h1 { font-size: 96px; margin: 0 0 20px; }
+  p { font-size: 40px; margin: 10px 60px; color: #d9d2fb; }
+  #addr { font-size: 30px; color: #9d97c9; margin-top: 40px; }
+</style>
+</head>
+<body>
+<div id="box">
+  <h1>RunPlay</h1>
+  <p id="msg">Starting…</p>
+  <p id="addr"></p>
+</div>
+<script>
+/* Prototype shell for Samsung TVs (old-Chromium-safe: no arrow functions, let/const, fetch or template strings).
+   It only finds the game server on the home Wi-Fi and opens the same TV page the browser uses,
+   so the game itself never needs re-packaging. Change the address with ?server=http://HOST:PORT once;
+   it is remembered on the TV. */
+(function () {
+  var DEFAULT_SERVER = 'http://192.168.18.2:8080';
+  var KEY = 'runplay.server';
+  var server = DEFAULT_SERVER;
+  try {
+    var m = /[?&]server=([^&]+)/.exec(location.search);
+    if (m) { server = decodeURIComponent(m[1]); localStorage.setItem(KEY, server); }
+    else if (localStorage.getItem(KEY)) { server = localStorage.getItem(KEY); }
+  } catch (e) {}
+  server = server.replace(/\/+$/, '');
+  var msg = document.getElementById('msg');
+  var tries = 0;
+  document.getElementById('addr').textContent = server;
+
+  function attempt() {
+    tries += 1;
+    var done = false;
+    var xhr = new XMLHttpRequest();
+    function fail() {
+      if (done) { return; }
+      done = true;
+      msg.textContent = tries < 3 ? 'Looking for the game…' : 'Can’t find the game. Is the Mac on, and on the same Wi-Fi?';
+      setTimeout(attempt, 3000);
+    }
+    try {
+      xhr.open('GET', server + '/api/info', true);
+      xhr.timeout = 4000;
+      xhr.onload = function () {
+        if (done) { return; }
+        if (xhr.status >= 200 && xhr.status < 300) { done = true; location.replace(server + '/tv/?app=1'); }
+        else { fail(); }
+      };
+      xhr.onerror = fail;
+      xhr.ontimeout = fail;
+      xhr.send(null);
+    } catch (e) { fail(); }
+  }
+
+  // Back on this screen leaves the app (the game page handles its own keys once loaded).
+  document.addEventListener('keydown', function (e) {
+    if (e.keyCode === 10009) {
+      try { tizen.application.getCurrentApplication().exit(); } catch (err) {}
+    }
+  }, false);
+
+  attempt();
+})();
+</script>
+</body>
+</html>
