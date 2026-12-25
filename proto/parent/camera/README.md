@@ -143,6 +143,17 @@ The ordinary phone page (`/parent/`) has a **Score with camera** switch next to 
 - **Scoring is real by default** here: a miss turns that star into an oops on the TV. "Practice only
   (no score)" in the options turns that off (remembered, separately from the test page's dry run).
 
+### Cheers: the TV celebrates real moves
+
+- GO's `run` message carries `camera: true` beside `record` when scoring is real (left out in "Practice only").
+- The moment a tagged player is seen doing the called move inside its scoring window, the page sends
+  `{ type: 'cheer', playerId, move }` to the TV — without waiting for the window to close, once per player
+  per call-out. Never in Practice only, never for trick call-outs (staying still is right there), never
+  for sideways moves in side view, never while the page is unsure who the person is. A duck waits 0.7 s
+  first in case it was the wind-up for a jump. (`createScorer().cheers(runMs)` in `detect.js`.)
+- The results card shows the TV's own count (`status.scores[].cheers`, "4 real moves") when the TV sends
+  one, else what this page saw ("2 real jumps · 1 duck").
+
 ### The hint (one at a time, in this order)
 
 an error ("TV is not connected…") → "No run is waiting. Go back to the remote." → "Starting…" →
@@ -158,15 +169,61 @@ Start without tagging (untagged players are taken automatically, left to right, 
 Show the guide again · Advanced (debug overlay = skeleton lines, analyse a video file, detector info).
 When a recording exists, "Save the last video / details" rows appear too.
 
-### The guide, and holding the phone upright
+### The guide
 
 - First time only, three cards: "Prop your phone up", "Tap each player", "Press GO". The camera
   permission is asked for after "Got it". The flag is `localStorage['runplay.camera.guideSeen']`.
-- A web page cannot turn an iPhone's screen. The page tries `screen.orientation.lock('landscape')`
-  (ignored by iPhone Safari) and, on a touch device held upright, covers the picture with "Turn your
-  phone sideways" and ignores taps on people. A desktop browser never shows that card.
-- Turning the phone changes the shape of the camera picture; the page notices, forgets the remembered
-  positions and asks for the players again (a recording in progress keeps the shape it started with).
+### A phone whose screen will not turn (Portrait Orientation Lock)
+
+A web page cannot turn an iPhone's screen, and with the lock on in Control Centre the browser stays
+upright however the phone is held. So there is no "turn your phone" card that could trap anybody:
+on a touch device whose viewport is upright the page turns **its own stage** — picture, tags, buttons,
+options, guide, results — a quarter turn with CSS (`body.turned`), so a phone held sideways reads
+normally. A pill "Turn your phone sideways" shows for the first 3 seconds only. A viewport that really
+is landscape, and any desktop browser, are left exactly as they were.
+
+- **Which way:** by default `rotate(90deg)`, right for a phone turned **anticlockwise: its top (camera,
+  notch) on the left, its bottom on the right**. If everything is upside down, **⋯ → "Screen upside
+  down? Flip it"** turns it the other way (`rotate(-90deg)`), remembered in
+  `localStorage['runplay.camera.turn']`. The tilt sensor is used to choose only where the browser
+  gives it without a permission box (not iPhone; the page never asks for motion permission).
+- **Safe areas** follow the stage: at 90 the notch inset becomes the stage's left inset and the home
+  bar its right (`stageInsets` in `ui-logic.js`, mirrored in `camera.css`).
+- **The camera frame.** With the screen locked upright the phone is expected to keep delivering an
+  upright-for-the-screen, tall frame (for example 720x1280) even when held sideways, so the room lies
+  on its side inside the frame. Rule (`frameTurn`): on a turned stage a **tall** frame is turned back
+  by the stage's turn — the `<video>` is counter-rotated inside the stage, and each frame is drawn
+  turned into an off-screen canvas for the pose detector (it is much worse at people lying sideways).
+  That upright canvas is "the picture": landmarks, tags, costumes, the crop and out-of-view hints and
+  taps all use it. A **wide** frame on a turned stage is taken to be upright already and simply turns
+  with the stage. Which of the two an iPhone really delivers can only be seen on the phone
+  (⋯ → Advanced shows "screen turned 90°, frame turned back / frame as it comes").
+- **Maths** (all pure, in `ui-logic.js`, tested for landscape viewport / locked 90 / locked 270 /
+  desktop): `screenToStage`, `stageToScreen`, `stageRect`, `frameToPicture`, `pictureToFrame`,
+  `frameMatrix`, `tapToPicture`. At 90: stage (x, y) = screen (y, vw − x); picture (x, y) = frame (y, 1 − x).
+  At 270: stage (x, y) = screen (vh − y, x); picture (x, y) = frame (1 − y, x).
+- **Recording:** when the frame had to be turned back, the upright canvas is recorded instead of the
+  raw stream, so the saved video plays the right way up (the details file says `frameTurnedBack` and
+  `savedUpright`). If the browser cannot record a canvas the raw, sideways stream is saved and the
+  details file says so.
+- Turning the phone or flipping changes the shape of the picture; the page notices, forgets the
+  remembered positions and asks for the players again.
+
+### Tapping
+
+- Taps are taken from pointer (touch) events, so they act at once; the click that follows is ignored.
+- A tap counts for a person anywhere in their box plus 18 px; between two people the nearer wins.
+- Everybody in view already tagged but players still missing: the hint says "Can't see Zayn yet — step
+  into view" instead of "Tap Zayn".
+- Tapping somebody who is already tagged while another player is next offers "Aisha → change to Zayn?".
+- After 8 seconds with some players tagged and others missing, a small **"Start with 1"** appears under
+  GO; it does the same as "Start without tagging".
+
+### Safari's address bar
+
+A page cannot hide it on an iPhone and there is no full-screen call there. The layout uses the
+dynamic viewport height, so nothing sits behind the bar. Where the browser does allow full screen for
+a page (Android, iPad, desktop touch screens) it is requested on the "Got it" and GO taps.
 
 ### The picture is cropped to fill the screen
 

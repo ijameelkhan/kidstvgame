@@ -49,6 +49,8 @@
     var i;
     for (i = 0; i < s.names.length; i++) { if (s.unsure && s.unsure[i]) { return say('Tap ' + s.names[i] + ' to confirm', 'warn'); } }
     i = tapTarget(s.tagged || [], s.selected);
+    // everybody the camera can see already has a name: there is nobody left to tap
+    if (i !== -1 && s.names[i] && s.freePeople === 0) { return say('Can’t see ' + s.names[i] + ' yet — step into view'); }
     if (i !== -1 && s.names[i]) { return say('Tap ' + s.names[i]); }
     return say('');
   }
@@ -100,7 +102,110 @@
     return bits.join(' · ');
   }
 
-  var api = { GUIDE_KEY: GUIDE_KEY, GUIDE_CARDS: GUIDE_CARDS, guideNeeded: guideNeeded, rotateNeeded: rotateNeeded, nextUntagged: nextUntagged,
+
+  // ---------- a phone whose screen will not turn (Portrait Orientation Lock) ----------
+  // The browser's viewport stays upright, so the page turns its own "stage" (everything: picture, tags, buttons)
+  // by 90 degrees with CSS. Three spaces, all in CSS pixels or fractions:
+  //   screen  - the viewport as the browser sees it (vw x vh, origin top-left)
+  //   stage   - the landscape layout the parent reads (vh x vw when turned)
+  //   picture - the camera picture with people upright, in 0..1 (what the detector, tags and costumes use)
+  //   frame   - the camera frame as delivered, in 0..1
+  // turn 0: no turning (landscape viewport, or a desktop). turn 90: CSS rotate(90deg), for a phone turned
+  // anticlockwise (its top on the LEFT, its bottom / Home end on the right). turn 270: the other way.
+  function stageTurn(vw, vh, handheld, flipped) { return (handheld && vh > vw) ? (flipped ? 270 : 90) : 0; }
+  function stageSize(vw, vh, turn) { return turn ? { w: vh, h: vw } : { w: vw, h: vh }; }
+  function screenToStage(px, py, vw, vh, turn) {
+    if (turn === 90) { return { x: py, y: vw - px }; }
+    if (turn === 270) { return { x: vh - py, y: px }; }
+    return { x: px, y: py };
+  }
+  function stageToScreen(sx, sy, vw, vh, turn) {
+    if (turn === 90) { return { x: vw - sy, y: sx }; }
+    if (turn === 270) { return { x: sy, y: vh - sx }; }
+    return { x: sx, y: sy };
+  }
+  // A box measured on the screen (getBoundingClientRect) -> the same box in stage pixels.
+  function stageRect(r, vw, vh, turn) {
+    var a = screenToStage(r.left, r.top, vw, vh, turn), b = screenToStage(r.right, r.bottom, vw, vh, turn);
+    var left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+    return { left: left, top: top, width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+  }
+  // The safe-area inset on each side of the STAGE, from the screen's insets { top, right, bottom, left }.
+  function stageInsets(i, turn) {
+    if (turn === 90) { return { top: i.right, right: i.bottom, bottom: i.left, left: i.top }; }
+    if (turn === 270) { return { top: i.left, right: i.top, bottom: i.right, left: i.bottom }; }
+    return { top: i.top, right: i.right, bottom: i.bottom, left: i.left };
+  }
+  // With the screen locked upright the phone keeps delivering an upright-for-the-screen (tall) frame even when it is
+  // held sideways, so the world lies on its side in the frame: the frame must be turned back by the stage's turn.
+  // A wide frame on a turned stage is taken to be upright already (see README: only a real iPhone can confirm).
+  function frameTurn(turn, frameW, frameH) { return (turn && frameH > frameW) ? turn : 0; }
+  function pictureSize(frameW, frameH, ft) { return ft ? { w: frameH, h: frameW } : { w: frameW, h: frameH }; }
+  function frameToPicture(fx, fy, ft) {
+    if (ft === 90) { return { x: fy, y: 1 - fx }; }
+    if (ft === 270) { return { x: 1 - fy, y: fx }; }
+    return { x: fx, y: fy };
+  }
+  function pictureToFrame(ux, uy, ft) {
+    if (ft === 90) { return { x: 1 - uy, y: ux }; }
+    if (ft === 270) { return { x: uy, y: 1 - ux }; }
+    return { x: ux, y: uy };
+  }
+  // Canvas transform [a, b, c, d, e, f] that draws a frameW x frameH frame into the upright picture canvas.
+  function frameMatrix(frameW, frameH, ft) {
+    if (ft === 90) { return [0, -1, 1, 0, 0, frameW]; }
+    if (ft === 270) { return [0, 1, -1, 0, frameH, 0]; }
+    return [1, 0, 0, 1, 0, 0];
+  }
+  // CSS rotation of the <video> inside the stage so the same picture shows (the mirror, if any, is applied after it).
+  function videoRotation(ft) { return ft === 90 ? -90 : (ft === 270 ? 90 : 0); }
+  // A tap on the screen -> { x, y } in overlay CSS pixels (stage space, relative to the overlay's box) and
+  // { px, py } in picture fractions (un-mirrored), { fx, fy } in frame fractions.
+  //   box: the overlay's getBoundingClientRect(); mirrored: the preview is shown mirrored.
+  function tapToPicture(clientX, clientY, vw, vh, turn, box, mirrored, ft) {
+    var r = stageRect(box, vw, vh, turn), s = screenToStage(clientX, clientY, vw, vh, turn);
+    var x = s.x - r.left, y = s.y - r.top;
+    var px = r.width > 0 ? x / r.width : 0, py = r.height > 0 ? y / r.height : 0;
+    if (mirrored) { px = 1 - px; }
+    var f = pictureToFrame(px, py, ft || 0);
+    return { x: x, y: y, px: px, py: py, fx: f.x, fy: f.y };
+  }
+  // Which person a tap means: boxes are { left, top, right, bottom }; every box is grown by pad; of the boxes
+  // that then hold the point the one whose centre is nearest wins. -1 when the tap is on nobody.
+  function pickPerson(x, y, boxes, pad) {
+    var best = -1, bestD = Infinity, i, b, cx, cy, d;
+    pad = pad || 0;
+    for (i = 0; i < boxes.length; i++) {
+      b = boxes[i];
+      if (x < b.left - pad || x > b.right + pad || y < b.top - pad || y > b.bottom + pad) { continue; }
+      cx = (b.left + b.right) / 2; cy = (b.top + b.bottom) / 2;
+      d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+  // Which way round a sideways phone is, from the tilt sensor where the browser gives it without asking
+  // (gamma is negative with the right edge up = turned anticlockwise). 0 = cannot tell.
+  function turnFromGamma(gamma) {
+    if (typeof gamma !== 'number' || isNaN(gamma)) { return 0; }
+    if (gamma <= -50) { return 90; }
+    if (gamma >= 50) { return 270; }
+    return 0;
+  }
+  // The small button under GO once some players have been waited for long enough: "Start with 1".
+  var START_WITH_AFTER_MS = 8000;
+  function startWithLabel(tagged, total, waitedMs) {
+    return (tagged > 0 && tagged < total && waitedMs >= START_WITH_AFTER_MS) ? 'Start with ' + tagged : '';
+  }
+
+  // The TV's count of moves the camera really saw, for the results card.
+  function cheersText(n) { n = Math.max(0, Math.round(Number(n) || 0)); return n === 0 ? 'no moves seen' : n + (n === 1 ? ' real move' : ' real moves'); }
+
+  var api = { cheersText: cheersText, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
+    stageInsets: stageInsets, frameTurn: frameTurn, pictureSize: pictureSize, frameToPicture: frameToPicture, pictureToFrame: pictureToFrame,
+    frameMatrix: frameMatrix, videoRotation: videoRotation, tapToPicture: tapToPicture, pickPerson: pickPerson, turnFromGamma: turnFromGamma,
+    startWithLabel: startWithLabel, START_WITH_AFTER_MS: START_WITH_AFTER_MS,
+    GUIDE_KEY: GUIDE_KEY, GUIDE_CARDS: GUIDE_CARDS, guideNeeded: guideNeeded, rotateNeeded: rotateNeeded, nextUntagged: nextUntagged,
     tapTarget: tapTarget, setupHint: setupHint, runHint: runHint, clock: clock, coverWindow: coverWindow, outOfView: outOfView, realMoves: realMoves };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; }
   else { root.RunPlayCameraUi = api; }

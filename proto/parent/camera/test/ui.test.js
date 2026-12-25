@@ -82,5 +82,116 @@ check('same shape: everything', near(w.x0, 0) && near(w.y0, 0) && near(w.x1, 1) 
 w = U.coverWindow(0, 0, 844, 390);
 check('no video yet: everything, no division by zero', w.x0 === 0 && w.y1 === 1);
 
+console.log('The hint when nobody is left to tap');
+check('one person in view, already tagged: "Can’t see Omar yet"', hint({ peopleSeen: 1, tagged: [true, false], freePeople: 0 }).text === 'Can’t see Omar yet — step into view');
+check('a second, untagged person in view: "Tap Omar"', hint({ tagged: [true, false], freePeople: 1 }).text === 'Tap Omar');
+check('count not given (automatic players): unchanged wording', hint({ tagged: [true, false] }).text === 'Tap Omar');
+check('everybody tagged: still nothing', hint({ tagged: [true, true], freePeople: 0 }).text === '');
+check('"Start with 1" only after 8 s with someone tagged and someone missing',
+  U.startWithLabel(1, 2, 7999) === '' && U.startWithLabel(1, 2, 8000) === 'Start with 1' && U.startWithLabel(0, 2, 99999) === '' &&
+  U.startWithLabel(2, 2, 99999) === '' && U.startWithLabel(2, 3, 9000) === 'Start with 2');
+
+console.log('Turning the stage when the screen will not turn');
+const VW = 390, VH = 844;
+const same = (p, x, y) => near(p.x, x) && near(p.y, y);
+check('viewport landscape on a phone: no turn', U.stageTurn(844, 390, true, false) === 0 && U.stageTurn(844, 390, true, true) === 0);
+check('portrait-locked phone: 90 by default, 270 when flipped', U.stageTurn(VW, VH, true, false) === 90 && U.stageTurn(VW, VH, true, true) === 270);
+check('desktop, even in a tall window: never', U.stageTurn(600, 900, false, false) === 0 && U.stageTurn(600, 900, false, true) === 0);
+let st = U.stageSize(VW, VH, 90);
+check('turned stage is the viewport on its side', st.w === 844 && st.h === 390 && U.stageSize(844, 390, 0).w === 844 && U.stageSize(VW, VH, 270).w === 844);
+check('turn 0: screen and stage are the same', same(U.screenToStage(10, 20, 844, 390, 0), 10, 20) && same(U.stageToScreen(10, 20, 844, 390, 0), 10, 20));
+// turn 90 = CSS translateX(vw) rotate(90deg): the stage's top-left lands on the screen's top-right
+check('turn 90: stage top-left is the screen top-right', same(U.stageToScreen(0, 0, VW, VH, 90), 390, 0));
+check('turn 90: stage top-right is the screen bottom-right', same(U.stageToScreen(844, 0, VW, VH, 90), 390, 844));
+check('turn 90: stage bottom-left is the screen top-left', same(U.stageToScreen(0, 390, VW, VH, 90), 0, 0));
+check('turn 270: stage top-left is the screen bottom-left', same(U.stageToScreen(0, 0, VW, VH, 270), 0, 844));
+check('turn 270: stage top-right is the screen top-left', same(U.stageToScreen(844, 0, VW, VH, 270), 0, 0));
+check('turn 270: stage bottom-left is the screen bottom-right', same(U.stageToScreen(0, 390, VW, VH, 270), 390, 844));
+let rt = true;
+for (const turn of [0, 90, 270]) {
+  const vw = turn ? VW : 844, vh = turn ? VH : 390;
+  for (const [x, y] of [[0, 0], [37, 211], [389, 389], [120, 5]]) {
+    const s2 = U.screenToStage(x, y, vw, vh, turn), back = U.stageToScreen(s2.x, s2.y, vw, vh, turn), sz = U.stageSize(vw, vh, turn);
+    if (!same(back, x, y) || s2.x < 0 || s2.y < 0 || s2.x > sz.w || s2.y > sz.h) { rt = false; }
+  }
+}
+check('screen -> stage -> screen comes back, and stays inside the stage, for every turn', rt);
+let r = U.stageRect({ left: 0, top: 0, right: 390, bottom: 844 }, VW, VH, 90);
+check('the whole screen is the whole stage (turn 90)', r.left === 0 && r.top === 0 && r.width === 844 && r.height === 390, r);
+r = U.stageRect({ left: 100, top: 200, right: 300, bottom: 700 }, VW, VH, 90);
+check('a box on the screen in stage pixels (turn 90)', r.left === 200 && r.top === 90 && r.width === 500 && r.height === 200, r);
+r = U.stageRect({ left: 100, top: 200, right: 300, bottom: 700 }, VW, VH, 270);
+check('a box on the screen in stage pixels (turn 270)', r.left === 144 && r.top === 100 && r.width === 500 && r.height === 200, r);
+const notch = { top: 59, right: 0, bottom: 34, left: 0 };
+let ins = U.stageInsets(notch, 90);
+check('turn 90: the notch is on the stage\'s left, the home bar on its right', ins.left === 59 && ins.right === 34 && ins.top === 0 && ins.bottom === 0, ins);
+ins = U.stageInsets(notch, 270);
+check('turn 270: the notch is on the stage\'s right, the home bar on its left', ins.right === 59 && ins.left === 34 && ins.top === 0 && ins.bottom === 0, ins);
+check('turn 0: insets unchanged', U.stageInsets(notch, 0).top === 59);
+
+console.log('The camera frame on a turned stage');
+check('landscape viewport: frame used as it comes', U.frameTurn(0, 1280, 720) === 0 && U.frameTurn(0, 720, 1280) === 0);
+check('portrait-locked, tall frame: turned back by the stage turn', U.frameTurn(90, 720, 1280) === 90 && U.frameTurn(270, 720, 1280) === 270);
+check('portrait-locked, wide frame: taken as upright already', U.frameTurn(90, 1280, 720) === 0);
+check('desktop (turn 0) with a tall webcam: untouched', U.frameTurn(U.stageTurn(600, 900, false, false), 480, 640) === 0);
+let ps = U.pictureSize(720, 1280, 90);
+check('upright picture of a tall frame is wide', ps.w === 1280 && ps.h === 720 && U.pictureSize(720, 1280, 0).w === 720);
+// The frame is fixed to the screen. Follow a point: frame fraction -> screen (frame covering the screen) -> stage fraction.
+let agree = true;
+for (const turn of [90, 270]) {
+  for (const [fx, fy] of [[0, 0], [1, 0], [0.25, 0.8], [0.9, 0.1]]) {
+    const s2 = U.screenToStage(fx * VW, fy * VH, VW, VH, turn), p = U.frameToPicture(fx, fy, turn);
+    if (!near(p.x, s2.x / 844) || !near(p.y, s2.y / 390)) { agree = false; }
+    const f = U.pictureToFrame(p.x, p.y, turn);
+    if (!near(f.x, fx) || !near(f.y, fy)) { agree = false; }
+  }
+}
+check('frame -> picture is exactly what the turned stage shows of a screen-fixed frame, and inverts', agree);
+check('turn 90: the frame\'s top-right corner is the picture\'s top-left', same(U.frameToPicture(1, 0, 90), 0, 0) && same(U.frameToPicture(0, 0, 90), 0, 1));
+check('turn 270: the frame\'s bottom-left corner is the picture\'s top-left', same(U.frameToPicture(0, 1, 270), 0, 0) && same(U.frameToPicture(0, 0, 270), 1, 0));
+// a person lying along the frame's x axis (head towards frame-right) stands upright in the picture at turn 90
+let head = U.frameToPicture(0.8, 0.5, 90), feet = U.frameToPicture(0.2, 0.5, 90);
+check('turn 90: head towards frame-right ends up above the feet', near(head.x, feet.x) && head.y < feet.y, { head, feet });
+head = U.frameToPicture(0.2, 0.5, 270); feet = U.frameToPicture(0.8, 0.5, 270);
+check('turn 270: head towards frame-left ends up above the feet', near(head.x, feet.x) && head.y < feet.y, { head, feet });
+let mok = true;
+for (const ft of [0, 90, 270]) {
+  const FW = 720, FH = 1280, m = U.frameMatrix(FW, FH, ft), size = U.pictureSize(FW, FH, ft);
+  for (const [x, y] of [[0, 0], [FW, 0], [100, 900], [FW, FH]]) {
+    const cx = m[0] * x + m[2] * y + m[4], cy = m[1] * x + m[3] * y + m[5], p = U.frameToPicture(x / FW, y / FH, ft);
+    if (!near(cx, p.x * size.w) || !near(cy, p.y * size.h) || cx < 0 || cy < 0 || cx > size.w || cy > size.h) { mok = false; }
+  }
+}
+check('the canvas matrix draws the frame exactly where frameToPicture says, inside the canvas', mok);
+check('video rotation undoes the stage turn', U.videoRotation(90) === -90 && U.videoRotation(270) === 90 && U.videoRotation(0) === 0);
+
+console.log('Taps');
+const full = { left: 0, top: 0, right: 390, bottom: 844 };
+let t = U.tapToPicture(700, 100, 844, 390, 0, { left: 0, top: 0, right: 844, bottom: 390 }, false, 0);
+check('landscape viewport: straight through', near(t.x, 700) && near(t.y, 100) && near(t.px, 700 / 844) && near(t.fx, 700 / 844) && near(t.fy, 100 / 390), t);
+t = U.tapToPicture(700, 100, 844, 390, 0, { left: 0, top: 0, right: 844, bottom: 390 }, true, 0);
+check('landscape viewport, mirrored preview: picture x flips, overlay x does not', near(t.x, 700) && near(t.px, 1 - 700 / 844), t);
+t = U.tapToPicture(290, 200, VW, VH, 90, full, false, 90);
+check('portrait-locked 90: tap lands at stage (200,100)', near(t.x, 200) && near(t.y, 100) && near(t.px, 200 / 844) && near(t.py, 100 / 390), t);
+check('portrait-locked 90: and at the frame point under the finger', near(t.fx, 290 / 390) && near(t.fy, 200 / 844), t);
+t = U.tapToPicture(290, 200, VW, VH, 270, full, false, 270);
+check('portrait-locked 270: tap lands at stage (644,290), frame point under the finger', near(t.x, 644) && near(t.y, 290) && near(t.fx, 290 / 390) && near(t.fy, 200 / 844), t);
+t = U.tapToPicture(500, 300, 1200, 800, U.stageTurn(1200, 800, false, false), { left: 100, top: 50, right: 740, bottom: 530 }, false, 0);
+check('desktop: relative to the overlay box', near(t.x, 400) && near(t.y, 250) && near(t.px, 400 / 640) && near(t.py, 250 / 480), t);
+// the cover-cropped overlay is bigger than the screen: 4:3 picture on the turned stage, 844 wide -> 633 high, centred
+const big = { left: (390 - 633) / 2, top: 0, right: (390 + 633) / 2, bottom: 844 };
+t = U.tapToPicture(195, 422, VW, VH, 90, big, false, 0);
+check('portrait-locked, cropped overlay: the screen centre is the picture centre', near(t.px, 0.5) && near(t.py, 0.5), t);
+const boxes = [{ left: 100, top: 80, right: 220, bottom: 330 }, { left: 260, top: 60, right: 420, bottom: 340 }];
+check('tap inside one box', U.pickPerson(150, 200, boxes, 0) === 0 && U.pickPerson(400, 200, boxes, 0) === 1);
+check('tap just outside a box still counts (padding)', U.pickPerson(90, 200, boxes, 18) === 0 && U.pickPerson(90, 200, boxes, 0) === -1);
+check('tap between two padded boxes: the nearer person', U.pickPerson(236, 200, boxes, 24) === 0 && U.pickPerson(248, 200, boxes, 24) === 1);
+check('overlapping boxes: nearest centre wins', U.pickPerson(210, 200, [{ left: 100, top: 80, right: 300, bottom: 330 }, { left: 180, top: 80, right: 380, bottom: 330 }], 0) === 0);
+check('tap on nobody', U.pickPerson(700, 200, boxes, 18) === -1 && U.pickPerson(10, 10, [], 18) === -1);
+check('tilt sensor: right edge up is 90, left edge up is 270, upright or missing is unknown',
+  U.turnFromGamma(-80) === 90 && U.turnFromGamma(75) === 270 && U.turnFromGamma(5) === 0 && U.turnFromGamma(null) === 0);
+
+check('results: the TV\'s count of real moves', U.cheersText(9) === '9 real moves' && U.cheersText(1) === '1 real move' && U.cheersText(0) === 'no moves seen' && U.cheersText(undefined) === 'no moves seen');
+
 console.log('\n' + pass + ' of ' + (pass + fail) + ' checks passed');
 process.exit(fail ? 1 : 0);

@@ -907,6 +907,40 @@ var RunPlayDetect = (function () {
       return fresh;
     }
 
+    // Call often with the current run clock, BEFORE advance(). Returns the called moves that have just been seen being
+    // done, as soon as they are seen (the verdict itself still waits for the window to close):
+    //   [{ eventIndex, playerId, name, move, moveT }], at most once per player per call-out.
+    // Never for trick call-outs (staying still is right there), never for sideways moves in side view, never while the
+    // tracker is unsure who the person is. A duck waits JUMP_CANCELS_DUCK_MS first, in case it was the wind-up for a jump.
+    var cheered = {};
+    function cheers(tRun) {
+      var out = [];
+      for (var i = next; i < events.length; i++) {
+        var ev = events[i];
+        if (ev.t > tRun) { break; }
+        if (ev.type !== 'move' || ev.trick) { continue; }
+        if (sideView && (ev.move === 'left' || ev.move === 'right')) { continue; }
+        var w = windowOf(ev);
+        if (tRun < w.from || tRun > w.to) { continue; }
+        var ps = scoredPlayers(ev);
+        for (var k = 0; k < ps.length; k++) {
+          var p = ps[k], key = i + ':' + p.id;
+          if (cheered[key]) { continue; }
+          var s = seen[p.id], last = s.length ? s[s.length - 1] : null;
+          if (!last || last.u) { continue; }
+          var d = dets[p.id], hold = ev.move === 'duck' ? T.JUMP_CANCELS_DUCK_MS : 0;
+          for (var j = 0; j < d.length; j++) {
+            if (d[j].move === ev.move && d[j].t >= w.from && d[j].t <= w.to && tRun - d[j].t >= hold) {
+              cheered[key] = true;
+              out.push({ eventIndex: i, playerId: p.id, name: p.name, move: ev.move, moveT: Math.round(d[j].t) });
+              break;
+            }
+          }
+        }
+      }
+      return out;
+    }
+
     // Joined a run that is already going: forget events whose window has closed, without verdicts.
     function skipTo(tRun) {
       while (next < events.length && windowOf(events[next]).to <= tRun) { next++; }
@@ -927,6 +961,7 @@ var RunPlayDetect = (function () {
       notePresence: notePresence,
       advance: advance,
       skipTo: skipTo,
+      cheers: cheers,
       upcoming: upcoming,
       results: results,
       tally: tally,

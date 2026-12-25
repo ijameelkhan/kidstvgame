@@ -79,7 +79,7 @@
     testLine: $('test-line'), log: $('log'), costumes: $('costumes'),
     cam: $('cam'), rBack: $('r-back'), rFlip: $('r-flip'), rMore: $('r-more'), rRec: $('r-rec'), rPill: $('r-pill'), rPlayers: $('r-players'),
     rGo: $('r-go'), rCtl: $('r-ctl'), rPause: $('r-pause'), rStop: $('r-stop'), rResults: $('r-results'), rResultsTitle: $('r-results-title'),
-    rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rRotate: $('r-rotate'),
+    rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rSwap: $('r-swap'), rGoSome: $('r-go-some'), sFlip: $('s-flip'),
     rSheet: $('r-sheet'), sFront: $('s-front'), sBack: $('s-back'), sSide: $('s-side'), sCostumes: $('s-costumes'), sRecord: $('s-record'),
     sPractice: $('s-practice'), sAnyway: $('s-anyway'), sGuide: $('s-guide'), sSaveVideo: $('s-save-video'), sSaveJson: $('s-save-json'),
     sAdvanced: $('s-advanced'), sAdvBody: $('s-adv-body'), sDebug: $('s-debug'), sFile: $('s-file'), sInfo: $('s-info'),
@@ -167,6 +167,12 @@
       if (!out || !out.delivered) { throw new Error('TV is not connected'); }
       state.judgesSent++;
     }).catch((e) => addLog('info', 'Could not tell the TV about ' + result.name + ': ' + e.message));
+  }
+
+  // The camera SAW a called move being done: the TV celebrates it at once (CONTRACT.md, `cheer`).
+  function sendCheer(c) {
+    state.cheersSent = (state.cheersSent || 0) + 1;
+    post('tv', { type: 'cheer', playerId: c.playerId, move: c.move }).catch(() => { /* a missed cheer is not worth a message */ });
   }
 
   function connect() {
@@ -438,7 +444,15 @@
     try {
       const opts = { videoBitsPerSecond: REC_BITS_PER_SECOND };
       if (rec.mime) { opts.mimeType = rec.mime; }
-      recorder = new window.MediaRecorder(state.stream, opts);        // the camera stream itself: no skeleton, not mirrored
+      // The camera stream itself: no skeleton, not mirrored. When the frame arrives on its side (screen locked upright)
+      // the upright copy made for the detector is recorded instead, so the saved video plays the right way up.
+      rec.turned = geo.ft; rec.upright = true;
+      let source = state.stream;
+      if (geo.ft) {
+        const c = uprightFrame();
+        if (c.captureStream) { source = c.captureStream(CAMERA_FPS); } else { rec.upright = false; }
+      }
+      recorder = new window.MediaRecorder(source, opts);
     } catch (e) { rec.error = 'Could not start recording: ' + (e && e.message ? e.message : e); noteError('Recording', e); renderRec(); return; }
     rec.recorder = recorder; rec.chunks = []; rec.bytes = 0; rec.error = ''; rec.stopReason = '';
     rec.startedBy = by; rec.recId = cleanId(state.status && state.status.recId);
@@ -480,9 +494,11 @@
       recordingStoppedAtMs: stoppedWall,
       durationMs: stoppedWall - rec.startedWall,
       startedBy: rec.startedBy, stopReason: rec.stopReason,
-      video: { width: settings.width || el.video.videoWidth, height: settings.height || el.video.videoHeight, frameRate: settings.frameRate || null,
+      video: { width: rec.turned && rec.upright !== false ? geo.picW : (settings.width || el.video.videoWidth), height: rec.turned && rec.upright !== false ? geo.picH : (settings.height || el.video.videoHeight), frameRate: settings.frameRate || null,
         facingMode: settings.facingMode || state.facing, bitsPerSecond: REC_BITS_PER_SECOND,
-        note: 'Raw camera frames: not mirrored, no skeleton or tags.' + (state.view === 'side' ? '' : ' Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.') },
+        frameTurnedBack: rec.turned || 0, savedUpright: rec.upright !== false,
+        note: (rec.turned ? (rec.upright !== false ? 'The phone\'s screen was locked upright: frames were turned ' + rec.turned + '° back before saving. ' : 'The phone\'s screen was locked upright and this browser could not record the turned copy: THIS VIDEO IS ON ITS SIDE. ') : '') +
+          'Raw camera frames: not mirrored, no skeleton or tags.' + (state.view === 'side' ? '' : ' Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.') },
       recipe: state.recipe ? { id: state.recipe.id, title: state.recipe.title, durationMs: state.recipe.durationMs, source: state.recipeSource } : null,
       players: state.players.map((p, i) => ({ slot: i, id: p.id, name: p.name })),
       cameraPosition: ({ back: 'behind players', side: 'at the side', front: 'in front of players' })[state.view],
@@ -760,13 +776,15 @@
 
   function onStageTap(e) {
     if (e.target.closest && e.target.closest('.chooser')) { return; }
-    const rect = el.overlay.getBoundingClientRect();
-    const x = e.clientX - rect.left, y = e.clientY - rect.top;
-    const hits = peopleOnScreen().filter((p) => x >= p.css.left && x <= p.css.right && y >= p.css.top && y <= p.css.bottom);
-    if (!hits.length) { closeChooser(); return; }
-    hits.sort((a, b) => (a.css.right - a.css.left) * (a.css.bottom - a.css.top) - (b.css.right - b.css.left) * (b.css.bottom - b.css.top));
-    const hit = hits[0];
-    if (remote.on) { remoteTap(hit); return; }           // full-screen camera: hint-led tagging, no pop-up
+    const tap = tapPoint(e), x = tap.x, y = tap.y;
+    const people = peopleOnScreen();
+    // the whole of somebody's box plus a margin counts; between two people the nearer one wins
+    const at = Ui.pickPerson(x, y, people.map((p) => p.css), remote.on ? TAP_PAD_PX : 0);
+    state.lastTap = { x: Math.round(x), y: Math.round(y), hit: at === -1 ? null : people[at].trackId, via: e.type };
+    if (remote.on) { hideSwap(); }
+    if (at === -1) { closeChooser(); return; }
+    const hit = people[at];
+    if (remote.on) { remoteTap(hit, e); return; }        // full-screen camera: hint-led tagging
     const person = hit.slot !== null ? state.lastFrame.frame.people.find((p) => p.slot === hit.slot && !p.calibrating || p.slot === hit.slot && p.trackId === hit.trackId) : null;
     if (person && person.unsure) {                       // "unsure — tap to confirm"
       state.tracker.confirm(hit.slot);
@@ -866,20 +884,21 @@
 
     const now = performance.now();
     let result;
-    try { result = state.landmarker.detectForVideo(v, now); state.lastTs = now; }
+    updateGeometry();
+    try { result = state.landmarker.detectForVideo(geo.ft ? uprightFrame() : v, now); state.lastTs = now; }
     catch (e) { noteError('Pose detection', e); return; }
     const poses = (result && result.landmarks) || [];
     const took = performance.now() - now;
 
     // The phone was turned (or the camera changed): the picture has a new shape, so positions learnt before mean nothing now.
-    const size = v.videoWidth + 'x' + v.videoHeight;
+    const size = geo.picW + 'x' + geo.picH + (geo.ft ? ' (frame turned ' + geo.ft + ')' : '');
     if (state.videoSize && state.videoSize !== size) {
       state.anchors = {};
       logAssign('camera picture changed size', { from: state.videoSize, to: size });
       beginAssignment(state.tracker.mode() === 'manual' ? 'manual' : 'auto');
     }
     state.videoSize = size;
-    state.tracker.setAspect(v.videoWidth / v.videoHeight);
+    state.tracker.setAspect(geo.picW / geo.picH);
     const frame = state.tracker.update(now, poses);
     state.lastFrame = { poses: poses, frame: frame, at: now };
 
@@ -912,6 +931,12 @@
     // Runs on a timer as well as per frame, so verdicts still come out if the camera stalls.
     const rt = runClock();
     if (!state.scorer || state.mismatch || rt === null) { return; }
+    // a called move seen being done is cheered straight away; the verdict below still waits for the window to close
+    for (const c of state.scorer.cheers(rt)) {
+      const sent = !state.dryRun;
+      if (sent) { sendCheer(c); }
+      if (rec.log) { rec.log.verdicts.push({ wallMs: Date.now(), decidedAtRunMs: Math.round(rt), eventIndex: c.eventIndex, playerId: c.playerId, name: c.name, cheer: c.move, moveRunMs: c.moveT, sentToTv: sent }); }
+    }
     for (const r of state.scorer.advance(rt)) {
       const word = r.trick ? 'trick ' + MOVE_WORD[r.expected] : MOVE_WORD[r.expected];
       const label = r.outcome === 'done' ? '✓ ' : (r.outcome === 'missed' ? '✗ ' : '? ');
@@ -926,11 +951,81 @@
     }
   }
 
+  // ---------- which way up everything is ----------
+  // A phone with Portrait Orientation Lock never turns its screen, so opened from the remote the page turns its own
+  // stage instead (CSS, body.turned). All the maths is in ui-logic.js (stageTurn, frameTurn, tapToPicture ...).
+  //   geo.turn: 0 / 90 / 270, how far the stage is turned on the screen.
+  //   geo.ft:   0 / 90 / 270, how far the camera frame must be turned back so people stand upright in the "picture".
+  //   geo.picW x geo.picH: the upright picture. The detector, the overlay, tags, costumes and taps all work in it.
+  const TURN_KEY = 'runplay.camera.turn';                    // '90' | '270', once the parent has used "Flip it"
+  const TURN_HINT_MS = 3000;
+  const TAP_PAD_PX = 18;                                     // a tap this far outside somebody's box still means them
+  const geo = { turn: 0, ft: 0, picW: 0, picH: 0, canvas: null, ctx: null, flipped: false, chosen: false, turnedAt: 0 };
+  try { const t = window.localStorage.getItem(TURN_KEY); if (t === '90' || t === '270') { geo.flipped = t === '270'; geo.chosen = true; } } catch (e) { /* default */ }
+  function stageBox() { return Ui.stageSize(window.innerWidth, window.innerHeight, geo.turn); }
+  function updateGeometry() {
+    const v = el.video;
+    const turn = remote.on ? Ui.stageTurn(window.innerWidth, window.innerHeight, isHandheld(), geo.flipped) : 0;
+    const ft = Ui.frameTurn(turn, v.videoWidth, v.videoHeight);
+    const pic = Ui.pictureSize(v.videoWidth, v.videoHeight, ft);
+    if (turn !== geo.turn) {
+      if (turn && !geo.turn) { geo.turnedAt = performance.now(); window.setTimeout(renderRemote, TURN_HINT_MS + 100); }
+      document.body.classList.toggle('turned', turn !== 0);
+      document.body.classList.toggle('flip', turn === 270);
+    }
+    if (ft !== geo.ft) { v.classList.toggle('ft90', ft === 90); v.classList.toggle('ft270', ft === 270); }
+    geo.turn = turn; geo.ft = ft; geo.picW = pic.w; geo.picH = pic.h;
+  }
+  // The camera frame turned upright, for the detector (it is far worse at people lying on their side) and the recorder.
+  function uprightFrame() {
+    const v = el.video;
+    if (!geo.canvas) { geo.canvas = document.createElement('canvas'); geo.ctx = geo.canvas.getContext('2d', { alpha: false }); }
+    if (geo.canvas.width !== geo.picW || geo.canvas.height !== geo.picH) { geo.canvas.width = geo.picW; geo.canvas.height = geo.picH; }
+    const m = Ui.frameMatrix(v.videoWidth, v.videoHeight, geo.ft);
+    geo.ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    geo.ctx.drawImage(v, 0, 0, v.videoWidth, v.videoHeight);
+    return geo.canvas;
+  }
+  // Where a tap landed: overlay CSS pixels (x, y) whichever way the stage is turned.
+  function tapPoint(e) {
+    return Ui.tapToPicture(e.clientX, e.clientY, window.innerWidth, window.innerHeight, geo.turn, el.overlay.getBoundingClientRect(), state.mirrored, geo.ft);
+  }
+  function setFlipped(on) {
+    geo.flipped = on; geo.chosen = true;
+    try { window.localStorage.setItem(TURN_KEY, on ? '270' : '90'); } catch (e) { /* this visit only */ }
+    renderRemote();
+  }
+  // Where the browser gives the tilt without asking (not iPhone: there it needs a permission box, so we never ask),
+  // use it to pick the way round until the parent has chosen with "Flip it".
+  if (REMOTE && window.DeviceOrientationEvent && typeof window.DeviceOrientationEvent.requestPermission !== 'function') {
+    window.addEventListener('deviceorientation', (e) => {
+      if (geo.chosen || !geo.turn) { return; }
+      const t = Ui.turnFromGamma(e.gamma);
+      if (t && (t === 270) !== geo.flipped) { geo.flipped = t === 270; renderRemote(); }
+    });
+  }
+  // The address bar cannot be hidden on an iPhone. Where a page may go full screen (Android, iPad), do it on a real tap.
+  function lockLandscape() {
+    try {
+      const p = window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock('landscape');
+      if (p && p.catch) { p.catch(() => {}); }
+    } catch (e) { /* not supported */ }
+  }
+  function tryFullscreen() {
+    try {
+      const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+      if (!f || !isHandheld() || document.fullscreenElement || document.webkitFullscreenElement) { return; }
+      const p = f.call(d);
+      if (p && p.then) { p.then(lockLandscape, () => {}); }
+    } catch (e) { /* stays in the browser */ }
+  }
+
   // ---------- drawing ----------
   function resizeOverlay() {
-    const v = el.video;
-    const ratio = v.videoWidth + ' / ' + v.videoHeight;
-    if (el.stage.style.aspectRatio !== ratio) { el.stage.style.aspectRatio = ratio; el.stage.style.setProperty('--ar', String(v.videoWidth / v.videoHeight)); }
+    updateGeometry();
+    if (!geo.picW) { return; }
+    const ratio = geo.picW + ' / ' + geo.picH;
+    if (el.stage.style.aspectRatio !== ratio) { el.stage.style.aspectRatio = ratio; el.stage.style.setProperty('--ar', String(geo.picW / geo.picH)); }
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(el.overlay.clientWidth * dpr), h = Math.round(el.overlay.clientHeight * dpr);
     if (el.overlay.width !== w || el.overlay.height !== h) { el.overlay.width = w; el.overlay.height = h; }
@@ -1315,11 +1410,9 @@
     if (!remote.on) { return false; }
     document.body.classList.add('remote');
     el.cam.hidden = false;
-    // Sideways if the browser lets a page ask (iPhone Safari does not; the "turn your phone" card covers that).
-    try {
-      const p = window.screen.orientation && window.screen.orientation.lock && window.screen.orientation.lock('landscape');
-      if (p && p.catch) { p.catch(() => {}); }
-    } catch (e) { /* not supported */ }
+    // Sideways if the browser lets a page ask (iPhone Safari does not: there the page turns its own stage instead).
+    lockLandscape();
+    updateGeometry();
     const got = readPendingRun();
     if (got.run) { enterSetup(got.run, false); }
     else if (got.why === 'old') { remote.msg = 'That run was set up more than 10 minutes ago. Go back to the remote and send it again.'; remote.msgUntil = Infinity; }
@@ -1348,6 +1441,7 @@
     remote.guide = -1;
     el.rGuide.hidden = true;
     try { window.localStorage.setItem(Ui.GUIDE_KEY, '1'); } catch (e) { /* private mode: it will show again */ }
+    tryFullscreen();
     if (!state.stream) { startCamera(); }
   }
 
@@ -1388,8 +1482,8 @@
     }
   }
   // A tap on a person in the picture (hint-led: "Tap Aisha", then tap her).
-  function remoteTap(hit) {
-    if (remote.phase === 'results' || remote.phase === 'none' || !el.rRotate.hidden) { return; }
+  function remoteTap(hit, e) {
+    if (remote.phase === 'results' || remote.phase === 'none') { return; }
     const lf = state.lastFrame;
     const person = (hit.slot !== null && hit.slot !== undefined) ? lf.frame.people.find((p) => p.slot === hit.slot) : null;
     if (person && person.unsure) {
@@ -1400,11 +1494,37 @@
     }
     const manual = state.tracker.mode() === 'manual';
     if (!manual && remote.phase !== 'setup') { return; }                      // automatic players during a run: leave them be
-    if (manual && hit.slot !== null && hit.slot !== undefined) { return; }    // already somebody: untag from their chip
     const target = Ui.tapTarget(manual ? taggedFlags() : state.players.map(() => false), remote.pick);
+    if (manual && hit.slot !== null && hit.slot !== undefined) {
+      // already somebody. With another player waiting, offer to make this person that player instead.
+      if (remote.phase === 'setup' && target !== -1 && target !== hit.slot) { showSwap(hit, target, e); }
+      return;
+    }
     if (target === -1) { return; }
     remote.pick = null;
     assignPerson(hit.trackId, target);
+    renderRemote();
+  }
+  // "Aisha → change to Zayn?": a small button by the finger, gone after a few seconds or on the next tap.
+  function showSwap(hit, target, e) {
+    const vw = window.innerWidth, vh = window.innerHeight, box = stageBox();
+    const s = Ui.screenToStage(e.clientX, e.clientY, vw, vh, geo.turn);
+    remote.swap = { trackId: hit.trackId, from: hit.slot, to: target };
+    el.rSwap.textContent = playerFor(hit.slot).name + ' → change to ' + playerFor(target).name + '?';
+    el.rSwap.style.left = Math.max(130, Math.min(box.w - 130, s.x)) + 'px';
+    el.rSwap.style.top = Math.max(70, Math.min(box.h - 70, s.y - 64)) + 'px';
+    el.rSwap.hidden = false;
+    window.clearTimeout(remote.swapTimer);
+    remote.swapTimer = window.setTimeout(hideSwap, 5000);
+  }
+  function hideSwap() { remote.swap = null; if (el.rSwap) { el.rSwap.hidden = true; } window.clearTimeout(remote.swapTimer); }
+  function doSwap() {
+    const sw = remote.swap;
+    hideSwap();
+    if (!sw || remote.phase !== 'setup') { return; }
+    remote.pick = null;
+    assignPerson(sw.trackId, sw.to);
+    logAssign('changed by tap', { trackId: sw.trackId, from: playerFor(sw.from).name, to: playerFor(sw.to).name });
     renderRemote();
   }
   // A tap on a chip: a tagged chip is untagged; an untagged one becomes "next".
@@ -1428,10 +1548,15 @@
     if (!run || remote.sending || remote.phase !== 'setup') { return; }
     if (!anyway && !allTagged()) { el.rPill.classList.remove('pulse'); void el.rPill.offsetWidth; el.rPill.classList.add('pulse'); return; }
     if (anyway) { fillUntagged(); }
+    hideSwap();
+    tryFullscreen();
     remote.sending = true; remote.msg = '';
     renderRemote();
     // Exactly the message parent/app.js sends for "Send to TV".
-    post('tv', { type: 'run', recipe: run.recipe, record: run.record === true }).then((out) => {
+    // ... plus `camera: true` when the camera really scores (not "Practice only"), so the TV celebrates real moves.
+    const runMsg = { type: 'run', recipe: run.recipe, record: run.record === true };
+    if (!state.dryRun) { runMsg.camera = true; }
+    post('tv', runMsg).then((out) => {
       remote.sending = false;
       if (!out || !out.delivered) { remoteSay('TV is not connected — open the TV page first'); renderRemote(); return; }
       clearPendingRun();
@@ -1492,7 +1617,9 @@
   // ----- what the parent can actually see (the picture is cropped to cover the screen) -----
   function seenWindow() {
     const v = el.video;
-    return remote.on ? Ui.coverWindow(v.videoWidth, v.videoHeight, window.innerWidth, window.innerHeight) : { x0: 0, y0: 0, x1: 1, y1: 1 };
+    if (!remote.on) { return { x0: 0, y0: 0, x1: 1, y1: 1 }; }
+    const box = stageBox();
+    return Ui.coverWindow(geo.picW || v.videoWidth, geo.picH || v.videoHeight, box.w, box.h);
   }
   // Framing trouble worth one yellow line: somebody too close, or a tagged player partly outside the visible picture.
   function framingTrouble() {
@@ -1520,6 +1647,7 @@
   }
   function renderRemote() {
     if (!remote.on) { return; }
+    resizeOverlay();
     const st = state.status, phase = remote.phase, recipe = state.recipe;
     const now = performance.now();
     if (remote.msg && now > remote.msgUntil) { remote.msg = ''; }
@@ -1536,7 +1664,8 @@
       hint = Ui.setupHint({ error: remote.msg, noRun: phase === 'none', sending: remote.sending, cameraOn: !!state.stream || remote.guide !== -1,
         modelReady: state.modelState === 'ready', peopleSeen: state.lastFrame ? state.lastFrame.frame.tracks.length : 0,
         tooClose: trouble.tooClose, closeName: trouble.closeName, outName: trouble.outName,
-        names: state.players.map((p) => p.name), tagged: manual ? tagged : tagged.map(() => false), unsure: unsure, selected: remote.pick });
+        names: state.players.map((p) => p.name), tagged: manual ? tagged : tagged.map(() => false), unsure: unsure, selected: remote.pick,
+        freePeople: manual && state.lastFrame ? state.lastFrame.frame.tracks.filter((t) => t.slot === null || t.slot === undefined).length : undefined });
       if (state.modelState !== 'ready' && state.modelState !== 'loading') { hint = { text: 'The pose model did not load', kind: 'bad' }; }
     } else if (running) {
       const rt = runClock();
@@ -1550,8 +1679,8 @@
       hint = Ui.runHint({ error: remote.msg, state: phase === 'starting' ? 'starting' : (st ? st.state : 'ready'), leftMs: (st ? Number(st.durationMs) || 0 : 0) - t,
         move: move, unsureName: ui === -1 ? '' : state.players[ui].name, tooClose: false, closeName: trouble.closeName, outName: trouble.outName });
     }
-    const rotate = Ui.rotateNeeded(window.innerWidth, window.innerHeight, isHandheld());
-    if (rotate || remote.guide !== -1) { hint = { text: '', kind: 'info' }; }      // those cards are the one thing to read
+    if (remote.guide !== -1) { hint = { text: '', kind: 'info' }; }                // the guide is the one thing to read
+    else if (geo.turn && now - geo.turnedAt < TURN_HINT_MS && hint.kind !== 'bad' && phase !== 'results') { hint = { text: 'Turn your phone sideways', kind: 'info' }; }
     el.rPill.hidden = !hint.text;
     if (hint.text) {
       if (el.rPill.textContent !== hint.text) { el.rPill.textContent = hint.text; }
@@ -1564,6 +1693,16 @@
     el.rFlip.hidden = !setup;
     el.rGo.hidden = !(setup || phase === 'none');
     el.rGo.setAttribute('aria-disabled', String(!(setup && allTagged() && !remote.sending)));
+    // some players tagged, the rest not turning up: after a while offer to start with those who are here
+    const tc = manual ? tagged.filter(Boolean).length : 0;
+    const waiting = setup && !remote.sending && tc > 0 && tc < state.players.length;
+    if (!waiting) { remote.waitSince = 0; }
+    else if (!remote.waitSince || remote.waitCount !== tc) { remote.waitSince = now; remote.waitCount = tc; }
+    const some = waiting ? Ui.startWithLabel(tc, state.players.length, now - remote.waitSince) : '';
+    el.rGoSome.hidden = !some;
+    if (some && el.rGoSome.textContent !== some) { el.rGoSome.textContent = some; }
+    el.cam.classList.toggle('some', !!some);
+    if (!setup && remote.swap) { hideSwap(); }
     el.rCtl.hidden = phase !== 'running';
     if (phase === 'running' && st) {
       el.rPause.textContent = st.state === 'paused' ? '▶' : '⏸';
@@ -1606,7 +1745,8 @@
         const avatar = rp ? (AVATAR_ICONS[rp.avatar] ? rp.avatar : (rp.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
         const real = slot >= 0 && state.scorer ? Ui.realMoves(state.scorer.results, id) : '';
         return { icon: AVATAR_ICONS[avatar], color: (rp && typeof rp.color === 'string') ? rp.color : '#6C4DF6', name: sc.name || (rp && rp.name) || id,
-          text: '⭐ ' + (Number(sc.stars) || 0) + (slot >= 0 ? ' · ' + (real || 'no moves seen') : '') };
+          // the TV's own count of real moves when it sends one (`cheers`), else what this page saw
+          text: '⭐ ' + (Number(sc.stars) || 0) + (typeof sc.cheers === 'number' ? ' · ' + Ui.cheersText(sc.cheers) : (slot >= 0 ? ' · ' + (real || 'no moves seen') : '')) };
       });
       const rsig = JSON.stringify(rows) + remote.stopped + !!rec.last;
       if (rsig !== remote.resSig) {
@@ -1624,8 +1764,6 @@
       }
     } else { remote.resSig = ''; }
 
-    el.rRotate.hidden = !rotate;
-    el.cam.classList.toggle('turn', rotate);
     if (!el.rSheet.hidden) { renderSheet(); }
   }
 
@@ -1639,11 +1777,13 @@
     el.sPractice.checked = state.dryRun;
     el.sDebug.checked = state.debug;
     el.sAnyway.hidden = remote.phase !== 'setup';
+    el.sFlip.hidden = !geo.turn;
     el.sSaveVideo.hidden = !rec.last; el.sSaveJson.hidden = !rec.last;
     if (!el.sAdvBody.hidden) {
       const v = el.video;
       el.sInfo.textContent = 'Detector: MediaPipe pose (lite), ' + (state.delegate || '…') + ' · ' + state.stats.fps.toFixed(0) + ' frames a second · ' +
         state.stats.poses + ' of up to ' + NUM_POSES + ' people · camera ' + v.videoWidth + '×' + v.videoHeight +
+        (geo.turn ? ' · screen turned ' + geo.turn + '°' + (geo.ft ? ', frame turned back' : ', frame as it comes') : '') +
         (rec.supported ? '' : ' · this browser cannot record video') + '. The picture never leaves this phone.';
     }
   }
@@ -1654,7 +1794,18 @@
   el.viewBack.addEventListener('click', () => setView('back'));
   el.viewSide.addEventListener('click', () => setView('side'));
   el.btnPick.addEventListener('click', () => { beginAssignment('manual'); });
-  el.overlay.addEventListener('click', onStageTap);
+  // A tap is taken from the pointer (touch) events so it works at once on a phone; the click that follows is dropped.
+  let tapDown = null, tapHandledAt = -1e9;
+  el.overlay.addEventListener('pointerdown', (e) => { tapDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId }; });
+  el.overlay.addEventListener('pointercancel', () => { tapDown = null; });
+  el.overlay.addEventListener('pointerup', (e) => {
+    const d = tapDown;
+    tapDown = null;
+    if (!d || d.id !== e.pointerId || performance.now() - d.t > 700 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 14) { return; }
+    tapHandledAt = performance.now();
+    onStageTap(e);
+  });
+  el.overlay.addEventListener('click', (e) => { if (performance.now() - tapHandledAt > 800) { onStageTap(e); } });
   el.fileInput.addEventListener('change', () => { if (el.fileInput.files[0]) { analyseFile(el.fileInput.files[0]); } });
   el.btnFileStop.addEventListener('click', () => { if (state.analysis) { state.analysis.stop = true; } });
   el.btnFileCamera.addEventListener('click', backToCamera);
@@ -1694,6 +1845,9 @@
   el.rPill.addEventListener('click', () => { if (!state.stream && remote.guide === -1) { startCamera(); } });
   el.rPill.addEventListener('animationend', () => el.rPill.classList.remove('pulse'));
   el.rGo.addEventListener('click', () => pressGo(false));
+  el.rGoSome.addEventListener('click', () => pressGo(true));
+  el.rSwap.addEventListener('click', doSwap);
+  el.sFlip.addEventListener('click', () => { setFlipped(!geo.flipped); });
   el.rPause.addEventListener('click', () => {
     const s = state.status && state.status.state;
     if (s === 'playing') { remoteControl('pause'); } else if (s === 'paused') { remoteControl('resume'); }
@@ -1720,10 +1874,11 @@
   el.sFile.addEventListener('change', () => { if (el.sFile.files[0]) { openSheet(false); analyseFile(el.sFile.files[0]); } });
   el.gNext.addEventListener('click', () => guideStep(1));
   let guideX = null;
-  el.rGuide.addEventListener('touchstart', (e) => { guideX = e.touches[0].clientX; }, { passive: true });
+  const stageX = (t) => Ui.screenToStage(t.clientX, t.clientY, window.innerWidth, window.innerHeight, geo.turn).x;   // "sideways" as the parent sees it
+  el.rGuide.addEventListener('touchstart', (e) => { guideX = stageX(e.touches[0]); }, { passive: true });
   el.rGuide.addEventListener('touchend', (e) => {
     if (guideX === null) { return; }
-    const dx = e.changedTouches[0].clientX - guideX;
+    const dx = stageX(e.changedTouches[0]) - guideX;
     guideX = null;
     if (dx < -40) { guideStep(1); } else if (dx > 40) { guideStep(-1); }
   }, { passive: true });
@@ -1750,6 +1905,8 @@
 
   // For checking the page from a script or the console; read only.
   window.runplayCamera = {
+    // for tests with a pretend TV: as if the camera had just seen this player do this move
+    pretendMove(playerId, move) { const rt = runClock(); if (state.scorer && rt !== null) { state.scorer.noteDetection(playerId, rt, move); settleVerdicts(); } return rt; },
     thresholds: T,
     snapshot: () => ({
       model: state.modelState, modelError: state.modelError, delegate: state.delegate, camera: !!state.stream,
@@ -1762,7 +1919,8 @@
       onScreen: peopleOnScreen().map((p) => ({ trackId: p.trackId, slot: p.slot, css: p.css, framing: p.framing })),
       drawMs: Math.round(state.stats.drawMs * 100) / 100, costumes: state.costumes,
       remote: { on: remote.on, phase: remote.phase, pending: !!remote.pending, msg: remote.msg, started: remote.started, goEnabled: el.rGo.getAttribute('aria-disabled') === 'false',
-        tagged: taggedCount(), hint: el.rPill.hidden ? '' : el.rPill.textContent, hintKind: el.rPill.className, guide: remote.guide, rotate: !el.rRotate.hidden,
+        tagged: taggedCount(), hint: el.rPill.hidden ? '' : el.rPill.textContent, hintKind: el.rPill.className, guide: remote.guide, turn: geo.turn, frameTurn: geo.ft, picture: geo.picW + 'x' + geo.picH, lastTap: state.lastTap || null,
+        swap: el.rSwap.hidden ? '' : el.rSwap.textContent, goSome: el.rGoSome.hidden ? '' : el.rGoSome.textContent, fullscreen: !!document.fullscreenElement,
         chips: Array.from(el.rPlayers.children).map((c) => c.className.replace('pchip', '').trim() + '|' + c.textContent), window: seenWindow() },
       framingLine: el.framing.textContent, prompt: el.prompt.hidden ? '' : el.prompt.textContent, assignLog: state.assignLog.slice(-30),
       calibration: state.lastFrame ? state.lastFrame.frame.calibration : null,

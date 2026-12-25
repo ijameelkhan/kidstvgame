@@ -438,6 +438,49 @@ check('the window opens at call-out + REACTION_FLOOR_MS and closes at hitT + WIN
 check('verdicts carry timing relative to hitT (p1 +300 ms, p2 -3000 ms)', sc.results[0].deltaMs === 300 && sc.results[1].deltaMs === -3000,
   [sc.results[0].deltaMs, sc.results[1].deltaMs]);
 check('no verdict says "too early" any more', sc.results.every(function (r4) { return r4.note !== 'too early'; }));
+// cheers: the same run again, asking for cheers before each advance()
+var csc = D.createScorer(recipe), cheersGot = [], cheerAt = {}, verdictOf = {};
+for (var ct = 0; ct <= 50000; ct += 50) {
+  csc.notePresence('p1', ct, true);
+  csc.notePresence('p2', ct, !(ct > 42000 && ct < 46000));
+  if (script[ct]) { csc.noteDetection(script[ct][0], ct, script[ct][1]); }
+  csc.cheers(ct).forEach(function (c) { cheersGot.push(c.eventIndex + ':' + c.playerId + ':' + c.move); cheerAt[c.eventIndex + ':' + c.playerId] = ct; });
+  csc.advance(ct).forEach(function (r3) { verdictOf[r3.eventIndex + ':' + r3.playerId] = r3; });
+}
+check('cheer: both players\' jumps on the first call-out, once each',
+  cheersGot.filter(function (c) { return c === '0:p1:jump'; }).length === 1 && cheersGot.filter(function (c) { return c === '0:p2:jump'; }).length === 1, cheersGot);
+check('cheer: sent the moment the move is seen, not when the window closes', cheerAt['0:p2'] === 5000 && cheerAt['0:p1'] === 8300, cheerAt);
+check('cheer: never on a trick call-out', cheersGot.every(function (c) { return recipe.events[Number(c.split(':')[0])].trick !== true; }) &&
+  recipe.events.some(function (e) { return e.trick; }), cheersGot);
+check('cheer: every cheer is for a move the final verdict also calls done, and no player is cheered twice for one call-out',
+  cheersGot.length > 0 && cheersGot.every(function (c) { var k = c.split(':'); var v = verdictOf[k[0] + ':' + k[1]]; return v && v.outcome === 'done' && !v.trick; }) &&
+  cheersGot.length === Object.keys(cheerAt).length, cheersGot);
+check('cheer: a move too soon after the call (not a reaction) or the wrong move gets none',
+  cheersGot.indexOf('1:p1:duck') === -1 && cheersGot.filter(function (c) { return c.indexOf('4:p2') === 0; }).length === 0, cheersGot);
+var doneCount = Object.keys(verdictOf).filter(function (k) { return verdictOf[k].outcome === 'done' && !verdictOf[k].trick; }).length;
+check('cheer: one for every real move that ends up done', cheersGot.length === doneCount, { cheers: cheersGot, done: doneCount });
+var duckSc = D.createScorer({ players: recipe.players, events: [{ type: 'move', t: 1000, hitT: 4000, move: 'duck', target: 'p1' }, { type: 'move', t: 9000, hitT: 12000, move: 'duck', target: 'p1' }] }), duckCheers = [];
+for (var dt2 = 0; dt2 <= 14000; dt2 += 50) {
+  duckSc.notePresence('p1', dt2, true, dt2 >= 9000);                 // unsure who this is during the second call-out
+  if (dt2 === 3000 || dt2 === 11000) { duckSc.noteDetection('p1', dt2, 'duck'); }
+  if (dt2 === 3200) { duckSc.noteDetection('p1', dt2, 'duck'); }     // seen again: still one cheer
+  duckSc.cheers(dt2).forEach(function (c) { duckCheers.push(c.eventIndex + '@' + dt2); });
+  duckSc.advance(dt2);
+}
+check('cheer: a duck waits 0.7 s (it may be the wind-up for a jump), and nothing while unsure who the person is', same(duckCheers, ['0@3700']), duckCheers);
+var windSc = D.createScorer({ players: recipe.players, events: [{ type: 'move', t: 1000, hitT: 4000, move: 'duck', target: 'p1' }] }), windCheers = [];
+for (var wt = 0; wt <= 6000; wt += 50) {
+  windSc.notePresence('p1', wt, true);
+  if (wt === 3000) { windSc.noteDetection('p1', wt, 'duck'); }
+  if (wt === 3400) { windSc.noteDetection('p1', wt, 'jump', 'duck'); }   // the duck was the wind-up for this jump
+  windSc.cheers(wt).forEach(function (c) { windCheers.push(c.move); });
+  windSc.advance(wt);
+}
+check('cheer: a duck that turns out to be the wind-up for a jump is not cheered', windCheers.length === 0, windCheers);
+var sideCheer = D.createScorer({ players: recipe.players, events: [{ type: 'move', t: 1000, hitT: 4000, move: 'left', target: 'p1' }] }, { sideView: true }), sideCheers = 0;
+for (var sct = 0; sct <= 6000; sct += 50) { sideCheer.notePresence('p1', sct, true); if (sct === 3500) { sideCheer.noteDetection('p1', sct, 'left'); } sideCheers += sideCheer.cheers(sct).length; sideCheer.advance(sct); }
+check('cheer: sideways moves are not cheered in side view', sideCheers === 0);
+
 var up = D.createScorer(recipe).upcoming(0);
 check('upcoming() names the first scored event', up && up.index === 0 && up.players.length === 2 && up.window.from === 4300 && up.window.to === 8900, up && up.window);
 

@@ -51,6 +51,8 @@
       <button type="button" class="hintpill" id="r-pill" hidden></button>
       <div class="pchips" id="r-players"></div>
       <button type="button" class="gobtn" id="r-go" aria-disabled="true">GO</button>
+      <button type="button" class="gosome" id="r-go-some" hidden></button>
+      <button type="button" class="swap" id="r-swap" hidden></button>
       <div class="cam-ctl" id="r-ctl" hidden>
         <button type="button" class="fab big" id="r-pause" aria-label="Pause">⏸</button>
         <button type="button" class="fab big stop" id="r-stop" aria-label="Stop the run">⏹</button>
@@ -79,6 +81,7 @@
           <label class="srow">Practice only (no score) <input type="checkbox" id="s-practice"><span class="sw" aria-hidden="true"></span></label>
           <button type="button" class="srow" id="s-anyway">Start without tagging <span>›</span></button>
           <button type="button" class="srow" id="s-guide">Show the guide again <span>›</span></button>
+          <button type="button" class="srow" id="s-flip" hidden>Screen upside down? Flip it <span>↻</span></button>
           <button type="button" class="srow" id="s-save-video" hidden>Save the last video <span>›</span></button>
           <button type="button" class="srow" id="s-save-json" hidden>Save its details file <span>›</span></button>
           <button type="button" class="srow muted" id="s-advanced" aria-expanded="false">Advanced <span>›</span></button>
@@ -89,7 +92,6 @@
           </div>
         </div>
       </div>
-      <div class="cam-dark rotate" id="r-rotate" hidden><div class="turn" aria-hidden="true">↻</div>Turn your phone sideways</div>
       <div class="cam-dark guide" id="r-guide" hidden>
         <div class="gcard" id="r-gcard">
           <div class="pic" id="g-pic"></div>

@@ -143,22 +143,42 @@ body.remote .top, body.remote .side, body.remote .privacy, body.remote .framing,
 body.remote .stage-wrap > .position, body.remote .stage-wrap > .buttons, body.remote .stage-wrap > .costumes,
 body.remote .prompt, body.remote .callout, body.remote .stage .rec { display: none !important; }
 body.remote .layout { display: block; padding: 0; }
-body.remote .stage-box { position: fixed; inset: 0; overflow: hidden; background: #000; }
+/* --vw x --vh is the STAGE: the screen, or the screen on its side when the phone will not turn it (body.turned). */
+body.remote { --vw: 100vw; --vh: 100vh; }
+@supports (height: 100dvh) { body.remote { --vh: 100dvh; } }
+body.remote.turned { --vw: 100vh; --vh: 100vw; }
+@supports (height: 100dvh) { body.remote.turned { --vw: 100dvh; } }
+body.remote .stage-box, body.remote .cam { position: fixed; left: 0; top: 0; width: var(--vw); height: var(--vh); transform-origin: 0 0; }
+body.remote .stage-box { overflow: hidden; background: #000; }
+/* turned 90: for a phone turned anticlockwise (its top on the left). .flip: the other way round. */
+body.remote.turned .stage-box, body.remote.turned .cam { transform: translateX(100vw) rotate(90deg); }
+body.remote.turned.flip .stage-box, body.remote.turned.flip .cam { transform: translateY(var(--vw)) rotate(-90deg); }
+body.remote .stage canvas { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* A frame that arrives on its side is turned back inside the stage (the mirror comes after the turn). */
+body.remote .stage video.ft90, body.remote .stage video.ft270 {
+  inset: auto; left: 50%; top: 50%; width: calc(100% / var(--ar)); height: calc(100% * var(--ar)); transform: translate(-50%, -50%) rotate(-90deg);
+}
+body.remote .stage video.ft270 { transform: translate(-50%, -50%) rotate(90deg); }
+body.remote .stage video.ft90.mirrored { transform: translate(-50%, -50%) scaleX(-1) rotate(-90deg); }
+body.remote .stage video.ft270.mirrored { transform: translate(-50%, -50%) scaleX(-1) rotate(90deg); }
 /* The stage keeps the camera's shape and is scaled to COVER the screen, so drawing and tapping still line up. */
 body.remote .stage {
   --ar: 1.7778; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: max(100vw, calc(100vh * var(--ar))); width: max(100vw, calc(100dvh * var(--ar)));
+  width: max(var(--vw), calc(var(--vh) * var(--ar)));
   max-height: none; border-radius: 0; margin: 0;
 }
-body.remote .cam { display: block; }
+body.remote .cam { display: block; z-index: 10; pointer-events: none; }
 .cam {
-  --sl: max(16px, env(safe-area-inset-left)); --sr: max(16px, env(safe-area-inset-right));
-  --st: max(14px, env(safe-area-inset-top)); --sb: max(14px, env(safe-area-inset-bottom));
+  /* safe-area insets of the stage's own sides */
+  --it: env(safe-area-inset-top, 0px); --ir: env(safe-area-inset-right, 0px); --ib: env(safe-area-inset-bottom, 0px); --il: env(safe-area-inset-left, 0px);
+  --sl: max(16px, var(--il)); --sr: max(16px, var(--ir)); --st: max(14px, var(--it)); --sb: max(14px, var(--ib));
   --glass: rgba(15, 15, 25, .55); --edge: rgba(255, 255, 255, .35); --night: #1E1B2E; color: #fff;
 }
-.cam > * { position: fixed; z-index: 10; }
+body.turned .cam { --it: env(safe-area-inset-right, 0px); --ir: env(safe-area-inset-bottom, 0px); --ib: env(safe-area-inset-left, 0px); --il: env(safe-area-inset-top, 0px); }
+body.turned.flip .cam { --it: env(safe-area-inset-left, 0px); --ir: env(safe-area-inset-top, 0px); --ib: env(safe-area-inset-right, 0px); --il: env(safe-area-inset-bottom, 0px); }
+.cam > * { position: absolute; z-index: 10; pointer-events: auto; }
 .cam button { font-family: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.cam-shade { inset: 0; z-index: 5 !important; pointer-events: none; background: linear-gradient(rgba(0,0,0,.28), rgba(0,0,0,0) 26%, rgba(0,0,0,0) 62%, rgba(0,0,0,.42)); }
+.cam .cam-shade { inset: 0; z-index: 5 !important; pointer-events: none; background: linear-gradient(rgba(0,0,0,.28), rgba(0,0,0,0) 26%, rgba(0,0,0,0) 62%, rgba(0,0,0,.42)); }
 .fab {
   width: 48px; height: 48px; border-radius: 50%; padding: 0; background: var(--glass); color: #fff; border: 1.5px solid var(--edge);
   font-size: 24px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
@@ -168,16 +188,17 @@ body.remote .cam { display: block; }
 .recmark { color: #fff; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .recmark::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: #E5484D; }
 .hintpill {
-  left: 50%; top: var(--st); transform: translateX(-50%); max-width: min(58vw, 520px); min-height: 44px; padding: 9px 20px; border-radius: 24px; border: 0;
+  left: 50%; top: var(--st); transform: translateX(-50%); max-width: min(calc(var(--vw) * .58), 520px); min-height: 44px; padding: 9px 20px; border-radius: 24px; border: 0;
   background: rgba(15, 15, 25, .62); color: #fff; font-size: 18px; font-weight: 600; text-align: center; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums; pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
+.cam .hintpill { pointer-events: none; }
 .hintpill.warn { background: #FFB400; color: var(--night); }
 .hintpill.bad { background: #E5484D; white-space: normal; }
-.hintpill.tappable { pointer-events: auto; }
+.cam .hintpill.tappable { pointer-events: auto; }
 .hintpill.pulse { animation: pulse .5s ease-out 2; }
 @keyframes pulse { 50% { transform: translateX(-50%) scale(1.12); } }
-.pchips { left: var(--sl); bottom: var(--sb); display: flex; flex-wrap: wrap-reverse; gap: 10px; max-width: calc(100vw - 170px - var(--sl) - var(--sr)); }
+.pchips { left: var(--sl); bottom: var(--sb); display: flex; flex-wrap: wrap-reverse; gap: 10px; max-width: calc(var(--vw) - 170px - var(--sl) - var(--sr)); }
 .pchip {
   display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 16px 4px 5px; border-radius: 28px;
   background: var(--glass); border: 1.5px solid var(--edge); color: #fff; font-size: 17px; font-weight: 600; opacity: .6; white-space: nowrap;
@@ -195,7 +216,7 @@ body.remote .cam { display: block; }
 .fab.big { width: 66px; height: 66px; font-size: 26px; }
 .fab.stop { background: #E5484D; border-color: #fff; }
 .cam-dark { inset: 0; z-index: 30 !important; background: rgba(10, 10, 20, .72); display: flex; align-items: center; justify-content: center; }
-.rcard, .gcard { width: min(92vw, 500px); max-height: calc(100vh - 20px); overflow: auto; background: #fff; color: var(--night); border-radius: 26px; padding: 20px 26px; text-align: center; }
+.rcard, .gcard { width: min(calc(var(--vw) * .92), 500px); max-height: calc(var(--vh) - 20px); overflow: auto; background: #fff; color: var(--night); border-radius: 26px; padding: 20px 26px; text-align: center; }
 .cam h3 { margin: 0 0 6px; font-size: 23px; text-transform: none; letter-spacing: 0; opacity: 1; }
 .rrow { display: flex; align-items: center; gap: 12px; padding: 7px 0; font-size: 19px; text-align: left; }
 .rrow em { font-style: normal; flex: none; width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 23px; }
@@ -210,12 +231,10 @@ body.remote .cam { display: block; }
 .dots i { width: 10px; height: 10px; border-radius: 50%; background: #d7d3e3; }
 .dots i.a { background: #6C4DF6; }
 .guide { z-index: 50 !important; }
-.rotate { z-index: 45 !important; flex-direction: column; font-weight: 700; font-size: 24px; text-align: center; }
-.rotate .turn { font-size: 76px; line-height: 1; margin-bottom: 12px; }
 .sheet-back { z-index: 40 !important; background: rgba(10, 10, 20, .45); justify-content: flex-end; align-items: stretch; }
 .sheet {
-  width: min(92vw, 320px); height: 100%; overflow: auto; background: #fff; color: var(--night); font-size: 16.5px;
-  padding: max(12px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 20px;
+  width: min(calc(var(--vw) * .92), 320px); height: 100%; overflow: auto; background: #fff; color: var(--night); font-size: 16.5px;
+  padding: max(12px, var(--it)) max(20px, var(--ir)) max(16px, var(--ib)) 20px;
 }
 .sheet h3 { font-size: 19px; margin: 0 0 4px; text-align: left; }
 .srow {
@@ -234,7 +253,15 @@ body.remote .cam { display: block; }
 .sseg button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .sinfo { margin: 8px 0 0; font-size: 12.5px; color: #8a86a0; line-height: 1.4; }
 
-/* phone held upright: only the "turn your phone" card and the way back */
-.cam.turn .pchips, .cam.turn .gobtn, .cam.turn .cam-tr, .cam.turn .cam-ctl { visibility: hidden; }
-.cam.turn .cam-tl { z-index: 46; }
+/* "Start with 1" under GO, once the other players have been waited for */
+.gosome {
+  right: var(--sr); bottom: var(--sb); width: 100px; min-height: 40px; padding: 0 4px; border-radius: 20px; border: 1.5px solid var(--edge);
+  background: var(--glass); color: #fff; font-size: 14px; font-weight: 700; white-space: nowrap;
+}
+.cam.some .gobtn { bottom: calc(var(--sb) + 48px); }
+/* "Aisha → change to Zayn?" by the finger */
+.swap {
+  z-index: 20 !important; transform: translateX(-50%); min-height: 46px; padding: 0 18px; border-radius: 23px; border: 2px solid #fff;
+  background: #6C4DF6; color: #fff; font-size: 16px; font-weight: 700; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+}
 .srow > span:first-child { white-space: nowrap; }
