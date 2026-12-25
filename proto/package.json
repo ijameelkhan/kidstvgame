@@ -1,0 +1,14 @@
+{
+  "name": "runplay-proto",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Throwaway RunPlay prototype: TV page + phone page + relay server (zero dependencies)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/recipe.test.js"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
