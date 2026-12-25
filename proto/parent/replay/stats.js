@@ -118,8 +118,9 @@
   // good < 150 ms, warn < 400 ms, bad beyond; 'failed' / 'silent' when no clip ever started.
   function latenessClass(ms) {
     if (typeof ms !== 'number' || isNaN(ms)) { return 'silent'; }
-    if (ms < 150) { return 'good'; }
-    if (ms < 400) { return 'warn'; }
+    var a = Math.abs(ms);                        // g7 starts clips early on purpose: early counts like late
+    if (a < 150) { return 'good'; }
+    if (a < 400) { return 'warn'; }
     return 'bad';
   }
 
@@ -129,35 +130,52 @@
     var recipe = (log && log.recipe) || {};
     var revs = recipe.events || [];
     var rows = [];
-    var cur = null;
-    for (var i = 0; i < evs.length; i++) {
-      var e = evs[i];
-      if (e.type === 'callout') {
-        var rev = revs[e.i] || {};
-        cur = {
-          i: e.i, t: e.t, tMs: e.tMs,
-          main: (rev.banner && rev.banner.main) || '', target: rev.target || '', kind: rev.type || '',
-          trick: !!rev.trick,
-          schedAt: round1(e.at - ((e.tMs || 0) - (e.t || 0))),   // when the run clock crossed t
-          calledAt: e.at,
-          startAt: null, lateMs: null, clips: [], expected: e.clips || 0,
-          started: 0, ended: 0, failed: 0, error: '', status: 'silent'
-        };
-        rows.push(cur);
-      } else if (cur && e.k === 'callout' && e.i === cur.i) {
-        if (e.type === 'clipStart') {
-          cur.started++;
-          cur.clips.push({ j: e.j, startAt: e.at, endAt: null });
-          if (cur.startAt === null) { cur.startAt = e.at; cur.lateMs = round1(e.at - cur.schedAt); }
-        } else if (e.type === 'clipEnd') {
-          cur.ended++;
-          for (var c = cur.clips.length - 1; c >= 0; c--) {
-            if (cur.clips[c].j === e.j && cur.clips[c].endAt === null) { cur.clips[c].endAt = e.at; break; }
-          }
-        } else if (e.type === 'clipFail' || e.type === 'clipTimeout') {
-          cur.failed++;
-          if (e.error) { cur.error = e.error; } else if (!cur.error) { cur.error = 'timed out'; }
+    var byI = {};
+    var i, e, cur;
+    // Since build g7 a clip is armed and started BEFORE its call-out's moment, so its events can
+    // come before the 'callout' event: collect the call-outs first, then attach clips by index.
+    for (i = 0; i < evs.length; i++) {
+      e = evs[i];
+      if (e.type !== 'callout') { continue; }
+      var rev = revs[e.i] || {};
+      cur = {
+        i: e.i, t: e.t, tMs: e.tMs,
+        main: (rev.banner && rev.banner.main) || '', target: rev.target || '', kind: rev.type || '',
+        trick: !!rev.trick,
+        schedAt: round1(e.at - ((e.tMs || 0) - (e.t || 0))),   // when the run clock crossed t
+        calledAt: e.at,
+        startAt: null, lateMs: null, clips: [], expected: e.clips || 0,
+        armedMs: null, leadMs: null, latMs: null, ready: null,   // g7: pre-arm and latency figures
+        started: 0, ended: 0, failed: 0, error: '', status: 'silent'
+      };
+      rows.push(cur);
+      byI[e.i] = cur;
+    }
+    for (i = 0; i < evs.length; i++) {
+      e = evs[i];
+      if (e.k !== 'callout') { continue; }
+      cur = byI[e.i];
+      if (!cur) { continue; }
+      if (e.type === 'clipStart') {
+        cur.started++;
+        cur.clips.push({ j: e.j, startAt: e.at, endAt: null });
+        if (cur.startAt === null) {
+          cur.startAt = e.at; cur.lateMs = round1(e.at - cur.schedAt);
+          if (typeof e.lat === 'number') { cur.latMs = e.lat; }
         }
+      } else if (e.type === 'clipEnd') {
+        cur.ended++;
+        for (var c = cur.clips.length - 1; c >= 0; c--) {
+          if (cur.clips[c].j === e.j && cur.clips[c].endAt === null) { cur.clips[c].endAt = e.at; break; }
+        }
+      } else if (e.type === 'clipFail' || e.type === 'clipTimeout') {
+        cur.failed++;
+        if (e.error) { cur.error = e.error; } else if (!cur.error) { cur.error = 'timed out'; }
+      } else if (e.type === 'clipArm' && !e.j && cur.armedMs === null) {
+        cur.armedMs = round1(cur.schedAt - e.at);              // loaded this long before its moment
+      } else if (e.type === 'clipPlayCall' && !e.j && cur.leadMs === null) {
+        cur.leadMs = round1(cur.schedAt - e.at);               // play() went out this early
+        cur.ready = e.ready === true;
       }
     }
     for (var r = 0; r < rows.length; r++) {

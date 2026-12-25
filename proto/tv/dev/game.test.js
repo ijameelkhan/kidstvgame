@@ -524,8 +524,10 @@ test('audioReport and status extras', function () {
   assert.deepStrictEqual(rep, {
     unlocked: true, started: 4, ended: 3, failed: 1, lastError: 'NotSupportedError: x',
     lastSrc: new Array(61).join('a'), warm: { total: 9, ok: 8, failed: 1, ms: 4321 },
-    build: G.AUDIO_BUILD, mode: 'shared', callouts: 5, unlockTries: 2
+    build: G.AUDIO_BUILD, mode: 'shared', callouts: 5, unlockTries: 2,
+    latency: 250, armedInTime: 0, fallbacks: 0
   });
+  assert.strictEqual(G.audioReport({ latency: 512.4, armedInTime: 7, fallbacks: 1 }, 0, false).latency, 512);
   assert.strictEqual(G.audioReport(a, 3500, true).warm.ms, 2500);          // still warming: elapsed so far
   var empty = G.audioReport({}, 0, false);
   assert.strictEqual(empty.unlocked, false);
@@ -535,6 +537,44 @@ test('audioReport and status extras', function () {
   assert.strictEqual(st.fullscreen, true);
   assert.strictEqual(st.state, 'idle');
   assert.ok(!('audio' in G.buildStatus('idle', null, 0, null)));
+});
+
+test('latency: running median of the last 7, starts at 250, clamped to 0..800', function () {
+  assert.strictEqual(G.medianLatency([]), 250);
+  var s = [];
+  assert.strictEqual(G.pushLatency(s, 500), 500);
+  assert.strictEqual(G.pushLatency(s, 600), 550);
+  assert.strictEqual(G.pushLatency(s, 2000), 600);             // one slow start does not drag it away
+  assert.strictEqual(G.pushLatency(s, 520), 560);
+  assert.strictEqual(G.pushLatency(s, -5), 560);               // junk ignored
+  assert.strictEqual(G.pushLatency(s, NaN), 560);
+  assert.strictEqual(G.pushLatency(s, 9000), 560);
+  assert.strictEqual(s.length, 4);
+  for (var i = 0; i < 10; i++) { G.pushLatency(s, 100); }
+  assert.strictEqual(s.length, 7);
+  assert.strictEqual(G.medianLatency(s), 100);
+  assert.strictEqual(G.medianLatency([1500, 1600, 1700]), 800);
+  assert.strictEqual(G.medianLatency([0, 0, 0]), 0);
+});
+
+test('isQuietMoment: not near a call-out, a pose / reveal start or a hitT', function () {
+  var r = { events: [
+    { t: 4000, hitT: 9500, type: 'move', move: 'duck' },        // duck pose starts 450 ms before hitT
+    { t: 11200, hitT: 15000, type: 'question' }                 // reveal 1200 ms before hitT
+  ] };
+  assert.strictEqual(G.isQuietMoment(r, 2500), true);
+  assert.strictEqual(G.isQuietMoment(r, 3900), false);
+  assert.strictEqual(G.isQuietMoment(r, 4100), false);
+  assert.strictEqual(G.isQuietMoment(r, 4200), true);
+  assert.strictEqual(G.isQuietMoment(r, 9050), false);          // pose start
+  assert.strictEqual(G.isQuietMoment(r, 9300), true);
+  assert.strictEqual(G.isQuietMoment(r, 9450), false);          // hitT
+  assert.strictEqual(G.isQuietMoment(r, 9700), true);
+  assert.strictEqual(G.isQuietMoment(r, 13800), false);         // answer reveal
+  assert.strictEqual(G.isQuietMoment(r, 14400), true);
+  assert.strictEqual(G.isQuietMoment(r, 15100), false);
+  assert.strictEqual(G.isQuietMoment(r, 20000), true);
+  assert.strictEqual(G.isQuietMoment(null, 0), true);
 });
 
 // ---------------------------------------------------------------- run log recorder

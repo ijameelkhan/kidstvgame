@@ -32,8 +32,15 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g6';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g7';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
+  var AUDIO_POOL = 3;          // pooled <audio> elements (countdown words overlap their arming)
+  var ARM_AHEAD_MS = 1500;     // set src + load() this long before a clip is due
+  var QUIET_MS = 150;          // never arm this close to a call-out, a pose start or a hitT
+  var LATENCY_START_MS = 250;  // assumed play() -> sound delay until it has been measured
+  var LATENCY_MAX_MS = 800;
+  var FIRST_WORD_WAIT_MS = 700; // the countdown waits at most this long for its first word to load
+  var LATENCY_KEEP = 7;        // running median over this many clips
   var PURPLE = '#6C4DF6';
 
   var WRONG_MOVE = { jump: 'duck', duck: 'jump', left: 'right', right: 'left' };
@@ -451,6 +458,45 @@
     return !!a && !!a.unlocked && a.mode === 'shared' && a.callouts >= 3 && a.started === 0 && a.failed > 0;
   }
 
+  // Running median of the last few play() -> 'playing' delays, clamped to 0..800 ms.
+  // Mutates `samples` (keeps the newest LATENCY_KEEP) and returns the new median.
+  function pushLatency(samples, ms) {
+    if (typeof ms === 'number' && ms >= 0 && ms < 5000) {
+      samples.push(ms);
+      while (samples.length > LATENCY_KEEP) { samples.shift(); }
+    }
+    return medianLatency(samples);
+  }
+
+  function medianLatency(samples) {
+    if (!samples || !samples.length) { return LATENCY_START_MS; }
+    var s = samples.slice().sort(function (a, b) { return a - b; });
+    var mid = s.length >> 1;
+    var m = s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    return clamp(m, 0, LATENCY_MAX_MS);
+  }
+
+  function poseLeadOf(ev) {
+    if (ev.type === 'question') { return REVEAL_LEAD_MS; }
+    var pt = POSE_TIMING[ev.move];
+    return pt ? pt.leadMs : POSE_LEAD_MS;
+  }
+
+  // False within 150 ms of a call-out (banner appears), a pose / reveal start or a hitT:
+  // the moments when the picture changes most. Audio is loaded outside them.
+  function isQuietMoment(recipe, tMs) {
+    var evs = recipeEvents(recipe);
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i];
+      if (e.t - QUIET_MS > tMs) { break; }
+      if (tMs > e.hitT + QUIET_MS) { continue; }
+      if (Math.abs(tMs - e.t) < QUIET_MS) { return false; }
+      if (Math.abs(tMs - e.hitT) < QUIET_MS) { return false; }
+      if (Math.abs(tMs - (e.hitT - poseLeadOf(e))) < QUIET_MS) { return false; }
+    }
+    return true;
+  }
+
   // The `audio` field of a status message.
   function audioReport(a, nowMs, warming) {
     var w = a.warm || {};
@@ -468,7 +514,10 @@
       build: AUDIO_BUILD,
       mode: a.mode || 'shared',
       callouts: a.callouts || 0,
-      unlockTries: a.unlockTries || 0
+      unlockTries: a.unlockTries || 0,
+      latency: Math.round(typeof a.latency === 'number' ? a.latency : LATENCY_START_MS),   // play() is called this early
+      armedInTime: a.armedInTime || 0,          // clips that were loaded before their moment
+      fallbacks: a.fallbacks || 0               // clips that had to be loaded at their moment
     };
   }
 
@@ -602,6 +651,9 @@
     describeError: describeError,
     shouldUseFresh: shouldUseFresh,
     audioReport: audioReport,
+    pushLatency: pushLatency,
+    medianLatency: medianLatency,
+    isQuietMoment: isQuietMoment,
     warmFraction: warmFraction,
     easeToward: easeToward,
     loadingShown: loadingShown,
@@ -697,7 +749,10 @@
   function sendStatus() {
     app.statusMs = 0;
     var extra = null;
-    try { extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen() }; } catch (e) { extra = null; }
+    try {
+      var q = renderQuality();
+      extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
+    } catch (e) { extra = null; }
     if (extra && app.recId) {
       extra.recId = app.recId;                   // lets a phone video be matched to the saved log
       if (app.recSaved !== null) { extra.recSaved = app.recSaved; }
@@ -738,6 +793,11 @@
     try { recEvent(rec, perfNow() - rec._t0, type, data); } catch (e) { /* logging never breaks the run */ }
   }
 
+  // The renderer's picture quality ({ scale, width, height, desync, opaque }), or null.
+  function renderQuality() {
+    try { return Render && typeof Render.quality === 'function' ? (Render.quality() || null) : null; } catch (e) { return null; }
+  }
+
   function beginRecording(recipe) {
     try {
       var c = badge.canvas || {};
@@ -752,6 +812,7 @@
         dpr: window.devicePixelRatio || 1,
         fullscreen: isFullscreen(),
         video: false,                            // the TV picture is not captured; see CONTRACT.md
+        quality: renderQuality(),
         recStartedAt: Date.now()
       });
       log._t0 = perfNow();
@@ -836,6 +897,15 @@
       if (msg.action === 'pause') { pauseRun(); }
       else if (msg.action === 'resume') { resumeRun(); }
       else if (msg.action === 'stop') { stopRun(); }
+    } else if (msg.type === 'quality') {
+      // picture quality from the Mac: the renderer saves it; a reload applies it
+      var changed = false;
+      try {
+        if (Render && typeof Render.setQuality === 'function') {
+          changed = !!Render.setQuality({ scale: msg.scale, desync: msg.desync, save: true });
+        }
+      } catch (eQ) { changed = false; noteError(eQ); }
+      if (changed) { try { window.location.reload(); } catch (eR) { /* ignore */ } }
     } else if (msg.type === 'reload') {
       window.location.reload();
     } else if (msg.type === 'judge') {
@@ -863,33 +933,43 @@
   }
 
   // ---------------------------------------------------------------- audio
-  // One shared <audio> element is started inside a key press and reused for every clip
-  // (some TV browsers only allow elements that were started inside a key press).
-  // "Unlocked" means a play() on it has really resolved (or 'playing' fired) - not just that
-  // a key was pressed. If the shared element never plays, mode flips to 'fresh' (new Audio per clip).
+  // A small pool of <audio> elements, each started inside a key press (some TV browsers only allow
+  // elements that were themselves started by the user). Clips are PRE-ARMED: about 1.5 s before a
+  // clip is due its src is set and loaded on an idle element, in a quiet moment; at the due time only
+  // play() is called, and it is called early by the measured start-up latency so the voice is heard
+  // on time. If a clip could not be armed in time it is armed and played at once (the old behaviour).
+  // "Unlocked" means a play() has really resolved (or 'playing' fired). If the pooled elements never
+  // play, mode flips to 'fresh' (a new Audio per clip).
   var audio = {
-    el: null,                 // the shared element
-    cur: null,                // element holding the current clip (shared, or a fresh one)
-    unlocked: false, keySeen: false,
-    queue: [], idx: 0, seq: 0,
-    active: false, paused: false, timer: null, preloadToken: 0, warmTimer: null,
-    clipKind: '', clipStarted: false,
+    slots: [],                // { n, el, unlocked, gen, state, clip, timer, resume, unlockAt }
+    plan: [],                 // cues being prepared / spoken: { seq, k, i, base, at, clips, armed, called, done, schedWall }
+    cueSeq: 0, nextCount: 0, nextCallout: 0,
+    unlocked: false, keySeen: false, paused: false,
+    preloadToken: 0, warmTimer: null, statusTimer: null,
     mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
-    lastError: '', lastSrc: '', unlockTries: 0, unlockAt: 0,
+    lastError: '', lastSrc: '', unlockTries: 0,
+    lat: [], latency: LATENCY_START_MS, armedInTime: 0, fallbacks: 0,
     warm: { total: 0, ok: 0, failed: 0, ms: 0 }, warmStart: 0,
-    runBase: { callouts: 0, started: 0, failed: 0 },
-    tagK: '', tagI: -1         // what the current clip belongs to: 'count' step or 'callout' event index
+    runBase: { callouts: 0, started: 0, failed: 0 }
   };
 
-  function audioEl() {
-    if (!audio.el && typeof Audio !== 'undefined') {
-      try { audio.el = new Audio(); audio.el.preload = 'auto'; } catch (e) { audio.el = null; }
+  function ensureSlots() {
+    if (audio.slots.length || typeof Audio === 'undefined') { return; }
+    for (var n = 0; n < AUDIO_POOL; n++) {
+      var el = null;
+      try { el = new Audio(); el.preload = 'auto'; } catch (e) { el = null; }
+      if (el) { audio.slots.push({ n: n, el: el, unlocked: false, gen: 0, state: 'idle', clip: null, timer: null, resume: false, unlockAt: 0 }); }
     }
-    return audio.el;
   }
 
   function statusSoon() {
     try { sendStatus(); } catch (e) { /* ignore */ }
+  }
+
+  // one status shortly after a burst of unlock results (three elements answer at once)
+  function statusLater() {
+    if (audio.statusTimer) { return; }
+    audio.statusTimer = setTimeout(function () { audio.statusTimer = null; statusSoon(); }, 30);
   }
 
   function setUnlocked(v) {
@@ -898,190 +978,374 @@
     statusSoon();                                // tell the phone / lead straight away
   }
 
-  function clearAudioTimer() {
-    if (audio.timer) { clearTimeout(audio.timer); audio.timer = null; }
+  function clearSlotTimer(slot) {
+    if (slot.timer) { clearTimeout(slot.timer); slot.timer = null; }
   }
 
-  function noteStarted(seq) {
-    if (seq !== audio.seq || audio.clipStarted) { return; }
-    audio.clipStarted = true;
-    if (audio.clipKind === 'say') {
-      audio.started++;
-      recNote('clipStart', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1, src: tail(audio.lastSrc, 40) });
+  // Frees a slot; callbacks still in flight for its old clip are ignored (gen changes).
+  function releaseSlot(slot, silence) {
+    slot.gen++;
+    clearSlotTimer(slot);
+    if (silence) { try { slot.el.pause(); } catch (e) { /* ignore */ } }
+    slot.clip = null;
+    slot.state = 'idle';
+    slot.resume = false;
+  }
+
+  function idleSlot() {
+    var pick = null;
+    for (var n = 0; n < audio.slots.length; n++) {
+      var s = audio.slots[n];
+      if (s.state !== 'idle') { continue; }
+      if (s.unlocked) { return s; }
+      if (!pick) { pick = s; }
     }
-    setUnlocked(true);
+    return pick;
   }
 
-  // Returns true when it was a real failure of the current clip (not a stale or aborted one).
-  function noteFailed(seq, err) {
-    if (seq !== audio.seq) { return false; }
-    var name = err && err.name ? String(err.name) : '';
-    if (name === 'AbortError') { return false; }  // we changed src or paused; not a failure
-    audio.lastError = describeError(err);
-    if (audio.clipKind === 'say') {
-      audio.failed++;
-      recNote('clipFail', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1, error: audio.lastError, src: tail(audio.lastSrc, 40) });
+  // A slot for a clip that must play right now: an idle one, else the one whose clip is oldest.
+  function slotNow() {
+    var s = idleSlot();
+    if (s) { return s; }
+    var oldest = null;
+    for (var n = 0; n < audio.slots.length; n++) {
+      var c = audio.slots[n];
+      if (c.clip && c.clip.kind === 'say' && (!oldest || c.clip.cue.seq < oldest.clip.cue.seq)) { oldest = c; }
     }
-    else { audio.unlockAt = 0; }                  // let the next key press retry at once
-    if (name === 'NotAllowedError') { setUnlocked(false); }
-    return true;
+    if (oldest) { releaseSlot(oldest, true); }
+    return oldest;
   }
 
-  // Points an element at a clip and wires its events. Does not call play().
-  function startClip(url, kind) {
-    clearAudioTimer();
-    audio.seq++;
-    var seq = audio.seq;
-    audio.clipKind = kind;
-    audio.clipStarted = false;
-    var el = null;
+  function clipNote(type, clip, extra) {
+    if (!rec || !clip || clip.kind !== 'say') { return; }
+    var d = extra || {};
+    d.k = clip.cue.k; d.i = clip.cue.i; d.j = clip.j;
+    recNote(type, d);
+  }
+
+  // Sets src + load() on a slot and wires its events. Does not call play().
+  function armSlot(slot, cue, j, kind, url, volume) {
+    slot.gen++;
+    var gen = slot.gen;
+    clearSlotTimer(slot);
     if (audio.mode === 'fresh' && kind === 'say') {
-      try { if (audio.cur) { audio.cur.pause(); } } catch (e0) { /* ignore */ }
-      try { el = new Audio(); } catch (e1) { el = null; }
-    } else {
-      el = audioEl();
+      try { slot.el.pause(); } catch (e0) { /* ignore */ }
+      try { slot.el = new Audio(); } catch (e1) { /* keep the pooled element */ }
     }
-    if (!el) { audio.cur = null; return null; }
-    audio.cur = el;
+    var el = slot.el;
+    var clip = { cue: cue, j: j, kind: kind, ready: false, armAt: perfNow(), callAt: 0, armedInTime: false, started: false };
+    slot.clip = clip;
+    slot.state = 'armed';
+    slot.resume = false;
+    el.oncanplaythrough = function () {
+      if (gen !== slot.gen || clip.ready) { return; }
+      clip.ready = true;
+      clipNote('clipReady', clip, { slot: slot.n, ms: Math.round(perfNow() - clip.armAt) });
+    };
+    el.onplaying = function () { onClipPlaying(slot, gen); };
     el.onended = function () {
-      if (seq !== audio.seq) { return; }
-      if (kind === 'say') {
-        audio.ended++;
-        recNote('clipEnd', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1 });
-      }
-      clipDone(seq);
+      if (gen !== slot.gen) { return; }
+      if (kind === 'say') { audio.ended++; clipNote('clipEnd', clip, null); }
+      releaseSlot(slot, false);
+      if (kind === 'say') { cueAdvance(cue, j); }
     };
     el.onerror = function () {
       var me = null;
       try { me = el.error; } catch (e2) { me = null; }
-      if (noteFailed(seq, me || 'media element error')) { clipDone(seq); }
+      onClipFailed(slot, gen, me || 'media element error');
     };
-    el.onplaying = function () {
-      if (kind === 'unlock') { setUnlocked(true); }
-      noteStarted(seq);
-    };
-    try { el.muted = false; el.volume = 1; el.preload = 'auto'; } catch (e3) { /* ignore */ }
+    try { el.muted = false; el.volume = volume; el.preload = 'auto'; } catch (e3) { /* ignore */ }
     el.src = url;
-    audio.lastSrc = tail(url, 60);
+    if (kind === 'say') { audio.lastSrc = tail(url, 60); }
     try { el.load(); } catch (e4) { /* ignore */ }
-    return el;
+    clipNote('clipArm', clip, { slot: slot.n, src: tail(url, 40) });
+    return clip;
   }
 
-  function playEl(el, seq) {
+  function armWatchdog(slot) {
+    var gen = slot.gen;
+    clearSlotTimer(slot);
+    slot.timer = setTimeout(function () {         // a stuck clip never blocks the next one
+      if (gen !== slot.gen) { return; }
+      var clip = slot.clip;
+      clipNote('clipTimeout', clip, null);
+      releaseSlot(slot, true);
+      if (clip && clip.kind === 'say') { cueAdvance(clip.cue, clip.j); }
+    }, 9000);
+  }
+
+  function callPlay(slot) {
+    var gen = slot.gen;
     try {
-      var p = el.play();
+      var p = slot.el.play();
       if (p && typeof p.then === 'function') {
-        p.then(function () { noteStarted(seq); }, function (err) {
-          if (noteFailed(seq, err) && !audio.paused) { clipDone(seq); }
-        });
+        p.then(function () { onClipPlaying(slot, gen); }, function (err) { onClipFailed(slot, gen, err); });
       }
     } catch (e) {
-      if (noteFailed(seq, e)) { clipDone(seq); }
+      onClipFailed(slot, gen, e);
     }
+    if (gen === slot.gen) { armWatchdog(slot); }
   }
 
-  function armWatchdog(seq) {
-    clearAudioTimer();
-    audio.timer = setTimeout(function () {
-      if (seq === audio.seq) { recNote('clipTimeout', { k: audio.tagK, i: audio.tagI, j: audio.idx - 1 }); }
-      clipDone(seq);
-    }, 9000);   // a stuck clip never blocks the next one
-  }
-
-  function clipDone(seq) {
-    if (seq !== audio.seq) { return; }          // stale callback from an older clip
-    playNextClip();
-  }
-
-  function playNextClip() {
-    clearAudioTimer();
-    if (audio.idx >= audio.queue.length) { audio.seq++; audio.active = false; return; }
-    var s = audio.queue[audio.idx++];
-    var el = null;
-    try { el = startClip(sayUrl(s), 'say'); } catch (e) { audio.lastError = describeError(e); el = null; }
-    if (!el) { audio.active = false; return; }
-    audio.active = true;
-    var seq = audio.seq;
-    if (audio.paused) { return; }               // resumeAudio() starts it
-    playEl(el, seq);
-    armWatchdog(seq);
-  }
-
-  function playSay(list, notCallout) {
-    stopAudio();
-    var b = audio.runBase;                       // counted per run
-    if (shouldUseFresh({
-      unlocked: audio.unlocked, mode: audio.mode, callouts: audio.callouts - b.callouts,
-      started: audio.started - b.started, failed: audio.failed - b.failed
-    })) {
-      audio.mode = 'fresh';
-      audio.lastError = 'switched to fresh after: ' + audio.lastError;
+  // The only thing done at the moment a clip is due: play().
+  function playSlot(slot, lead) {
+    var clip = slot.clip;
+    if (!clip) { return; }
+    clip.callAt = perfNow();
+    // only clips that had time to load tell us the element's true start-up latency
+    clip.armedInTime = clip.ready || (clip.callAt - clip.armAt) >= 400;
+    slot.state = 'called';
+    if (clip.kind === 'say') {
+      if (clip.armedInTime) { audio.armedInTime++; } else { audio.fallbacks++; }
+      clipNote('clipPlayCall', clip, { slot: slot.n, lead: Math.round(lead || 0), ready: clip.ready, armedMs: Math.round(clip.callAt - clip.armAt) });
     }
-    if (!notCallout) { audio.callouts++; }
-    audio.queue = (list || []).slice();
-    audio.idx = 0;
-    playNextClip();
+    callPlay(slot);
   }
 
+  function onClipPlaying(slot, gen) {
+    if (gen !== slot.gen) { return; }
+    var clip = slot.clip;
+    if (!clip || clip.started) { return; }
+    clip.started = true;
+    slot.state = 'playing';
+    slot.unlocked = true;
+    setUnlocked(true);
+    if (clip.kind !== 'say') { return; }
+    var now = perfNow();
+    var lat = now - clip.callAt;
+    audio.started++;
+    if (clip.armedInTime) { audio.latency = pushLatency(audio.lat, lat); }
+    var cue = clip.cue;
+    if (rec) {
+      var d = { slot: slot.n, lat: Math.round(lat), src: tail(audio.lastSrc, 40) };
+      if (clip.j === 0 && cue.schedWall > 0) { d.late = Math.round(now - cue.schedWall); }
+      clipNote('clipStart', clip, d);
+    }
+    // an older call-out still talking is cut off now that this one is really heard
+    for (var n = 0; n < audio.slots.length; n++) {
+      var o = audio.slots[n];
+      if (o !== slot && o.clip && o.clip.kind === 'say' && o.clip.cue.seq < cue.seq) {
+        o.clip.cue.done = true;
+        releaseSlot(o, true);
+      }
+    }
+    // second language: get the next clip of this call-out ready while this one plays
+    // (planAudio does it, in the next quiet moment - this one is right on the banner)
+    if (!cue.done && clip.j + 1 < cue.clips.length) { cue.armNext = clip.j + 1; }
+  }
+
+  function onClipFailed(slot, gen, err) {
+    if (gen !== slot.gen) { return; }
+    var name = err && err.name ? String(err.name) : '';
+    if (name === 'AbortError') { return; }        // we paused or re-armed it; not a failure
+    var clip = slot.clip;
+    if (!clip) { return; }
+    if (clip.kind === 'say') {
+      audio.lastError = describeError(err);
+      audio.failed++;
+      clipNote('clipFail', clip, { error: audio.lastError, slot: slot.n });
+    } else {
+      audio.lastError = 'unlock: ' + describeError(err);
+      slot.unlockAt = 0;                         // let the next key press retry at once
+    }
+    if (name === 'NotAllowedError') { slot.unlocked = false; setUnlocked(false); }
+    if (clip.kind !== 'say') { statusLater(); }
+    releaseSlot(slot, false);
+    if (clip.kind === 'say') { cueAdvance(clip.cue, clip.j); }
+  }
+
+  // Clip j of a cue is over (ended, failed or timed out): play the next one, if any.
+  function cueAdvance(cue, j) {
+    if (cue.done) { return; }
+    var next = j + 1;
+    cue.armNext = -1;
+    if (next >= cue.clips.length) { cue.done = true; return; }
+    if (audio.paused) { cue.pendingNext = next; return; }
+    startCueClip(cue, next, 0);
+  }
+
+  // Plays clip j of a cue now: the pre-armed slot if there is one, else arm + play at once.
+  function startCueClip(cue, j, lead) {
+    var slot = null;
+    for (var n = 0; n < audio.slots.length; n++) {
+      var s = audio.slots[n];
+      if (s.state === 'armed' && s.clip && s.clip.cue === cue && s.clip.j === j) { slot = s; }
+    }
+    if (!slot) {
+      slot = slotNow();
+      if (!slot) { cue.done = true; return; }
+      armSlot(slot, cue, j, 'say', sayUrl(cue.clips[j]), 1);
+    }
+    playSlot(slot, lead);
+  }
+
+  function addCue(k, i, base, at, clips) {
+    var cue = { seq: ++audio.cueSeq, k: k, i: i, base: base, at: at, clips: clips || [], armed: false, called: false, done: false, schedWall: 0, pendingNext: -1, armNext: -1 };
+    if (!cue.clips.length) { cue.done = true; }
+    audio.plan.push(cue);
+    return cue;
+  }
+
+  // ms until a cue is due on its own clock; Infinity while the countdown has not started.
+  function cueUntil(cue) {
+    if (cue.base === 'ready') {
+      if (app.state !== 'ready') { return 0; }
+      return app.loading ? Infinity : cue.at - app.readyMs;
+    }
+    if (app.state === 'ready') { return app.loading ? Infinity : (4 * READY_STEP_MS - app.readyMs) + cue.at; }
+    return cue.at - app.tMs;
+  }
+
+  // True while sound is on and the first countdown word is not loaded yet.
+  function firstWordPending() {
+    if (!audio.unlocked || !audio.slots.length) { return false; }
+    if (audio.nextCount === 0) { return true; }                 // not even planned yet
+    for (var n = 0; n < audio.slots.length; n++) {
+      var c = audio.slots[n].clip;
+      if (c && c.kind === 'say' && c.cue.k === 'count' && c.cue.i === 0) { return !c.ready; }
+    }
+    for (var p = 0; p < audio.plan.length; p++) {
+      if (audio.plan[p].k === 'count' && audio.plan[p].i === 0) { return !audio.plan[p].done && !audio.plan[p].called; }
+    }
+    return false;
+  }
+
+  // Called every frame while ready / playing. Cheap: a few comparisons unless something is due.
+  function planAudio() {
+    if (!audio.slots.length || audio.paused || !app.recipe) { return; }
+    var evs = app.recipe.events;
+    var n, cue, u;
+    // 1. cues that are coming up
+    if (app.state === 'ready') {
+      while (audio.nextCount < 4) {
+        u = app.loading ? (audio.nextCount === 0 ? 0 : Infinity) : audio.nextCount * READY_STEP_MS - app.readyMs;
+        if (u > ARM_AHEAD_MS) { break; }
+        addCue('count', audio.nextCount, 'ready', audio.nextCount * READY_STEP_MS, [countdownSay(app.recipe)[audio.nextCount]]);
+        audio.nextCount++;
+      }
+    }
+    while (audio.nextCallout < evs.length) {
+      var t = evs[audio.nextCallout].t;
+      u = app.state === 'ready' ? (app.loading ? Infinity : (4 * READY_STEP_MS - app.readyMs) + t) : t - app.tMs;
+      if (u > ARM_AHEAD_MS) { break; }
+      var after = audio.nextCallout + 1;
+      if (app.state === 'playing' && after < evs.length && evs[after].t <= app.tMs) { audio.nextCallout++; continue; }  // overtaken
+      if (u < -1000) { audio.nextCallout++; continue; }                                    // far too late to say
+      var b = audio.runBase;
+      if (shouldUseFresh({
+        unlocked: audio.unlocked, mode: audio.mode, callouts: audio.callouts - b.callouts,
+        started: audio.started - b.started, failed: audio.failed - b.failed
+      })) {
+        audio.mode = 'fresh';
+        audio.lastError = 'switched to fresh after: ' + audio.lastError;
+      }
+      addCue('callout', audio.nextCallout, 'run', t, evs[audio.nextCallout].say);
+      audio.nextCallout++;
+    }
+    // 2. arm early, in a quiet moment; play() early by the measured latency
+    var live = 0;
+    for (n = 0; n < audio.plan.length; n++) {
+      cue = audio.plan[n];
+      if (cue.done) { continue; }
+      live++;
+      if (cue.called) {
+        if (cue.armNext >= 0 && (app.state !== 'playing' || isQuietMoment(app.recipe, app.tMs))) {
+          var nx = idleSlot();
+          if (nx) { armSlot(nx, cue, cue.armNext, 'say', sayUrl(cue.clips[cue.armNext]), 1); }
+          cue.armNext = -1;
+        }
+        continue;
+      }
+      u = cueUntil(cue);
+      if (!cue.armed && (app.state !== 'playing' || isQuietMoment(app.recipe, app.tMs))) {
+        var slot = idleSlot();
+        if (slot) { armSlot(slot, cue, 0, 'say', sayUrl(cue.clips[0]), 1); cue.armed = true; }
+      }
+      if (u <= audio.latency) {
+        cue.called = true;
+        cue.schedWall = perfNow() + (u > 0 ? u : 0);
+        if (cue.k === 'callout') { audio.callouts++; }
+        startCueClip(cue, 0, u);
+      }
+    }
+    if (!live && audio.plan.length) { audio.plan.length = 0; }
+  }
+
+  // Stop / new run / idle: silence everything and forget every armed clip.
   function stopAudio() {
-    clearAudioTimer();
-    var unlockInFlight = audio.clipKind === 'unlock' && (Date.now() - audio.unlockAt) < 3000;
-    audio.queue = [];
-    audio.idx = 0;
-    audio.active = false;
+    for (var n = 0; n < audio.slots.length; n++) {
+      var s = audio.slots[n];
+      if (s.state === 'idle') { continue; }
+      if (s.clip && s.clip.kind === 'unlock') { continue; }   // let the "OK" unlock clip finish
+      releaseSlot(s, true);
+    }
+    for (var c = 0; c < audio.plan.length; c++) { audio.plan[c].done = true; }
+    audio.plan.length = 0;
+    audio.nextCount = 0;
+    audio.nextCallout = 0;
     audio.paused = false;
-    if (unlockInFlight) { return; }              // let the "OK" unlock clip finish
-    audio.seq++;
-    try { if (audio.cur) { audio.cur.pause(); } } catch (e) { /* ignore */ }
   }
 
+  // Pause: anything playing or about to play stops; armed clips stay loaded but cannot fire,
+  // because only the (frozen) run clock triggers them.
   function pauseAudio() {
     audio.paused = true;
-    clearAudioTimer();
-    try { if (audio.cur) { audio.cur.pause(); } } catch (e) { /* ignore */ }
+    for (var n = 0; n < audio.slots.length; n++) {
+      var s = audio.slots[n];
+      if ((s.state === 'called' || s.state === 'playing') && s.clip && s.clip.kind === 'say') {
+        clearSlotTimer(s);
+        s.resume = true;
+        try { s.el.pause(); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  function resumeSlot(slot) {
+    slot.resume = false;
+    if (slot.clip && !slot.clip.started) { slot.clip.callAt = perfNow(); slot.clip.armedInTime = false; }
+    callPlay(slot);
   }
 
   function resumeAudio() {
     if (!audio.paused) { return; }
     audio.paused = false;
-    if (!audio.active || !audio.cur) { return; }
-    var seq = audio.seq;
-    playEl(audio.cur, seq);
-    armWatchdog(seq);
+    for (var n = 0; n < audio.slots.length; n++) {
+      if (audio.slots[n].resume) { resumeSlot(audio.slots[n]); }
+    }
+    for (var c = 0; c < audio.plan.length; c++) {
+      var cue = audio.plan[c];
+      if (!cue.done && cue.pendingNext >= 0) { var j = cue.pendingNext; cue.pendingNext = -1; startCueClip(cue, j, 0); }
+    }
   }
 
-  // Called inside EVERY key press / click until a play() has really worked.
+  // Called inside EVERY key press / click until every pooled element has really played once.
   function tryUnlock() {
-    if (audio.unlocked) { return; }
-    var el = audioEl();
-    if (!el) { audio.lastError = 'no Audio support in this browser'; return; }
-    audio.unlockTries++;
-    if (audio.active && audio.cur) {
-      // a call-out is waiting: start it inside this key press
-      if (!audio.paused) { playEl(audio.cur, audio.seq); armWatchdog(audio.seq); }
-      return;
+    ensureSlots();
+    if (!audio.slots.length) { audio.lastError = 'no Audio support in this browser'; return; }
+    var n, s;
+    var all = true, talking = false;
+    for (n = 0; n < audio.slots.length; n++) {
+      s = audio.slots[n];
+      if (!s.unlocked) { all = false; }
+      if (s.clip && s.clip.kind === 'say' && (s.state === 'called' || s.state === 'playing')) { talking = true; }
     }
+    if (all && audio.unlocked) { return; }
+    if (!audio.unlocked) { audio.unlockTries++; }
     var now = Date.now();
-    if (now - audio.unlockAt < 1500) { return; } // the previous attempt is still in flight
-    audio.unlockAt = now;
-    var mine = startClip(UNLOCK_CLIP, 'unlock');
-    if (!mine) { return; }
-    var seq = audio.seq;
-    try {
-      var p = mine.play();
-      if (p && typeof p.then === 'function') {
-        p.then(function () { setUnlocked(true); }, function (err) {
-          if (err && err.name === 'AbortError') { return; }
-          audio.lastError = 'unlock: ' + describeError(err);
-          audio.unlockAt = 0;
-          statusSoon();
-        });
+    var audible = !audio.unlocked && !talking;    // one element says "OK"; the others unlock silently
+    for (n = 0; n < audio.slots.length; n++) {
+      s = audio.slots[n];
+      if (s.state === 'called' && s.clip && !s.clip.started && !audio.paused) {
+        resumeSlot(s);                           // a clip is waiting on a blocked play(): start it inside this key press
+        continue;
       }
-    } catch (e) {
-      audio.lastError = 'unlock: ' + describeError(e);
-      audio.unlockAt = 0;
+      if (s.state !== 'idle' || s.unlocked) { continue; }
+      if (now - s.unlockAt < 1500) { continue; } // the previous attempt is still in flight
+      s.unlockAt = now;
+      armSlot(s, null, 0, 'unlock', UNLOCK_CLIP, audible ? 1 : 0);
+      audible = false;
+      playSlot(s, 0);
     }
-    if (seq === audio.seq) { armWatchdog(seq); }
   }
 
   // "Sound is off" badge, drawn over the renderer's picture in the canvas's own pixels.
@@ -1383,23 +1647,29 @@
         } else {
           app.loading = false;                             // clips were cached: no panel at all
         }
+        // The "3" is already on screen. Start the clock a little before zero so that "Three",
+        // whose play() goes out now, is heard as the clock reaches zero; every later word is on its number.
+        // ... but not before the first word is loaded (at most 0.7 s more), so its start can be timed
+        if (!app.loading && firstWordPending()) {
+          L.waitMs = (L.waitMs || 0) + dt;
+          if (L.waitMs < FIRST_WORD_WAIT_MS) { app.loading = true; }
+        }
+        if (!app.loading) { app.readyMs = audio.unlocked && audio.slots.length ? -audio.latency : 0; }
         app.statusMs += dt;
         if (L.shown !== wasShown || app.statusMs >= 1000 || (!app.loading && L.shown)) { sendStatus(); }
       } else {
         app.readyMs += dt;
       }
-      var step = Math.floor(app.readyMs / READY_STEP_MS);
+      try { planAudio(); } catch (ePlan) { noteError(ePlan); }
+      var step = app.readyMs < 0 ? 0 : Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
         app.tMs = 0;
         if (rec) { rec.runStartMs = Math.round((perfNow() - rec._t0) * 10) / 10; rec.startedAt = Date.now(); }
         setState('playing');
       } else {
-        if (!app.loading && step > app.countSaid) {
-          // say the number on the frame it appears; a new number cuts off a late one
-          app.countSaid = step;
-          audio.tagK = 'count'; audio.tagI = step;
+        if (!app.loading && app.readyMs >= 0 && step > app.countSaid) {
+          app.countSaid = step;                  // the voice is handled by planAudio()
           recNote('count', { step: step, label: String([3, 2, 1, 'GO'][step]) });
-          try { playSay([countdownSay(app.recipe)[step]], true); } catch (eSay) { noteError(eSay); }
         }
         var r0 = rec ? perfNow() : 0;
         Render.drawReady({
@@ -1418,17 +1688,17 @@
       var latest = -1;
       for (var i = app.saidIndex + 1; i < evs.length && evs[i].t <= app.tMs; i++) { latest = i; }
       if (latest >= 0) {
-        app.saidIndex = latest;
-        audio.tagK = 'callout'; audio.tagI = latest;
+        app.saidIndex = latest;                  // the banner goes up now; the voice is handled by planAudio()
         recNote('callout', { i: latest, t: evs[latest].t, tMs: Math.round(app.tMs * 10) / 10, clips: (evs[latest].say || []).length });
-        try { playSay(evs[latest].say); } catch (e) { noteError(e); }
       }
+      try { planAudio(); } catch (e) { noteError(e); }
       if (app.tMs >= app.recipe.durationMs) {
         app.tMs = app.recipe.durationMs;
         finishRun('finished');
       } else {
         app.statusMs += dt;
-        if (app.statusMs >= 1000) { sendStatus(); }
+        // about once a second, but not on the frames where the picture changes most
+        if (app.statusMs >= 1000 && (app.statusMs >= 1500 || isQuietMoment(app.recipe, app.tMs))) { sendStatus(); }
       }
     }
 

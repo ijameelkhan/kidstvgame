@@ -63,6 +63,12 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
 - tv → phone: `{ "type": "status", "state": "idle"|"ready"|"playing"|"paused"|"results", "title": "", "tMs": 0, "durationMs": 0,
   "eventIndex": -1, "banner": "", "scores": [ { "id": "p1", "name": "Aisha", "stars": 0, "oops": 0 } ] }`
   sent on every state change and about once a second while playing.
+  `status` also carries `quality` (the renderer's current scale number, or null) and
+  `audio.latency` / `audio.armedInTime` / `audio.fallbacks` (build g7 pre-armed voice clips).
+- Mac → tv: `{ "type": "quality", "scale": 0.75, "desync": false }` — picture quality for a slow TV. The TV calls
+  `RunPlayRender.setQuality({ scale, desync, save: true })`; if that returns true (the saved setting changed) the page
+  reloads to apply it. A renderer without `setQuality`, or one that throws, leaves the page untouched.
+  Send with `POST /api/send {"to":"tv","msg":{"type":"quality","scale":0.75}}`.
 
 ## Settings → Recipe (Agent RECIPE)
 `shared/content.js` defines global `RunPlayContent`; `shared/recipe.js` defines global `RunPlayRecipe`.
@@ -249,10 +255,17 @@ Log = {
 ```
 Event types: `state {state,tMs}` · `warmStart {total}` · `warmEnd {total,ok,failed,ms,cut}` · `count {step,label}` ·
 `callout {i,t,tMs,clips}` (event index, its scheduled run time, the run clock when it fired) ·
-`clipStart {k:'count'|'callout',i,j,src}` / `clipEnd {k,i,j}` / `clipFail {k,i,j,error}` / `clipTimeout {k,i,j}` ·
+`clipArm {k:'count'|'callout',i,j,slot,src}` (src set + load() on pooled element `slot`) · `clipReady {k,i,j,slot,ms}` (canplaythrough, ms after arm) ·
+`clipPlayCall {k,i,j,slot,lead,ready,armedMs}` (play() called `lead` ms before the scheduled moment; `ready:false` = had to load at play time) ·
+`clipStart {k,i,j,slot,lat,late,src}` (`lat` = ms from play() to 'playing'; `late` = ms after the scheduled moment, first clip only) /
+`clipEnd {k,i,j}` / `clipFail {k,i,j,error}` / `clipTimeout {k,i,j}` ·
 `control {action}` (acted on) · `msg {msg:'control',action}` (received from the phone) · `judge {playerId,tMs,applied}` ·
 `error {where:'frame'|'window'|'promise',message,source,line}` · `end {endedBy,tMs}`.
-A call-out's voice lateness = its first `clipStart.at` − (`callout.at` − (`tMs` − `t`)).
+A call-out's voice lateness = its first `clipStart.at` − (`callout.at` − (`tMs` − `t`)), i.e. against the scheduled moment.
+Since build g7 clips are pre-armed about 1.5 s ahead and play() is called early by the running latency
+(`status.audio.latency`, median of the last 7 `lat` values, starts at 250, clamped 0–800), so clip events can come
+BEFORE their `callout` / `count` event and lateness can be slightly negative. The log header also carries
+`quality` (`RunPlayRender.quality()` or null).
 
 Server (`server.js`):
 - `POST /api/recordings?id=<id>&kind=log&ext=json` — raw body streamed to `proto/recordings/<id>.json` (written to a
