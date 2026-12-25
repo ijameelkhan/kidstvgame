@@ -450,8 +450,8 @@ AVATAR_IDS.forEach(function (id) {
   var st = Recipe.defaultSettings(); st.lang = bad;
   var r = null;
   try { r = Recipe.build(st); } catch (e) { ok(false, 'build threw for lang ' + String(bad) + ': ' + e.message); }
-  ok(r && r.lang === 'both' && r.events.every(function (ev) { return ev.say.length === 2; }),
-     'lang ' + String(bad) + ' falls back to both');
+  ok(r && r.lang === 'en' && r.events.every(function (ev) { return ev.say.length === 1; }),
+     'lang ' + String(bad) + ' falls back to English');
 });
 (function () {
   var st = Recipe.defaultSettings(); delete st.lang; delete st.players;
