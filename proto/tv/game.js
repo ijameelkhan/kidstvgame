@@ -447,6 +447,18 @@
     sendStatus();
   }
 
+  // Ask the browser for true full screen (no address bar). Only allowed inside a key press or click.
+  function goFullscreen() {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) { return; }
+      var el = document.documentElement;
+      var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen;
+      if (!fn) { return; }
+      var p = fn.call(el);
+      if (p && typeof p.then === 'function') { p.then(function () {}, function () {}); }
+    } catch (err) { /* full screen is a nicety; never break the game over it */ }
+  }
+
   function onMessage(msg) {
     if (!msg || typeof msg !== 'object') { return; }
     if (msg.type === 'presence') {
@@ -457,6 +469,8 @@
       if (msg.action === 'pause') { pauseRun(); }
       else if (msg.action === 'resume') { resumeRun(); }
       else if (msg.action === 'stop') { stopRun(); }
+    } else if (msg.type === 'reload') {
+      window.location.reload();
     } else if (msg.type === 'judge') {
       if ((app.state === 'playing' || app.state === 'paused') && app.recipe && app.score) {
         if (applyJudge(app.recipe, app.score, msg.playerId, app.tMs)) { sendStatus(); }
@@ -824,9 +838,11 @@
     }
 
     document.addEventListener('keydown', function (e) {
+      goFullscreen();
       try { onKeyDown(e); } catch (err) { noteError(err); }
     }, false);
     document.addEventListener('click', function () {
+      goFullscreen();
       try { onClick(); } catch (err) { noteError(err); }
     }, false);
 
