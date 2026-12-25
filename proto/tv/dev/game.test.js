@@ -133,15 +133,18 @@ test('move for all: banner at t, hurdle z 1 -> 0 between t and hitT, spans the c
   assert.strictEqual(frameAt(4000).players[0].highlight, false);
 });
 
-test('pose window: starts 350 ms before hitT, lasts 700 ms, poseT 0..1', function () {
-  assert.strictEqual(P(frameAt(8149), 'p1').pose, 'run');
-  var a = P(frameAt(8150), 'p1');
+test('pose window: jump starts 400 ms before hitT, lasts 800 ms, peaks at hitT, poseT 0..1', function () {
+  assert.deepStrictEqual(G.POSE_TIMING.jump, { leadMs: 400, lenMs: 800 });
+  assert.deepStrictEqual(G.POSE_TIMING.duck, { leadMs: 450, lenMs: 950 });
+  assert.deepStrictEqual(G.POSE_TIMING.left, G.POSE_TIMING.right);
+  assert.strictEqual(P(frameAt(8099), 'p1').pose, 'run');
+  var a = P(frameAt(8100), 'p1');
   assert.strictEqual(a.pose, 'jump'); near(a.poseT, 0);
   var b = P(frameAt(8500), 'p2');
   assert.strictEqual(b.pose, 'jump'); near(b.poseT, 0.5);
   assert.strictEqual(P(frameAt(8500), 'p3').pose, 'jump');   // funny player, not in funnyOops: gets it right
-  assert.strictEqual(P(frameAt(8849), 'p1').pose, 'jump');
-  var c = P(frameAt(8850), 'p1');
+  assert.strictEqual(P(frameAt(8899), 'p1').pose, 'jump');
+  var c = P(frameAt(8900), 'p1');
   assert.strictEqual(c.pose, 'run');
   assert.strictEqual(c.mark, 'ok');
   assert.strictEqual(P(frameAt(8499), 'p1').mark, null);
@@ -160,6 +163,21 @@ test('named move: bar only in the target lane, target highlighted, others keep r
   assert.strictEqual(P(f, 'p1').pose, 'run');
   assert.strictEqual(P(f, 'p1').mark, null);
   assert.strictEqual(P(f, 'p3').pose, 'run');
+});
+
+test('pose window: duck and lean start 450 ms before hitT and last 950 ms', function () {
+  // event 2: p2 ducks, hitT 15500
+  assert.strictEqual(P(frameAt(15049), 'p2').pose, 'run');
+  var a = P(frameAt(15050), 'p2');
+  assert.strictEqual(a.pose, 'duck'); near(a.poseT, 0);
+  near(P(frameAt(15525), 'p2').poseT, 0.5);
+  assert.strictEqual(P(frameAt(15999), 'p2').pose, 'duck');
+  assert.strictEqual(P(frameAt(16000), 'p2').pose, 'run');
+  // p1 leans right, hitT 51500
+  assert.strictEqual(P(frameAt(51049), 'p1').pose, 'run');
+  assert.strictEqual(P(frameAt(51050), 'p1').pose, 'right');
+  assert.strictEqual(P(frameAt(51999), 'p1').pose, 'right');
+  assert.strictEqual(P(frameAt(52000), 'p1').pose, 'run');
 });
 
 test('obstacle kinds: left -> block-right, right -> block-left', function () {

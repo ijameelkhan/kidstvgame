@@ -7,8 +7,17 @@
 
   // ---------------------------------------------------------------- constants
   var ACTIVE_TAIL_MS = 1200;   // banner stays this long after hitT
-  var POSE_LEAD_MS = 350;      // pose starts this long before hitT
-  var POSE_LEN_MS = 700;       // pose lasts about this long
+  var POSE_LEAD_MS = 350;      // default: pose starts this long before hitT
+  var POSE_LEN_MS = 700;       // default: pose lasts about this long (also the cheer after a right door)
+  // Per-move pose windows, tuned against the renderer so the obstacle never crosses a runner who is
+  // still running: the jump peaks exactly at hitT (hurdle at the feet), and the duck / lean is fully
+  // held from about 270 ms before hitT until about 320 ms after (the obstacle has gone by at +200).
+  var POSE_TIMING = {
+    jump:  { leadMs: 400, lenMs: 800 },
+    duck:  { leadMs: 450, lenMs: 950 },
+    left:  { leadMs: 450, lenMs: 950 },
+    right: { leadMs: 450, lenMs: 950 }
+  };
   var REVEAL_LEAD_MS = 1200;   // answer door glows this long before hitT
   var SLIDE_OUT_MS = 700;      // time to slide across to a door
   var SLIDE_HOLD_MS = 400;     // stay at the door this long after hitT
@@ -208,18 +217,24 @@
   }
 
   function applyMoveEvent(fp, ev, rel, targeted, funny) {
-    var inPose = rel >= -POSE_LEAD_MS && rel < POSE_LEN_MS - POSE_LEAD_MS;
-    var after = rel >= POSE_LEN_MS - POSE_LEAD_MS;
-    var poseT = clamp((rel + POSE_LEAD_MS) / POSE_LEN_MS, 0, 1);
-    var afterT = clamp((rel - (POSE_LEN_MS - POSE_LEAD_MS)) / (ACTIVE_TAIL_MS - (POSE_LEN_MS - POSE_LEAD_MS)), 0, 1);
     var move = null;
     if (funny) {
       // trick call: moves anyway. Otherwise: does a different move.
       move = ev.trick ? ev.move : (WRONG_MOVE[ev.move] || 'jump');
+    } else if (targeted && !ev.trick) {
+      move = ev.move;
+    }
+    var pt = (move && POSE_TIMING[move]) || null;
+    var lead = pt ? pt.leadMs : POSE_LEAD_MS;
+    var len = pt ? pt.lenMs : POSE_LEN_MS;
+    var inPose = rel >= -lead && rel < len - lead;
+    var after = rel >= len - lead;
+    var poseT = clamp((rel + lead) / len, 0, 1);
+    var afterT = clamp((rel - (len - lead)) / Math.max(1, ACTIVE_TAIL_MS - (len - lead)), 0, 1);
+    if (funny) {
       if (rel >= 0) { fp.mark = 'oops'; }
       if (after) { fp.pose = 'oops'; fp.poseT = afterT; }
     } else if (targeted) {
-      if (!ev.trick) { move = ev.move; }
       if (rel >= 0) { fp.mark = 'ok'; }
     }
     if (move && inPose) {
@@ -424,6 +439,7 @@
     laneXs: laneXs,
     doorXs: doorXs,
     scrollSpeed: scrollSpeed,
+    POSE_TIMING: POSE_TIMING,
     sayUrl: sayUrl,
     sayUrls: sayUrls,
     tail: tail,

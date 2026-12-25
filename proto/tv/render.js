@@ -22,6 +22,7 @@
   var LANE = 600;              // world x of lane +1
   var FEET = VY + GROUND;
   var ZNEAR = -0.12;           // behind the camera (off-screen)
+  var HURDLE_H = 150, JUMP_H = 190;   // world px: hurdle height, peak jump height
   var SCROLL_TO_Z = 0.03;      // one unit of frame.scroll moves the world this much z
 
   function pscale(z) {
@@ -568,7 +569,7 @@
     var w = 0, pdy = 0, pL = 0, pR = 0, plx = hlx, ply = hly, prx = hrx, pry = hry;
 
     if (pose === 'jump') {
-      w = hold; pdy = -arc * 190; pL = 0.75; pR = 0.55;
+      w = hold; pdy = -arc * JUMP_H; pL = 0.75; pR = 0.55;
       plx = -118; prx = 118; ply = pry = -340;
     } else if (pose === 'duck') {
       w = hold;
@@ -738,8 +739,8 @@
   /* Fades things in at the far wall, and out again once they are past the runners
      (z < 0: they keep growing and sliding off the bottom while fading). */
   var PASS_Z = -0.09;
-  function farAlpha(z) {
-    if (z < 0) { return clamp(1 - z / PASS_Z, 0, 1); }
+  function farAlpha(z, passZ) {
+    if (z < 0) { return clamp(1 - z / (passZ || PASS_Z), 0, 1); }
     return clamp((1.03 - z) / 0.1, 0, 1);
   }
 
@@ -762,16 +763,17 @@
     var cx = lane ? ob.x * LANE : 0;
     var half = lane ? 270 : WALLX - 30;
     var i;
-    var al = farAlpha(z);
+    // a bar is gone sooner, before it can sink onto the ducked runners
+    var al = farAlpha(z, ob.kind === 'bar' ? -0.05 : PASS_Z);
     if (al <= 0) { return; }
     g.save();
     g.globalAlpha = al;
     g.translate(VX, VY + GROUND * s);
     g.scale(s, s);
     if (ob.kind === 'hurdle') {
-      box(g, cx - half - 18, -150, 36, 150, 12, m ? GREY1 : '#fff', 8, line);
-      box(g, cx + half - 18, -150, 36, 150, 12, m ? GREY1 : '#fff', 8, line);
-      stripedBar(g, cx - half - 30, -150, half * 2 + 60, 52, '#fff', COR, m);
+      box(g, cx - half - 18, -HURDLE_H, 36, HURDLE_H, 12, m ? GREY1 : '#fff', 8, line);
+      box(g, cx + half - 18, -HURDLE_H, 36, HURDLE_H, 12, m ? GREY1 : '#fff', 8, line);
+      stripedBar(g, cx - half - 30, -HURDLE_H, half * 2 + 60, 52, '#fff', COR, m);
     } else if (ob.kind === 'bar') {
       box(g, cx - half - 20, -420, 40, 420, 14, m ? GREY2 : PUR, 8, line);
       box(g, cx + half - 20, -420, 40, 420, 14, m ? GREY2 : PUR, 8, line);
@@ -780,7 +782,7 @@
       var n = Math.max(3, Math.round(half / 90)), step = half * 2 / n;
       for (i = 0; i < n; i++) {
         var fx = cx - half + step * (i + 0.5);
-        poly(g, [fx - 30, -290, fx + 30, -290, fx, -236], m ? GREY1 : (i % 2 ? MINT : COR), 6, line);
+        poly(g, [fx - 26, -290, fx + 26, -290, fx, -262], m ? GREY1 : (i % 2 ? MINT : COR), 6, line);
       }
     } else {
       // block-left sits on the left of each runner (arrow points right), block-right mirrors it
@@ -1091,6 +1093,26 @@
     return true;
   }
 
+  function passesInFront(ob, players) {
+    if (ob.z > 0.03 || (ob.kind !== 'hurdle' && ob.kind !== 'bar')) { return false; }
+    var lane = (ob.x !== null && ob.x !== undefined);
+    var top = VY + (GROUND - HURDLE_H) * pscale(ob.z);         // screen y of the hurdle's top edge
+    for (var i = 0; i < players.length; i++) {
+      var p = players[i];
+      if (lane && Math.abs(((p.x || 0) - ob.x) * LANE) > 400) { continue; }   // not in its lane
+      var t = clamp(p.poseT === undefined || p.poseT === null ? 0.5 : p.poseT, 0, 1);
+      var arc = Math.sin(Math.PI * t);
+      var hold = Math.min(1, arc * 1.8);
+      hold = hold * hold * (3 - 2 * hold);
+      if (ob.kind === 'hurdle') {
+        if (p.pose !== 'jump' || FEET - JUMP_H * arc * hold > top + 12) { return false; }
+      } else if (p.pose !== 'duck' || hold < 0.85) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function drawPlay(frame) {
     if (!ctx) { return; }
     last = { fn: drawPlay, arg: frame };
@@ -1113,12 +1135,14 @@
 
     // Doors stay behind the runners (runners go through the doorway).
     if (doors) { drawDoors(g, doors, t); }
-    // Hurdles and bars pass in front once they reach the runners; side blocks stand
-    // beside them, so they stay behind and never hide a runner.
-    var front = ob && ob.z <= 0.08 && (ob.kind === 'hurdle' || ob.kind === 'bar');
+    // A hurdle or bar goes in front only once the runners it reaches are clear of it
+    // (airborne above the hurdle / ducked under the bar); otherwise it stays behind them,
+    // so it is never drawn across a runner who is still running. Side blocks stay behind.
+    var front = ob && passesInFront(ob, players);
     if (ob && !front) { drawObstacle(g, ob, players); }
     drawRunners(g, players, FEET, t, false);
     if (front) { drawObstacle(g, ob, players); }
+    api._lastPlay.front = !!front; api._lastPlay.z = ob ? ob.z : null;   // read by the test harness only
     drawRunners(g, players, FEET, t, true);        // name tags stay on top
 
     drawHud(g, frame.hud, players);
@@ -1379,6 +1403,7 @@
     drawResults: drawResults,
     // extras (not in the contract, safe to ignore)
     resize: resize,
+    _lastPlay: { front: false, z: null },
     perspectiveScale: pscale,
     SCROLL_TO_Z: SCROLL_TO_Z
   };
