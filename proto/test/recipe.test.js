@@ -28,13 +28,13 @@ var SHAPES = ['circle', 'square', 'triangle', 'star', 'heart', 'diamond'];
 var ENGLISH_WORDS = /\b(JUMP|DUCK|LEFT|RIGHT|EVERYBODY|GO|FIND|THE|NUMBER|LETTER|DOOR|APPLES?|ORANGES?|LEMONS?|STRAWBERR(Y|IES)|SAYS)\b/;
 
 function P(id, name, over) {
-  var p = { id: id, name: name, color: '#FF6B6B', kind: 'kid', mode: 'play', lang: 'en', level: 2,
+  var p = { id: id, name: name, color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2,
             lessons: LESSON_IDS.slice() };
   Object.keys(over || {}).forEach(function (k) { p[k] = over[k]; });
   return p;
 }
 function S(players, over) {
-  var st = { env: 'school', minutes: 2, moves: ['jump', 'duck', 'dodge'], seed: 1, players: players };
+  var st = { env: 'school', minutes: 2, lang: 'en', moves: ['jump', 'duck', 'dodge'], seed: 1, players: players };
   Object.keys(over || {}).forEach(function (k) { st[k] = over[k]; });
   return st;
 }
@@ -45,26 +45,37 @@ function mix(name, settings) { MIXES.push({ name: name, settings: settings }); }
 
 mix('default', Recipe.defaultSettings());
 mix('one kid en L1', S([P('p1', 'Zayn', { level: 1 })], { minutes: 1 }));
-mix('two kids both L2 + en L3', S([P('p1', 'Aisha', { lang: 'both' }), P('p2', 'Omar', { level: 3 })], { env: 'playground', minutes: 3 }));
-mix('three kids es', S([P('p1', 'Lucía', { lang: 'es', level: 1 }), P('p2', 'Mateo', { lang: 'es', level: 2 }), P('p3', 'Sofía', { lang: 'es', level: 3 })], { env: 'house' }));
-mix('es + both', S([P('p1', 'Lucía', { lang: 'es', level: 3 }), P('p2', 'Aisha', { lang: 'both', level: 3 })]));
-mix('all funny', S([P('p1', 'Grandpa', { kind: 'grownup', mode: 'funny', lang: 'es', level: 3 }), P('p2', 'Auntie', { kind: 'grownup', mode: 'funny', level: 2 })]));
-mix('one funny alone', S([P('p1', 'Grandma', { kind: 'grownup', mode: 'funny', lang: 'both', level: 3 })], { minutes: 3 }));
+mix('two kids both L2 + L3', S([P('p1', 'Aisha'), P('p2', 'Omar', { level: 3 })], { env: 'playground', minutes: 3, lang: 'both' }));
+mix('three kids es', S([P('p1', 'Lucía', { level: 1 }), P('p2', 'Mateo', { level: 2 }), P('p3', 'Sofía', { level: 3 })], { env: 'house', lang: 'es' }));
+mix('two L3 both', S([P('p1', 'Lucía', { level: 3 }), P('p2', 'Aisha', { level: 3 })], { lang: 'both' }));
+mix('all funny es', S([P('p1', 'Grandpa', { kind: 'grownup', mode: 'funny', level: 3 }), P('p2', 'Auntie', { kind: 'grownup', mode: 'funny', level: 2 })], { lang: 'es' }));
+mix('one funny alone', S([P('p1', 'Grandma', { kind: 'grownup', mode: 'funny', level: 3 })], { minutes: 3, lang: 'both' }));
 mix('no lessons + lessons', S([P('p1', 'Noor', { lessons: [], level: 3 }), P('p2', 'Zayn', { level: 2, lessons: ['shapes', 'colors'] })], { minutes: 3 }));
 mix('nobody has lessons', S([P('p1', 'Noor', { lessons: [] }), P('p2', 'Zayn', { lessons: [], level: 1 })]));
-mix('kid + funny grown-up L2', S([P('p1', 'Aisha', { level: 3, lang: 'both' }), P('p2', 'Dad', { kind: 'grownup', mode: 'funny', level: 2 })], { minutes: 3 }));
-mix('long names', S([P('p1', 'Maximiliano Alexander Fitzgerald', { lang: 'both', level: 3 }), P('p2', 'Bartholomew-Christopherson', { lang: 'es', level: 2 }), P('p3', 'Great Grandmother Josephine', { level: 1 })], { minutes: 3 }));
+mix('kid + funny grown-up L2', S([P('p1', 'Aisha', { level: 3 }), P('p2', 'Dad', { kind: 'grownup', mode: 'funny', level: 2 })], { minutes: 3, lang: 'both' }));
+mix('long names', S([P('p1', 'Maximiliano Alexander Fitzgerald', { level: 3 }), P('p2', 'Bartholomew-Christopherson', { level: 2 }), P('p3', 'Great Grandmother Josephine', { level: 1 })], { minutes: 3, lang: 'both' }));
+mix('long names es', S([P('p1', 'Maximiliano Alexander Fitzgerald', { level: 3 }), P('p2', 'Bartholomew-Christopherson', { level: 2 })], { minutes: 3, lang: 'es' }));
 mix('only jump', S([P('p1', 'Aisha', { level: 3 })], { moves: ['jump'] }));
-mix('only dodge', S([P('p1', 'Aisha', { level: 2, lang: 'es' })], { moves: ['dodge'] }));
+mix('only dodge', S([P('p1', 'Aisha', { level: 2 })], { moves: ['dodge'], lang: 'es' }));
 mix('duck + dodge', S([P('p1', 'Aisha'), P('p2', 'Zayn', { level: 1 })], { moves: ['duck', 'dodge'] }));
+// the run language wins over anything stored on a player (old family data), for all three values
 ['en', 'es', 'both'].forEach(function (lang) {
+  mix('stale player langs, run ' + lang, S([P('p1', 'Aisha', { lang: 'both' }), P('p2', 'Zayn', { lang: 'en', level: 1 }),
+    P('p3', 'Grandpa', { kind: 'grownup', mode: 'funny', lang: 'es', level: 3 })], { lang: lang, minutes: 3 }));
   [1, 2, 3].forEach(function (level) {
     [1, 2, 3].forEach(function (minutes) {
       mix('single ' + lang + ' L' + level + ' ' + minutes + 'min',
-          S([P('p1', 'Aisha', { lang: lang, level: level })], { minutes: minutes, env: Content.ENVS[minutes - 1].id }));
+          S([P('p1', 'Aisha', { level: level })], { minutes: minutes, lang: lang, env: Content.ENVS[minutes - 1].id }));
     });
   });
 });
+// old saved settings: no run language at all (must not throw)
+function noLang(st) { delete st.lang; return st; }
+mix('no run lang, no player langs', noLang(S([P('p1', 'Aisha'), P('p2', 'Zayn', { level: 1 })])));
+mix('no run lang, old es players', noLang(S([P('p1', 'Lucía', { lang: 'es' }), P('p2', 'Mateo', { lang: 'es', level: 3 })])));
+mix('no run lang, old en + both players', noLang(S([P('p1', 'Aisha', { lang: 'both' }), P('p2', 'Zayn', { lang: 'en' })])));
+mix('no run lang, old en players + funny es', noLang(S([P('p1', 'Zayn', { lang: 'en' }), P('p2', 'Grandpa', { kind: 'grownup', mode: 'funny', lang: 'es' })])));
+mix('bad run lang', S([P('p1', 'Aisha')], { lang: 'fr' }));
 
 // ---------- expectations re-derived from the contract ----------
 function playOf(players) { return players.filter(function (p) { return p.mode !== 'funny'; }); }
@@ -74,10 +85,15 @@ function expectLevel(players, target) {
   if (!play.length) { return 2; }
   return Math.min.apply(null, play.map(function (p) { return p.level; }));
 }
-function expectLang(players, target) {
-  if (target !== 'all') { return players.filter(function (p) { return p.id === target; })[0].lang; }
-  var group = playOf(players);
-  if (!group.length) { group = players; }   // interpretation: no play players -> use everyone
+function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
+// One language per run. No (valid) settings.lang: fall back to what an 'everybody' call-out used to get
+// from per-player languages, or 'both' when no player carries one.
+function expectLang(settings) {
+  if (isLang(settings.lang)) { return settings.lang; }
+  var group = playOf(settings.players);
+  if (!group.length) { group = settings.players; }
+  group = group.filter(function (p) { return isLang(p.lang); });
+  if (!group.length) { return 'both'; }
   if (group.every(function (p) { return p.lang === 'es'; })) { return 'es'; }
   return group.some(function (p) { return p.lang === 'both'; }) ? 'both' : 'en';
 }
@@ -105,7 +121,11 @@ function checkRecipe(tag, settings, r) {
   ok(r.env === settings.env, tag + ' env');
   ok(typeof r.title === 'string' && / Run$/.test(r.title), tag + ' title ' + r.title);
   ok(r.durationMs === durationMs, tag + ' durationMs');
-  ok(deepEq(r.players, players), tag + ' players copied unchanged');
+  var lang = expectLang(settings);
+  ok(r.lang === lang, tag + ' recipe.lang ' + r.lang + ' want ' + lang);
+  ok(deepEq(r.players, players.map(function (p) {
+    var c = JSON.parse(JSON.stringify(p)); c.lang = lang; return c;
+  })), tag + ' players copied, each carrying the run language');
   ok(Array.isArray(r.events) && r.events.length >= 3, tag + ' has events');
 
   var allowedMoves = [];
@@ -133,7 +153,6 @@ function checkRecipe(tag, settings, r) {
     ok(ev.target === 'all' || ids.indexOf(ev.target) !== -1, et + ' target ' + ev.target);
     if (ev.target !== 'all' && ids.indexOf(ev.target) === -1) { return; }
     var level = expectLevel(players, ev.target);
-    var lang = expectLang(players, ev.target);
     ok(ev.hitT - ev.t === LEAD[level], et + ' lead ' + (ev.hitT - ev.t) + ' for level ' + level);
 
     // ----- shape of the event -----
@@ -160,7 +179,7 @@ function checkRecipe(tag, settings, r) {
       ok(ev.move === undefined, et + ' question has no move');
       if (target) {
         ok(target.lessons.indexOf(ev.lesson) !== -1, et + ' lesson ' + ev.lesson + ' not chosen by ' + target.name);
-        checkDoors(et, ev, target);
+        checkDoors(et, ev, target, lang);
       }
     }
     if (everyoneHasLessons) { tally.lessonEvents++; if (ev.type === 'question') { tally.lessonQuestions++; } }
@@ -236,7 +255,7 @@ function checkRecipe(tag, settings, r) {
   });
 }
 
-function checkDoors(et, ev, target) {
+function checkDoors(et, ev, target, lang) {
   var want = target.level === 1 ? 2 : 3;
   ok(LESSON_IDS.indexOf(ev.lesson) !== -1, et + ' lesson id');
   ok(Array.isArray(ev.doors) && ev.doors.length === want, et + ' door count ' + (ev.doors && ev.doors.length) + ' want ' + want);
@@ -266,7 +285,7 @@ function checkDoors(et, ev, target) {
       var item = list.filter(function (x) { return x.emoji === d.emoji; })[0];
       ok(d.kind === 'emoji' && !!item, et + ' emoji door');
       if (item) {
-        var label = target.lang === 'es' ? item.es : (target.lang === 'both' ? item.en + ' · ' + item.es : item.en);
+        var label = lang === 'es' ? item.es : (lang === 'both' ? item.en + ' · ' + item.es : item.en);
         ok(d.label === label, et + ' label "' + d.label + '" want "' + label + '"');
       }
     } else if (ev.lesson === 'shapes') {
@@ -285,7 +304,8 @@ function checkDoors(et, ev, target) {
 // ---------- content checks ----------
 ok(deepEq(Content.LESSONS.map(function (l) { return l.id; }), LESSON_IDS), 'LESSONS ids');
 Content.LESSONS.forEach(function (l) { ok(l.title.en && l.title.es && l.icon, 'lesson ' + l.id + ' fields'); });
-ok(deepEq(Content.ENVS.map(function (e) { return e.id; }), ['school', 'playground', 'house']), 'ENVS ids');
+ok(deepEq(Content.ENVS.map(function (e) { return e.id; }),
+          ['school', 'playground', 'house', 'space', 'jungle', 'sea', 'candy', 'castle', 'snow', 'pirate']), 'ENVS ids');
 Content.ENVS.forEach(function (e) { ok(e.title.en && e.title.es, 'env ' + e.id + ' titles'); });
 ok(deepEq(Content.LEVELS.map(function (l) { return l.id; }), [1, 2, 3]) && Content.LEVELS[0].title.es === 'Fácil', 'LEVELS');
 ok(deepEq(Content.LANGS, [{ id: 'en', title: 'English' }, { id: 'es', title: 'Español' }, { id: 'both', title: 'Both' }]), 'LANGS');
@@ -300,11 +320,12 @@ ok(Content.MOVES.jump.es.solo === '¡Salta!' && Content.MOVES.duck.es.solo === '
 
 // ---------- default settings ----------
 var d = Recipe.defaultSettings();
+ok(d.lang === 'both', 'default run language is both');
 ok(d.env === 'school' && d.minutes === 2 && deepEq(d.moves, ['jump', 'duck', 'dodge']) && Number.isInteger(d.seed), 'default settings basics');
 ok(deepEq(d.players.map(function (p) { return [p.id, p.name, p.kind, p.mode, p.lang, p.level, p.lessons]; }), [
-  ['p1', 'Aisha', 'kid', 'play', 'both', 2, ['letters', 'animals']],
-  ['p2', 'Zayn', 'kid', 'play', 'en', 1, ['numbers']],
-  ['p3', 'Grandpa', 'grownup', 'funny', 'es', 3, ['animals']]]), 'default players');
+  ['p1', 'Aisha', 'kid', 'play', undefined, 2, ['letters', 'animals']],
+  ['p2', 'Zayn', 'kid', 'play', undefined, 1, ['numbers']],
+  ['p3', 'Grandpa', 'grownup', 'funny', undefined, 3, ['animals']]]), 'default players (no language of their own)');
 ok(Recipe.defaultSettings() !== d && deepEq(Recipe.defaultSettings(), d), 'defaultSettings returns a fresh equal object');
 
 // ---------- every mix x every seed ----------
@@ -340,7 +361,7 @@ Math.random = realRandom;
       seen['MAIN ' + ev.banner.main] = true;
     });
   });
-  ['Pip says, Aisha, jump!', 'Pip says, everybody jump!', '¡Salta!', 'Pip dice: ¡Grandpa, salta!',
+  ['Pip says, Aisha, jump!', 'Pip says, everybody jump!', '¡Salta!', 'Pip says, Grandpa, jump!',
    'MAIN AISHA, JUMP!', 'MAIN EVERYBODY JUMP!', 'MAIN ZAYN: 3 APPLES!', 'Zayn, run to the door with 3 apples!']
     .forEach(function (text) { ok(seen[text], 'expected to see "' + text + '" in default runs'); });
   var en3 = S([P('p1', 'Omar', { level: 3 })], { minutes: 3 });
@@ -351,7 +372,7 @@ Math.random = realRandom;
   });
   ['Jump!', 'Duck!', 'Go left!', 'Go right!', 'MAIN JUMP!']
     .forEach(function (text) { ok(seenEn[text], 'expected trick call "' + text + '" in English level-3 runs'); });
-  var es = S([P('p1', 'Zayn', { lang: 'es', level: 1, lessons: ['numbers'] })], { minutes: 3 });
+  var es = S([P('p1', 'Zayn', { level: 1, lessons: ['numbers'] })], { minutes: 3, lang: 'es' });
   var seenEs = {};
   SEEDS.forEach(function (seed) {
     es.seed = seed;
@@ -360,6 +381,35 @@ Math.random = realRandom;
   ['Pip dice: ¡todos a saltar!', 'Pip dice: ¡Zayn, salta!', 'Zayn, ¡corre a la puerta con 3 manzanas!',
    'MAIN ¡TODOS A SALTAR!', 'MAIN ZAYN: ¡3 MANZANAS!']
     .forEach(function (text) { ok(seenEs[text], 'expected to see "' + text + '" in Spanish runs'); });
+})();
+
+// ---------- one language per run ----------
+['en', 'es', 'both'].forEach(function (lang) {
+  SEEDS.forEach(function (seed) {
+    var st = Recipe.defaultSettings(); st.seed = seed; st.lang = lang; st.minutes = 3;
+    st.players[0].lang = 'es'; st.players[1].lang = 'both'; st.players[2].lang = 'en';   // stale, must be ignored
+    var r = Recipe.build(st);
+    var want = lang === 'both' ? 'en,es' : lang;
+    ok(r.lang === lang, 'run ' + lang + ' #' + seed + ' recipe.lang');
+    ok(r.players.every(function (p) { return p.lang === lang; }), 'run ' + lang + ' #' + seed + ' every player carries it');
+    ok(r.events.every(function (ev) {
+      return ev.say.map(function (sy) { return sy.lang; }).join(',') === want;
+    }), 'run ' + lang + ' #' + seed + ' every event speaks ' + want);
+    ok(r.events.some(function (ev) { return ev.target === 'all'; }) &&
+       r.events.some(function (ev) { return ev.target !== 'all'; }), 'run ' + lang + ' #' + seed + ' has both kinds of target');
+  });
+});
+[undefined, null, '', 'fr', 7, {}].forEach(function (bad) {
+  var st = Recipe.defaultSettings(); st.lang = bad;
+  var r = null;
+  try { r = Recipe.build(st); } catch (e) { ok(false, 'build threw for lang ' + String(bad) + ': ' + e.message); }
+  ok(r && r.lang === 'both' && r.events.every(function (ev) { return ev.say.length === 2; }),
+     'lang ' + String(bad) + ' falls back to both');
+});
+(function () {
+  var st = Recipe.defaultSettings(); delete st.lang; delete st.players;
+  try { ok(Recipe.build(st).lang === 'both', 'no players, no lang -> both'); }
+  catch (e) { ok(false, 'build threw with no lang and no players: ' + e.message); }
 })();
 
 // ---------- aggregate mix ----------

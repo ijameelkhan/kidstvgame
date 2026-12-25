@@ -628,16 +628,32 @@
   var HAIRS = ['#3A2230', '#4A3020', '#2B2B3A', '#B5651D'];
   var PANTS = '#3A3D6B';
 
+  /* Pickable looks. All original, simple designs; the player's colour is the main costume colour. */
+  var AVATARS = [
+    { id: 'kid', title: { en: 'Runner', es: 'Corredor' } },
+    { id: 'robot', title: { en: 'Robot', es: 'Robot' } },
+    { id: 'hero', title: { en: 'Superhero', es: 'Superh\u00E9roe' } },
+    { id: 'fairy', title: { en: 'Fairy', es: 'Hada' } },
+    { id: 'grandparent', title: { en: 'Grandparent', es: 'Abuelo' } }
+  ];
+  var METAL = '#B9C2D3', METAL_D = '#7C869C', METAL_L = '#E3E8F1';
+
   function look(p, idx) {
-    var grown = p.kind === 'grownup';
+    var av = p.avatar;
+    if (av !== 'kid' && av !== 'robot' && av !== 'hero' && av !== 'fairy' && av !== 'grandparent') {
+      av = p.kind === 'grownup' ? 'grandparent' : 'kid';          // no / unknown avatar: as before
+    }
+    var grown = av === 'grandparent';
+    var tall = grown || p.kind === 'grownup';
     return {
+      av: av,
       grown: grown,
       color: p.color || PUR,
       skin: grown ? '#EDBE98' : SKINS[idx % SKINS.length],
       hair: grown ? '#D5D7E0' : HAIRS[idx % HAIRS.length],
-      style: idx % 3,
-      sc: grown ? 0.94 : 0.82,
-      up: grown ? 46 : 0                   // extra leg length
+      style: av === 'fairy' ? 2 : idx % 3,
+      sc: tall ? 0.94 : 0.82,
+      up: tall ? 46 : 0                    // extra leg length
     };
   }
 
@@ -721,35 +737,56 @@
       if (rot) { g.rotate(rot); }
       g.scale(sc * sqx, sc * sqy);
 
+      var av = lk.av, body = lk.color;
+      var robot = av === 'robot';
+      var armCol = robot ? METAL : body;
+      var handCol = robot ? METAL_D : lk.skin;
+      var legCol = robot ? METAL : (lk.grown ? '#8B6B4A' : (av === 'hero' ? shade(body, -0.35) : (av === 'fairy' ? lk.skin : PANTS)));
+      var shoeCol = av === 'hero' ? YEL : ((robot || av === 'fairy') ? body : '#fff');
+
+      if (av === 'fairy') {                   // fluttering wings, behind everything
+        var fl = 0.8 + 0.2 * Math.sin(timeMs * 0.03 + idx);
+        var wing = shade(body, 0.62);
+        oval(g, -102 * fl, -268 - up, 62 * fl, 46, wing, 6);
+        oval(g, 102 * fl, -268 - up, 62 * fl, 46, wing, 6);
+        oval(g, -84 * fl, -198 - up, 42 * fl, 30, wing, 6);
+        oval(g, 84 * fl, -198 - up, 42 * fl, 30, wing, 6);
+      }
+
       // arms (behind the body)
-      var body = lk.color;
-      limb(g, -62, -262 - up, hlx, hly - up, body);
-      limb(g, 62, -262 - up, hrx, hry - up, body);
+      limb(g, -62, -262 - up, hlx, hly - up, armCol);
+      limb(g, 62, -262 - up, hrx, hry - up, armCol);
       if (lk.grown) {                         // elbow patches
         oval(g, (-62 + hlx) / 2, (-262 + hly) / 2 - up, 11, 15, '#8B6B4A', 4);
         oval(g, (62 + hrx) / 2, (-262 + hry) / 2 - up, 11, 15, '#8B6B4A', 4);
+      } else if (robot) {                     // elbow joints
+        circle(g, (-62 + hlx) / 2, (-262 + hly) / 2 - up, 13, METAL_D, 5);
+        circle(g, (62 + hrx) / 2, (-262 + hry) / 2 - up, 13, METAL_D, 5);
+      } else if (av === 'fairy') {            // wand in the right hand
+        seg(g, hrx + 3, hry - up + 14, hrx + 34, hry - up - 52, INK, 9);
+        star(g, hrx + 38, hry - up - 62, 26, YEL, 5);
       }
-      circle(g, hlx - 3, hly - up + 14, 17, lk.skin, 7);
-      circle(g, hrx + 3, hry - up + 14, 17, lk.skin, 7);
+      circle(g, hlx - 3, hly - up + 14, 17, handCol, 7);
+      circle(g, hrx + 3, hry - up + 14, 17, handCol, 7);
 
       // legs + shoes
-      var legs = [[-46, liftL], [6, liftR]];
       for (var i = 0; i < 2; i++) {
-        var lx = legs[i][0], lift = legs[i][1];
+        var lx = i ? 6 : -46, lift = i ? liftR : liftL;
         var bottom = -18 - lift * (70 + up * 0.5);
-        box(g, lx, -152 - up, 40, bottom + 152 + up, 14, lk.grown ? '#8B6B4A' : PANTS, 7);
+        box(g, lx, -152 - up, 40, bottom + 152 + up, 14, legCol, 7);
+        if (robot) { seg(g, lx + 4, (bottom - 152 - up) / 2, lx + 36, (bottom - 152 - up) / 2, INK, 6); }   // knee joint
         if (lk.grown) {                       // fluffy slippers
           oval(g, lx + 20, bottom + 4, 34, 20, COR, 7);
           circle(g, lx + 20, bottom - 4, 11, '#fff', 5);
         } else if (lift > 0.45) {             // sole of the lifted shoe
-          oval(g, lx + 20, bottom + 8, 27, 21, YEL, 7);
+          oval(g, lx + 20, bottom + 8, 27, 21, av === 'hero' ? '#E0A82A' : YEL, 7);
         } else {
-          box(g, lx - 8, bottom - 14, 56, 32, 15, '#fff', 7);
+          box(g, lx - 8, bottom - 14, 56, 32, 15, shoeCol, 7);
         }
       }
 
       // torso
-      box(g, -72, -300 - up, 144, 172, 58, body, 8);
+      box(g, -72, -300 - up, 144, 172, robot ? 26 : 58, body, 8);
       if (lk.grown) {                         // cardigan hem + argyle diamonds
         g.save();
         rr(g, -72, -300 - up, 144, 172, 58);
@@ -761,6 +798,40 @@
         for (var d = -1; d <= 1; d++) {
           poly(g, [d * 40, -244 - up, d * 40 + 16, -220 - up, d * 40, -196 - up, d * 40 - 16, -220 - up], '#fff', 4);
         }
+      } else if (robot) {                     // back panel with lights and a vent
+        box(g, -46, -272 - up, 92, 92, 14, METAL_L, 6);
+        circle(g, -22, -246 - up, 9, COR, 4);
+        circle(g, 0, -246 - up, 9, YEL, 4);
+        circle(g, 22, -246 - up, 9, MINT, 4);
+        seg(g, -26, -216 - up, 26, -216 - up, INK, 6);
+        seg(g, -26, -198 - up, 26, -198 - up, INK, 6);
+      } else if (av === 'hero') {             // cape: sways with the stride, billows up on a jump
+        var up2 = pose === 'jump' ? w : 0;
+        var sway = sw * 16, hem = -108 - up - up2 * 74, flare = 24 + up2 * 44;
+        g.beginPath();
+        g.moveTo(-56, -292 - up);
+        g.lineTo(56, -292 - up);
+        g.lineTo(76 + flare + sway, hem);
+        g.quadraticCurveTo(40 + sway, hem + 30, sway, hem + 4);
+        g.quadraticCurveTo(-40 + sway, hem + 30, -76 - flare + sway, hem);
+        g.closePath();
+        g.fillStyle = shade(body, -0.3);
+        g.fill();
+        g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+        star(g, sway * 0.4, (-292 - up + hem) / 2 - 6, 30, YEL, 5);
+      } else if (av === 'fairy') {            // petal skirt
+        g.beginPath();
+        g.moveTo(-64, -176 - up);
+        g.lineTo(64, -176 - up);
+        g.lineTo(108, -108 - up);
+        g.quadraticCurveTo(72, -84 - up, 36, -106 - up);
+        g.quadraticCurveTo(0, -84 - up, -36, -106 - up);
+        g.quadraticCurveTo(-72, -84 - up, -108, -108 - up);
+        g.closePath();
+        g.fillStyle = shade(body, 0.4);
+        g.fill();
+        g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+        seg(g, -60, -176 - up, 60, -176 - up, YEL, 10);
       } else {                                // hood
         g.beginPath();
         g.moveTo(-50, -294);
@@ -773,9 +844,18 @@
 
       // head
       var hy = -350 - up;
-      circle(g, -62, hy + 4, 13, lk.skin, 6);
-      circle(g, 62, hy + 4, 13, lk.skin, 6);
-      circle(g, 0, hy, 62, lk.skin, 8);
+      if (robot) {
+        seg(g, 0, hy - 54, 0, hy - 80, INK, 8);                                   // antenna
+        circle(g, 0, hy - 86, 12, (Math.floor(timeMs / 400) % 2) ? YEL : COR, 6);
+        circle(g, -64, hy + 2, 13, METAL_D, 6);                                    // side bolts
+        circle(g, 64, hy + 2, 13, METAL_D, 6);
+        box(g, -60, hy - 56, 120, 112, 26, METAL_L, 8);
+        box(g, -60, hy - 12, 120, 26, 0, body, 6);                                 // colour band
+      } else {
+        circle(g, -62, hy + 4, 13, lk.skin, 6);
+        circle(g, 62, hy + 4, 13, lk.skin, 6);
+        circle(g, 0, hy, 62, lk.skin, 8);
+      }
       if (lk.grown) {
         // grey hair around a shiny bald patch, three brave hairs on top
         circle(g, 0, hy, 62, lk.hair, 8);
@@ -785,12 +865,15 @@
         oval(g, 0, hy - 34, 27, 18, lk.skin, 6);
         seg(g, -82, hy - 4, -66, hy - 8, INK, 7);      // glasses arms
         seg(g, 82, hy - 4, 66, hy - 8, INK, 7);
-      } else {
+      } else if (!robot) {
         if (lk.style === 0) {                 // two buns
           circle(g, -46, hy - 54, 25, lk.hair, 7);
           circle(g, 46, hy - 54, 25, lk.hair, 7);
         } else if (lk.style === 1) {          // spiky tuft
           poly(g, [-24, hy - 54, -10, hy - 86, 2, hy - 60, 16, hy - 84, 28, hy - 52], lk.hair, 7);
+        }
+        if (av === 'fairy') {                 // tiara points above the hair
+          poly(g, [-36, hy - 50, -26, hy - 86, -12, hy - 62, 0, hy - 92, 12, hy - 62, 26, hy - 86, 36, hy - 50], YEL, 6);
         }
         g.beginPath();
         g.arc(0, hy, 62, 3.1416, 0);
@@ -805,6 +888,12 @@
         } else if (lk.style === 2) {          // ponytail
           box(g, -20, hy + 36, 40, 70, 20, lk.hair, 7);
           box(g, -24, hy + 34, 48, 18, 9, YEL, 5);
+        }
+        if (av === 'hero') {                  // mask band tied at the back
+          poly(g, [8, hy - 2, 44, hy + 30, 22, hy + 34], shade(body, -0.3), 6);
+          poly(g, [-2, hy, 16, hy + 44, -8, hy + 38], shade(body, -0.3), 6);
+          box(g, -64, hy - 16, 128, 28, 12, shade(body, -0.3), 7);
+          circle(g, 4, hy - 2, 11, shade(body, -0.3), 6);
         }
       }
       g.restore();
@@ -1269,7 +1358,7 @@
     readyFrame.env = o.env; readyFrame.timeMs = t;
     paintEnv(g, o.env, readyFrame);
     for (i = 0; i < src.length && i < 3; i++) {
-      players.push({ name: src[i].name, color: src[i].color, kind: src[i].kind,
+      players.push({ name: src[i].name, color: src[i].color, kind: src[i].kind, avatar: src[i].avatar,
                      x: laneX(i, Math.min(3, src.length)), pose: 'cheer', poseT: 0.5 });
     }
     drawRunners(g, players, 1010, t, false);
@@ -1424,8 +1513,22 @@
     g.save();
     g.translate(cx, cy);
     g.scale(k, k);
+    if (lk.av === 'robot') {
+      seg(g, 0, -52, 0, -74, INK, 8);
+      circle(g, 0, -80, 11, YEL, 6);
+      circle(g, -64, 6, 13, METAL_D, 6);
+      circle(g, 64, 6, 13, METAL_D, 6);
+      box(g, -60, -52, 120, 112, 26, METAL_L, 7);
+      box(g, -42, -22, 84, 44, 18, INK, 0);
+      circle(g, -20, 0, 10, lk.color, 0);
+      circle(g, 20, 0, 10, lk.color, 0);
+      seg(g, -18, 40, 18, 40, INK, 7);
+      g.restore();
+      return;
+    }
     circle(g, -62, 8, 14, lk.skin, 6);
     circle(g, 62, 8, 14, lk.skin, 6);
+    if (lk.av === 'fairy') { poly(g, [-36, -46, -26, -82, -12, -58, 0, -88, 12, -58, 26, -82, 36, -46], YEL, 6); }
     if (!lk.grown && lk.style === 0) { circle(g, -48, -52, 24, lk.hair, 6); circle(g, 48, -52, 24, lk.hair, 6); }
     circle(g, 0, 4, 62, lk.skin, 7);
     g.beginPath();
@@ -1439,6 +1542,11 @@
     }
     g.fillStyle = lk.hair; g.fill();
     g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+    if (lk.av === 'hero') {                       // eye mask
+      box(g, -58, -10, 116, 36, 16, shade(lk.color, -0.3), 6);
+      circle(g, -22, 8, 11, '#fff', 0);
+      circle(g, 22, 8, 11, '#fff', 0);
+    }
     circle(g, -22, 8, 8, INK, 0);
     circle(g, 22, 8, 8, INK, 0);
     if (lk.grown) {
@@ -1503,6 +1611,7 @@
     drawReady: drawReady,
     drawPlay: drawPlay,
     drawResults: drawResults,
+    AVATARS: AVATARS,
     registerEnv: registerEnv,
     envIds: function () { var out = []; for (var k in ENVS) { if (ENVS.hasOwnProperty(k)) { out.push(k); } } return out; },
     envError: '',

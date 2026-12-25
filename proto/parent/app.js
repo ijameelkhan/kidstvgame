@@ -41,11 +41,15 @@
   var MAX_RUNNERS = 3;
   var NAME_MAX = 12;
   var COLORS = ['#FF6B6B', '#4FB7FF', '#2ED3A6', '#FFC93C', '#6C4DF6', '#FF8FC7', '#FF9A3C'];
-  var LANGS = [{ id: 'en', label: 'English', short: 'English' }, { id: 'es', label: 'Español', short: 'Español' },
-    { id: 'both', label: 'Both', short: 'English + Español' }];
+  // one language per run, picked on the Run screen (not per runner)
+  var LANGS = [{ id: 'en', label: 'English' }, { id: 'es', label: 'Español' }, { id: 'both', label: 'Both' }];
+  var LANG_NOTES = { en: 'Pip speaks English.', es: 'Pip habla español.', both: 'Pip says it in English, then in Spanish.' };
+  function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
   var LEVELS = [{ id: 1, label: 'Easy' }, { id: 2, label: 'Medium' }, { id: 3, label: 'Hard' }];
   var MOVES = [{ id: 'jump', label: 'Jump' }, { id: 'duck', label: 'Duck' }, { id: 'dodge', label: 'Dodge' }];
-  var ENV_ICONS = { school: '\uD83C\uDFEB', playground: '\uD83C\uDF33', house: '\uD83C\uDFE0' };
+  var ENV_ICONS = { school: '\uD83C\uDFEB', playground: '\uD83C\uDF33', house: '\uD83C\uDFE0',
+    space: '\uD83D\uDE80', jungle: '\uD83E\uDD96', sea: '\uD83D\uDC20', candy: '\uD83C\uDF6D',
+    castle: '\uD83C\uDFF0', snow: '\u26C4', pirate: '\uD83C\uDFF4\u200D\u2620\uFE0F' };
   var KEY_FAMILY = 'runplay.family';
   var KEY_SETTINGS = 'runplay.lastSettings';
   var ICONS = {
@@ -69,6 +73,7 @@
   function lessonIds() { return Content.LESSONS.map(function (l) { return l.id; }); }
   function envIds() { return Content.ENVS.map(function (e) { return e.id; }); }
 
+  // Runners have no language of their own; a `lang` stored by an older version is dropped here.
   function cleanPlayer(p, i) {
     if (!p || typeof p !== 'object') { return null; }
     var name = String(p.name || '').trim().slice(0, NAME_MAX);
@@ -81,7 +86,6 @@
       color: typeof p.color === 'string' ? p.color : COLORS[i % COLORS.length],
       kind: kind,
       mode: kind === 'grownup' && p.mode === 'funny' ? 'funny' : 'play',
-      lang: (p.lang === 'es' || p.lang === 'both') ? p.lang : 'en',
       level: (p.level === 1 || p.level === 3) ? p.level : 2,
       lessons: (Array.isArray(p.lessons) ? p.lessons : []).filter(function (id, idx, arr) {
         return known.indexOf(id) !== -1 && arr.indexOf(id) === idx;
@@ -109,10 +113,11 @@
     var env = envs.indexOf(last.env) !== -1 ? last.env : (envs.indexOf(defaults.env) !== -1 ? defaults.env : envs[0]);
     var minutes = [1, 2, 3].indexOf(last.minutes) !== -1 ? last.minutes
       : ([1, 2, 3].indexOf(defaults.minutes) !== -1 ? defaults.minutes : 2);
+    var lang = isLang(last.lang) ? last.lang : (isLang(defaults.lang) ? defaults.lang : 'both');
     return {
       tab: 'run',
       family: family,
-      run: { playerIds: sel, env: env, minutes: minutes, moves: moves },
+      run: { playerIds: sel, env: env, minutes: minutes, lang: lang, moves: moves },
       editing: null,        // { draft, isNew, error, confirmRemove }
       conn: 'connecting',   // 'connecting' | 'open' | 'lost'
       tvCount: 0,
@@ -192,7 +197,6 @@
     if (!p.lessons.length) { return 'Moves only'; }
     return p.lessons.map(function (id) { return title(lessonObj(id)); }).join(', ');
   }
-  function langShort(lang) { return lang === 'both' ? 'EN + ES' : (lang === 'es' ? 'Español' : 'English'); }
   function selectedPlayers() {
     return state.run.playerIds.map(byId).filter(Boolean);
   }
@@ -229,6 +233,7 @@
       recipe = Recipe.build({
         env: state.run.env,
         minutes: minutesOverride || state.run.minutes,
+        lang: state.run.lang,
         moves: state.run.moves.slice(),
         seed: Date.now() % 1000000,
         players: clone(players)
@@ -378,8 +383,7 @@
     state.family.forEach(function (p) {
       var pills = [h('span', { 'class': 'pill' + (p.kind === 'grownup' ? ' g' : ''),
         text: p.kind === 'grownup' ? (p.mode === 'funny' ? 'Grown-up · Funny runner' : 'Grown-up · Playing along') : 'Kid' }),
-        h('span', { 'class': 'pill', text: labelOf(LEVELS, p.level) }),
-        h('span', { 'class': 'pill', text: langShort(p.lang) })];
+        h('span', { 'class': 'pill', text: labelOf(LEVELS, p.level) })];
       m.appendChild(btn('card kid', { 'data-edit': p.id, onclick: function () { openEditor(p.id); } }, [
         avatar(p),
         h('span', { 'class': 'txt' }, [
@@ -411,7 +415,7 @@
       error: '',
       confirmRemove: false,
       draft: existing ? clone(existing) : {
-        id: 'p' + Date.now(), name: '', color: freeColor, kind: 'kid', mode: 'play', lang: 'en', level: 1, lessons: ['numbers']
+        id: 'p' + Date.now(), name: '', color: freeColor, kind: 'kid', mode: 'play', level: 1, lessons: ['numbers']
           .filter(function (l) { return lessonIds().indexOf(l) !== -1; })
       }
     };
@@ -529,9 +533,6 @@
       }, h('i', { style: 'background:' + c }));
     })));
 
-    m.appendChild(h('div', { 'class': 'flabel' }, ['Language', h('small', { text: 'what Pip speaks to them' })]));
-    m.appendChild(seg(LANGS, d.lang, function (v) { set('lang', v); }, 'lang'));
-
     m.appendChild(h('div', { 'class': 'flabel', text: 'Level' }));
     m.appendChild(seg(LEVELS, d.level, function (v) { set('level', v); }, 'level'));
 
@@ -635,6 +636,9 @@
     m.appendChild(seg([{ id: 1, label: '1 min' }, { id: 2, label: '2 min' }, { id: 3, label: '3 min' }], r.minutes,
       function (v) { r.minutes = v; persist(); render(); }, 'minutes'));
 
+    m.appendChild(h('div', { 'class': 'label' }, ['Language', h('small', { text: LANG_NOTES[r.lang] })]));
+    m.appendChild(seg(LANGS, r.lang, function (v) { r.lang = v; persist(); render(); }, 'lang'));
+
     m.appendChild(h('div', { 'class': 'label', text: 'Moves' }));
     m.appendChild(h('div', { 'class': 'chips' }, MOVES.map(function (mv) {
       var on = r.moves.indexOf(mv.id) !== -1;
@@ -651,7 +655,6 @@
         if (p.kind === 'grownup' && p.mode === 'funny') { bits.push('Funny runner'); }
         bits.push(lessonNames(p));
         bits.push(labelOf(LEVELS, p.level));
-        bits.push(langShort(p.lang));
         return h('div', { 'class': 'sumrow' }, [
           avatar(p),
           h('div', null, [h('b', { text: p.name }), h('span', { text: ' · ' + bits.join(' · ') })])

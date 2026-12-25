@@ -41,7 +41,7 @@ var RunPlayRecipe = (function () {
 
   // ---------- small helpers ----------
   function levelOf(p) { return (p.level === 1 || p.level === 3) ? p.level : 2; }
-  function langOf(p) { return (p.lang === 'es' || p.lang === 'both') ? p.lang : 'en'; }
+  function isLang(l) { return l === 'en' || l === 'es' || l === 'both'; }
   function nameOf(p) {
     var n = String(p.name == null ? '' : p.name).replace(/\s+/g, ' ').trim();
     return n || String(p.id);
@@ -75,14 +75,20 @@ var RunPlayRecipe = (function () {
     play.forEach(function (p) { lv = Math.min(lv, levelOf(p)); });
     return lv;
   }
-  function groupLang(players) {  // language for an 'all' call-out
+  /* One language for the whole run: settings.lang. Old saved settings have no run language but may
+     carry a language per player; then the run uses what an 'everybody' call-out used to get
+     (Spanish if every play player was Spanish, both if any was both, else English).
+     Nothing usable at all -> 'both'. Never throws. */
+  function runLang(settings, players) {
+    if (isLang(settings.lang)) { return settings.lang; }
     var group = playPlayers(players);
     if (!group.length) { group = players; }
+    group = group.filter(function (p) { return isLang(p.lang); });
+    if (!group.length) { return 'both'; }
     var allEs = true, anyBoth = false;
     group.forEach(function (p) {
-      var l = langOf(p);
-      if (l !== 'es') { allEs = false; }
-      if (l === 'both') { anyBoth = true; }
+      if (p.lang !== 'es') { allEs = false; }
+      if (p.lang === 'both') { anyBoth = true; }
     });
     if (allEs) { return 'es'; }
     return anyBoth ? 'both' : 'en';
@@ -215,8 +221,8 @@ var RunPlayRecipe = (function () {
     return colorOptions();
   }
 
-  function buildQuestion(rng, player, lesson, lastAnswer) {
-    var level = levelOf(player), lang = langOf(player);
+  function buildQuestion(rng, player, lesson, lang, lastAnswer) {
+    var level = levelOf(player);
     var nDoors = level === 1 ? 2 : 3;
     var pool = shuffle(rng, optionsFor(rng, lesson, level, lang));
     var memo = player.id + ':' + lesson;
@@ -267,6 +273,9 @@ var RunPlayRecipe = (function () {
     var durationMs = minutes * 60000;
     var envDef = byId(C.ENVS, settings.env) || C.ENVS[0];
     var players = (settings.players || []).slice(0, 3).map(clonePlayer);
+    var lang = runLang(settings, players);   // the same for every event of the run
+    // the TV still reads player.lang, so every player carries the run language
+    players.forEach(function (p) { p.lang = lang; });
 
     var moves = [];
     var wanted = settings.moves || [];
@@ -277,7 +286,7 @@ var RunPlayRecipe = (function () {
 
     var funnyIds = players.filter(function (p) { return p.mode === 'funny'; })
                           .map(function (p) { return p.id; });
-    var allLevel = groupLevel(players), allLang = groupLang(players);
+    var allLevel = groupLevel(players);
     var rotation = shuffle(rng, players), rotPos = 0;
     var lessonOrder = {}, lessonPos = {}, lastAnswer = {};
     players.forEach(function (p) {
@@ -295,7 +304,6 @@ var RunPlayRecipe = (function () {
       if (streak >= 2 && toAll === lastToAll) { toAll = !toAll; }
       var who = toAll ? null : rotation[rotPos % rotation.length];
       var level = who ? levelOf(who) : allLevel;
-      var lang = who ? langOf(who) : allLang;
       var hitT = t + LEAD[level];
       if (hitT > durationMs - END_MARGIN) { break; }
       if (who) { rotPos++; }
@@ -308,7 +316,7 @@ var RunPlayRecipe = (function () {
       if (who && order.length && rng() < QUESTION_SHARE) {
         var lesson = order[lessonPos[who.id] % order.length];
         lessonPos[who.id]++;
-        var q = buildQuestion(rng, who, lesson, lastAnswer);
+        var q = buildQuestion(rng, who, lesson, lang, lastAnswer);
         ev.type = 'question';
         ev.banner = { top: topFor(lang), main: q.main, sub: q.sub };
         ev.say = q.say;
@@ -341,6 +349,7 @@ var RunPlayRecipe = (function () {
       id: 'r-' + seed,
       title: envDef.runTitle,
       env: envDef.id,
+      lang: lang,
       durationMs: durationMs,
       players: players,
       events: events
@@ -351,15 +360,16 @@ var RunPlayRecipe = (function () {
     return {
       env: 'school',
       minutes: 2,
+      lang: 'both',
       moves: ['jump', 'duck', 'dodge'],
       seed: 12345,
       players: [
         { id: 'p1', name: 'Aisha', color: '#FF6B6B', kind: 'kid', mode: 'play',
-          lang: 'both', level: 2, lessons: ['letters', 'animals'] },
+          level: 2, lessons: ['letters', 'animals'] },
         { id: 'p2', name: 'Zayn', color: '#4FB7FF', kind: 'kid', mode: 'play',
-          lang: 'en', level: 1, lessons: ['numbers'] },
+          level: 1, lessons: ['numbers'] },
         { id: 'p3', name: 'Grandpa', color: '#2ED3A6', kind: 'grownup', mode: 'funny',
-          lang: 'es', level: 3, lessons: ['animals'] }
+          level: 3, lessons: ['animals'] }
       ]
     };
   }

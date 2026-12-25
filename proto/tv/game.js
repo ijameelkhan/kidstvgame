@@ -283,7 +283,7 @@
     for (i = 0; i < ps.length && i < 3; i++) {
       p = ps[i];
       fp = {
-        id: p.id, name: p.name, color: p.color, kind: p.kind,
+        id: p.id, name: p.name, color: p.color, kind: p.kind, avatar: p.avatar,
         x: lanes[i], pose: 'run', poseT: 0,
         stars: (st && st.stars[p.id]) || 0,
         level: p.level || 1,
@@ -1062,7 +1062,7 @@
         var list = [];
         for (var k = 0; k < ps.length; k++) {
           list.push({
-            name: ps[k].name, color: ps[k].color, kind: ps[k].kind,
+            name: ps[k].name, color: ps[k].color, kind: ps[k].kind, avatar: ps[k].avatar,
             stars: app.score.stars[ps[k].id] || 0, oops: app.score.oops[ps[k].id] || 0
           });
         }

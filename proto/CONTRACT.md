@@ -71,26 +71,27 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
 Settings = {
   env: 'school' | 'playground' | 'house',
   minutes: 1 | 2 | 3,
+  lang: 'en' | 'es' | 'both',              // ONE language for the whole run (English / Español / Both), picked on the phone's Run screen
   moves: ['jump','duck','dodge'],          // enabled move types, at least one
   seed: 12345,                             // integer; same seed + settings => same recipe
   players: [                               // 1 to 3
     { id: 'p1', name: 'Aisha', color: '#FF6B6B',
       kind: 'kid' | 'grownup',
       mode: 'play' | 'funny',              // funny = scripted comic character who gets things wrong
-      lang: 'en' | 'es' | 'both',
       level: 1 | 2 | 3,                    // Easy / Medium / Hard
       lessons: ['numbers','letters','animals','shapes','colors','fruits'] }   // may be empty
-  ]
+  ]                                        // players have no language of their own; a stored player `lang` is ignored when settings.lang is set
 }
 
 RunPlayRecipe.build(settings) -> Recipe
-RunPlayRecipe.defaultSettings() -> Settings   // Aisha (kid, both, level 2, letters+animals), Zayn (kid, en, level 1, numbers), Grandpa (grownup, funny, es, level 3, animals); school; 2 min; all moves
+RunPlayRecipe.defaultSettings() -> Settings   // Aisha (kid, level 2, letters+animals), Zayn (kid, level 1, numbers), Grandpa (grownup, funny, level 3, animals); school; 2 min; lang 'both'; all moves
 RunPlayContent.LESSONS  -> [ { id, title:{en,es}, icon:'🔢' } ... ]  // the six above
 RunPlayContent.ENVS     -> [ { id, title:{en,es} } ... ]
 
 Recipe = {
   v: 1, id: 'r-<seed>', title: 'School Run', env, durationMs,
-  players: [ ...same objects as settings.players ],
+  lang: 'en' | 'es' | 'both',              // the run language; every event below is written in it
+  players: [ ...copies of settings.players, each with `lang` set to the run language (so code reading player.lang still works) ],
   events: [ Event ... ]                    // sorted by t, non-overlapping
 }
 
@@ -115,7 +116,7 @@ Event = {
 
 Door = { kind: 'count', n: 3, item: 'apple' }                       // draw n simple fruit circles
      | { kind: 'text',  text: 'B' }                                 // big letter or numeral
-     | { kind: 'emoji', emoji: '🐱', label: 'cat' }                  // label already in the target's language (both => 'cat · gato')
+     | { kind: 'emoji', emoji: '🐱', label: 'cat' }                  // label already in the run language (both => 'cat · gato')
      | { kind: 'shape', shape: 'circle'|'square'|'triangle'|'star'|'heart'|'diamond', color: '#FF6B6B' }
      | { kind: 'color', color: '#2ED3A6' }
 ```
@@ -125,7 +126,9 @@ Rules for `build`:
 - Mix roughly 60% moves / 40% questions; a player with no lessons only gets moves. About half the events target `all` (moves only), the rest rotate fairly through individual players (including funny ones — Pip calls them by name).
 - Trick calls (moves only): none for a level-1 target; ~15% for level 2; ~25% for level 3. For `all`, use the lowest level among play players.
 - `funnyOops`: on every trick call, every funny-mode player is listed (they move anyway). On a non-trick event targeted at a funny player, list them about half the time.
-- Language: `say` and `banner` follow the target's `lang` (`all` → use 'en' unless every play player is 'es'; if any play player is 'both', add the Spanish as `sub` and a second `say` entry).
+- Language: one per run. Every event's `say` and `banner` (targeted or `all`) follow `settings.lang`; it is also written to `recipe.lang` and to every `recipe.players[i].lang`.
+  If `settings.lang` is missing or not one of the three values (old saved settings), `build` never throws: it uses the old `all` rule on any per-player `lang` values present
+  ('es' if every play player is 'es', 'both' if any is 'both', else 'en'), and 'both' when no player carries a language.
   'both' → English main + Spanish sub, two say entries; 'es' → Spanish main, no sub, top 'PIP DICE'.
   Spanish must be correct, with accents and inverted punctuation (¡Salta! ¡Agáchate! ¡A la izquierda! ¡A la derecha!).
 - Lesson content by level: numbers 1–5 / 1–10 / 1–20 (mix `count` doors with n ≤ 6 and `text` numerals); letters A–F / A–M / A–Z; animals, shapes, colors, fruits: at least 8 items each with en+es names.
@@ -194,8 +197,8 @@ Mobile-first single page for iPhone Safari (also fine on a laptop), big tap targ
 - State in `localStorage` (`runplay.family`, `runplay.lastSettings`); first load uses `RunPlayRecipe.defaultSettings()`.
 - Top status chip: "TV connected" / "Waiting for TV…" from `presence` messages (`EventSource('/api/events?role=parent')`).
 - **Family**: list of players (max 3 selectable per run, up to 6 stored). Add / edit / remove a member: name, kid or grown-up, colour swatches,
-  language (English / Español / Both), level (Easy / Medium / Hard), for grown-ups mode (Funny runner / Playing along), and lessons as add/remove chips from `RunPlayContent.LESSONS`.
-- **Run**: who's playing (toggle chips, 1–3), environment cards from `RunPlayContent.ENVS`, length 1 / 2 / 3 min, moves (Jump, Duck, Dodge toggles),
+  level (Easy / Medium / Hard), for grown-ups mode (Funny runner / Playing along), and lessons as add/remove chips from `RunPlayContent.LESSONS`.
+- **Run**: who's playing (toggle chips, 1–3), environment cards from `RunPlayContent.ENVS`, length 1 / 2 / 3 min, language (English / Español / Both — one choice for the whole run, remembered in `runplay.lastSettings`; default Both), moves (Jump, Duck, Dodge toggles),
   a one-line-per-player summary of lessons + level, and a big **Send to TV** button → build recipe with a fresh seed → `POST /api/send {to:'tv', msg:{type:'run', recipe}}` → switch to Now playing.
   Show a clear error if the POST fails or `delivered` is 0 ("TV is not connected — open the TV page first").
 - **Now playing**: title, progress bar and time from `status`, current banner text, Pause/Resume and Stop buttons,
