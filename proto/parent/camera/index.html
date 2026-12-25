@@ -26,8 +26,17 @@
       <canvas id="overlay"></canvas>
       <div class="prompt" id="prompt" hidden></div>
       <div class="callout" id="callout" hidden></div>
+      <div class="rec" id="rec" hidden><i></i>REC <span id="rec-time">0:00</span></div>
     </div>
     <p class="privacy">The picture never leaves this device. Only “did it / missed” results go to the TV, and only when Dry run is off.</p>
+    <div class="position" role="group" aria-label="Camera position">
+      <span class="position-label">Camera position:</span>
+      <div class="seg">
+        <button type="button" id="view-front" aria-pressed="true">In front of players</button>
+        <button type="button" id="view-back" aria-pressed="false">Behind players</button>
+      </div>
+      <span class="position-note" id="view-note"></span>
+    </div>
     <div class="buttons">
       <button type="button" id="btn-start" class="primary" hidden>Turn on the camera</button>
       <button type="button" id="btn-calibrate">Stand still: calibrate</button>
@@ -45,6 +54,26 @@
         <span class="switch" aria-hidden="true"></span>
         <span><b>Dry run:</b> <span id="dry-text">results stay on this page; nothing is sent to the TV</span></span>
       </label>
+    </div>
+
+    <div class="card" id="rec-card">
+      <label class="toggle">
+        <input type="checkbox" id="rec-auto">
+        <span class="switch" aria-hidden="true"></span>
+        <span><b>Record video:</b> <span id="rec-text">off</span></span>
+      </label>
+      <div class="buttons rec-buttons">
+        <button type="button" id="btn-rec">Record now</button>
+      </div>
+      <div id="rec-result" hidden>
+        <p class="hint" id="rec-info"></p>
+        <div class="buttons">
+          <button type="button" id="btn-save-video" class="primary">Save video</button>
+          <button type="button" id="btn-save-json">Save details file</button>
+        </div>
+        <p class="hint">Or download: <a id="link-video">video</a> · <a id="link-json">details (JSON)</a></p>
+      </div>
+      <p class="hint" id="rec-hint">Records the plain camera picture (no skeleton) on this device. Nothing is uploaded: when it stops, you choose where to save it.</p>
     </div>
 
     <div class="card">

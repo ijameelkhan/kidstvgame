@@ -166,6 +166,35 @@ check('with mirroredInput the same pixels mean RIGHT', same(moves(o), ['right'])
 o = run([{ who: ADULT, keys: [[0, {}], [3000, {}], [3250, { side: 0.8 }], [9000, { side: 0.8 }], [9200, {}], [10000, {}]] }], { noise: NOISE, endMs: 12000 });
 check('step left and STAY there: left once; walking back later reads as right (baseline moved)', same(moves(o), ['left', 'right']), o.dets);
 
+section('Camera BEHIND the players (looking over their shoulders at the TV)');
+var BEHIND = { tracker: { cameraBehind: true }, noise: NOISE };
+var AWAY = { x: 0.5, hipY: 0.62, torso: 0.26, facing: 'away' };            // back to the camera: landmark labels the other way round
+o = run([{ who: AWAY, keys: leanKeys(3000, 0.35) }], BEHIND);
+check('from behind, shoulders towards larger raw x = lean RIGHT', same(moves(o), ['right']), o.dets);
+o = run([{ who: AWAY, keys: stepKeys(3000, -0.6) }], BEHIND);
+check('from behind, side-step towards smaller raw x = LEFT', same(moves(o), ['left']), o.dets);
+o = run([{ who: AWAY, keys: join(jumpKeys(3000), duckKeys(4500).slice(1)) }], BEHIND);
+check('from behind, jump and duck are unchanged', same(moves(o), ['jump', 'duck']), o.dets);
+o = run([{ who: ADULT, keys: join(jumpKeys(3000), duckKeys(4500).slice(1), leanKeys(6500, 0.35).slice(1)) }], BEHIND);
+var o2 = run([{ who: AWAY, keys: join(jumpKeys(3000), duckKeys(4500).slice(1), leanKeys(6500, 0.35).slice(1)) }], BEHIND);
+check('which shoulder the model calls "left" makes no difference (same moves at the same times)',
+  same(o.dets, o2.dets) && same(moves(o), ['jump', 'duck', 'right']), [o.dets, o2.dets]);
+var flick = D.createTracker({ cameraBehind: true }), fr = rng(5), fdets = [];
+flick.startCalibration(1);
+for (var fk = 0, fkt = 0; fkt <= 9000; fkt += 1000 / 30, fk++) {            // labels swap on every third frame
+  var who3 = { x: 0.5, hipY: 0.62, torso: 0.26, facing: (fk % 3 === 0) ? 'front' : 'away' };
+  flick.update(fkt, [figure(who3, at(join(jumpKeys(3000), leanKeys(5000, -0.35).slice(1)), fkt), NOISE, fr)]).detections.forEach(function (d) { fdets.push(d.move); });
+}
+check('labels flickering left/right from frame to frame: still calibrates, jump and LEFT only', same(fdets, ['jump', 'left']), fdets);
+o = run([{ who: { x: 0.30, hipY: 0.64, torso: 0.15, facing: 'away' }, keys: jumpKeys(3000) }, { who: { x: 0.72, hipY: 0.66, torso: 0.12, facing: 'away' }, keys: duckKeys(5000) }],
+  { tracker: { cameraBehind: true }, noise: NOISE, shuffle: true });
+check('from behind, player 1 is the person at the SMALLER raw x', same(Object.keys(o.slotOfPerson[0]), ['0']) && same(moves(o, 0), ['jump']) && same(moves(o, 1), ['duck']),
+  { s: o.slotOfPerson, d: o.dets });
+check('from behind, no "back to the camera" hint', o.lastPeople.every(function (pp) { return !pp.facingAway; }));
+var sw = D.createTracker(); sw.setCameraBehind(true); sw.startCalibration(1); var swd = [];
+for (var swt = 0; swt <= 6000; swt += 1000 / 30) { sw.update(swt, [figure(AWAY, at(leanKeys(3000, 0.35), swt), 0, fr)]).detections.forEach(function (d) { swd.push(d.move); }); }
+check('setCameraBehind(true) on an existing tracker does the same', same(swd, ['right']), swd);
+
 section('Small child far away vs adult close up');
 o = run([{ who: CHILD, keys: join(jumpKeys(3000), duckKeys(4500).slice(1), leanKeys(6500, 0.35).slice(1)) }], { noise: NOISE });
 check('child (torso 6.5% of frame): jump, duck, left', same(moves(o), ['jump', 'duck', 'left']), o.dets);
@@ -253,26 +282,31 @@ var recipe = {
 check('camera players are the non-funny players, in recipe order', same(D.cameraPlayers(recipe).map(function (p) { return p.id; }), ['p1', 'p2']));
 var sc = D.createScorer(recipe);
 var got = [];
-var script = { 8300: ['p1', 'jump'], 5000: ['p2', 'jump'], 13600: ['p1', 'duck'], 24000: ['p2', 'left'], 32500: ['p2', 'left'], 44100: ['p1', 'duck'] };
+var script = { 8300: ['p1', 'jump'], 5000: ['p2', 'jump'], 10200: ['p1', 'duck'], 24000: ['p2', 'left'], 28100: ['p2', 'right'], 32500: ['p2', 'left'], 44100: ['p1', 'duck'] };
 for (var tt = 0; tt <= 50000; tt += 50) {
   sc.notePresence('p1', tt, true);
   sc.notePresence('p2', tt, !(tt > 42000 && tt < 46000));       // Zayn walks out of view for the last event
   if (script[tt]) { sc.noteDetection(script[tt][0], tt, script[tt][1]); }
-  sc.advance(tt).forEach(function (r2) { got.push(r2.eventIndex + ':' + r2.playerId + ':' + r2.outcome + (r2.note === 'too early' ? ':early' : '')); r2.at = tt; });
+  sc.advance(tt).forEach(function (r2) { got.push(r2.eventIndex + ':' + r2.playerId + ':' + r2.outcome); r2.at = tt; });
 }
 check('verdicts', same(got, [
-  '0:p1:done', '0:p2:missed:early',          // p2 jumped 3 s before the hit
-  '1:p1:done',
+  '0:p1:done', '0:p2:done',                  // p2 jumped on hearing the call, 3 s before the hit: counts
+  '1:p1:missed',                             // ducked only 200 ms after the call-out began: not a reaction to it
   '3:p1:done', '3:p2:missed',                // trick: p1 stayed still, p2 moved
-  '4:p2:missed',                             // leaned the wrong way
+  '4:p2:missed',                             // went right 100 ms after the call (too soon to count), then leaned the wrong way
   '6:p1:done', '6:p2:unseen'                 // not in view: never an oops
 ]), got);
 check('question and funny-player events are skipped', sc.results.every(function (r3) { return r3.eventIndex !== 2 && r3.eventIndex !== 5 && r3.playerId !== 'p3'; }));
 check('verdict arrives at hitT + WINDOW_AFTER_MS (inside the TV\'s 3 s judge grace)',
   sc.results[0].at === 8000 + T.WINDOW_AFTER_MS && T.WINDOW_AFTER_MS < 3000, sc.results[0].at);
-check('tally', same(sc.tally, { p1: { done: 4, missed: 0, unseen: 0 }, p2: { done: 0, missed: 3, unseen: 1 } }), sc.tally);
+check('tally', same(sc.tally, { p1: { done: 3, missed: 1, unseen: 0 }, p2: { done: 1, missed: 2, unseen: 1 } }), sc.tally);
+check('the window opens at call-out + REACTION_FLOOR_MS and closes at hitT + WINDOW_AFTER_MS',
+  sc.results[0].windowFrom === 4000 + T.REACTION_FLOOR_MS && sc.results[0].windowTo === 8000 + T.WINDOW_AFTER_MS, sc.results[0]);
+check('verdicts carry timing relative to hitT (p1 +300 ms, p2 -3000 ms)', sc.results[0].deltaMs === 300 && sc.results[1].deltaMs === -3000,
+  [sc.results[0].deltaMs, sc.results[1].deltaMs]);
+check('no verdict says "too early" any more', sc.results.every(function (r4) { return r4.note !== 'too early'; }));
 var up = D.createScorer(recipe).upcoming(0);
-check('upcoming() names the first scored event', up && up.index === 0 && up.players.length === 2 && up.window.from === 7400 && up.window.to === 8900, up && up.window);
+check('upcoming() names the first scored event', up && up.index === 0 && up.players.length === 2 && up.window.from === 4300 && up.window.to === 8900, up && up.window);
 
 var late = D.createScorer(recipe);
 late.skipTo(15000);

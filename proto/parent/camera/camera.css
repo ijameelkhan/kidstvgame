@@ -45,8 +45,26 @@ h2 { font-size: 15px; margin: 0 0 8px; text-transform: uppercase; letter-spacing
 }
 .callout.trick { background: rgba(31, 33, 64, .9); }
 .callout.live { background: rgba(255, 201, 60, .96); color: var(--ink); }
+.rec {
+  position: absolute; top: 10px; left: 10px; background: rgba(31, 33, 64, .85); color: #fff;
+  border-radius: 999px; padding: 5px 12px 5px 10px; font-size: 15px; font-variant-numeric: tabular-nums;
+}
+.rec i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #FF3B30; margin-right: 7px; animation: rec-blink 1.2s steps(2, start) infinite; }
+@keyframes rec-blink { to { visibility: hidden; } }
+.rec-buttons { margin-top: 10px; }
+button.recording { background: #FF3B30; border-color: #FF3B30; color: #fff; }
+#rec-result { margin-top: 10px; }
+#rec-result a { color: var(--purple); }
 .privacy { font-size: 12.5px; opacity: .75; margin: 8px 2px; }
 
+.position { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; background: #fff; border-radius: 16px; border: 2px solid var(--purple); }
+.position-label { font-size: 15px; font-weight: bold; }
+.position-note { font-size: 12.5px; opacity: .8; flex-basis: 100%; line-height: 1.3; }
+.seg { display: flex; }
+.seg button { border-radius: 0; min-height: 42px; padding: 8px 12px; }
+.seg button:first-child { border-radius: 12px 0 0 12px; }
+.seg button:last-child { border-radius: 0 12px 12px 0; border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--purple); border-color: var(--purple); color: #fff; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 button {
   font: inherit; font-size: 15px; color: var(--ink); background: #fff; border: 2px solid var(--ink);

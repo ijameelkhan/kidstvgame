@@ -13,7 +13,18 @@
      facing the camera has their own left side at the LARGER x. So:
        - "left"  = the player's body moves or leans towards larger raw x,
        - player 1 (the left-hand runner on the TV) = the person with the LARGEST raw x.
-     Set option mirroredInput:true only if a camera hands you frames that are already mirrored. */
+     Set option mirroredInput:true only if a camera hands you frames that are already mirrored.
+
+   CAMERA BEHIND THE PLAYERS
+     Option cameraBehind:true (or setCameraBehind) is for a camera that looks over the players'
+     shoulders at the TV. Then a player's own left is towards the SMALLER raw x, so both the left/right
+     mapping and the player order flip. Nothing else changes.
+
+   LANDMARK LABELS
+     Jump, duck, left, right, calibration and tracking use only the MIDPOINTS of the two shoulders, the
+     two hips and the two knees, so it does not matter which shoulder the model calls "left" (from behind
+     the labels can be swapped or flicker). The only use of left-vs-right labels is the "facingAway" hint
+     (shoulders the wrong way round), which is informational and switched off when cameraBehind is set. */
 var RunPlayDetect = (function () {
   'use strict';
 
@@ -76,9 +87,10 @@ var RunPlayDetect = (function () {
     REBASE_TOL: 0.10,               // (still = everything within this range) ...
     REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline
 
-    // --- scoring windows around an event's hit time (ms) ---
-    WINDOW_BEFORE_MS: 600,          // a move this early still counts
-    WINDOW_AFTER_MS: 900,           // a move this late still counts; the verdict is given at hitT + this
+    // --- scoring window (ms). Children move when they HEAR the call, well before the obstacle arrives, so the
+    //     window opens at the call-out (event.t, when the banner and voice start), not at the hit time. ---
+    REACTION_FLOOR_MS: 300,         // a move sooner than this after the call-out started cannot be a reaction to it
+    WINDOW_AFTER_MS: 900,           // a move this long after hitT still counts; the verdict is given at hitT + this
     TRICK_FROM_CALL_MS: 500,        // trick call: moving any time from call-out + this until hitT + WINDOW_AFTER_MS is "fell for it"
     MIN_SEEN_FRACTION: 0.5,         // player must be seen in at least this share of the window's frames ...
     MIN_WINDOW_FRAMES: 3            // ... and in at least this many, otherwise the verdict is "not seen" (never an oops)
@@ -125,7 +137,11 @@ var RunPlayDetect = (function () {
   function createTracker(options) {
     options = options || {};
     var maxPlayers = options.maxPlayers || 3;
-    var sign = options.mirroredInput ? -1 : 1;      // +1: player's left is towards larger raw x
+    var mirroredInput = !!options.mirroredInput;
+    var cameraBehind = !!options.cameraBehind;
+    var sign = 1;                                    // +1: player's left is towards larger raw x
+    function setSign() { sign = (mirroredInput ? -1 : 1) * (cameraBehind ? -1 : 1); }
+    setSign();
     var flipOrder = !!options.flipOrder;
 
     var slots = [];                                  // calibrated players, in player order
@@ -198,7 +214,8 @@ var RunPlayDetect = (function () {
           var base = {
             cx: c.cx / c.n, sy: c.sy / c.n, hy: c.hy / c.n, lean: c.lean / c.n, torso: c.torso / c.n,
             thigh: c.thighN >= c.n / 2 ? c.thigh / c.thighN : null,
-            facingAway: sign * (c.dx / c.n) < -0.25 * (c.torso / c.n)   // shoulders the wrong way round: back to camera or mirrored feed
+            // shoulders the wrong way round: back to camera or mirrored feed (a hint only; labels are not trusted from behind)
+            facingAway: !cameraBehind && sign * (c.dx / c.n) < -0.25 * (c.torso / c.n)
           };
           var slot = newSlot(i, base);
           slot.lastT = t;
@@ -436,6 +453,8 @@ var RunPlayDetect = (function () {
       isCalibrated: function () { return calib.state === 'done' && slots.length > 0; },
       playerCount: function () { return slots.length; },
       setFlipOrder: function (v) { flipOrder = !!v; },
+      // Changes the left/right mapping and the player order: calibrate again afterwards.
+      setCameraBehind: function (v) { cameraBehind = !!v; setSign(); },
       baseline: function (i) { return slots[i] ? slots[i].base : null; }
     };
   }
@@ -467,7 +486,7 @@ var RunPlayDetect = (function () {
 
     function windowOf(ev) {
       return {
-        from: ev.trick ? Math.min(ev.t + T.TRICK_FROM_CALL_MS, ev.hitT - T.WINDOW_BEFORE_MS) : ev.hitT - T.WINDOW_BEFORE_MS,
+        from: Math.min(ev.t + (ev.trick ? T.TRICK_FROM_CALL_MS : T.REACTION_FLOOR_MS), ev.hitT),
         to: ev.hitT + T.WINDOW_AFTER_MS
       };
     }
@@ -490,29 +509,34 @@ var RunPlayDetect = (function () {
       for (i = 0; i < s.length; i++) {
         if (s[i].t >= w.from && s[i].t <= w.to) { frames++; if (s[i].v) { vis++; } }
       }
-      var inWin = [], early = false;
+      var inWin = [];
       var d = dets[p.id];
       for (i = 0; i < d.length; i++) {
         if (d[i].t >= w.from && d[i].t <= w.to) { inWin.push(d[i]); }
-        else if (!ev.trick && d[i].t >= ev.t && d[i].t < w.from && d[i].move === ev.move) { early = true; }
       }
       var res = {
         eventIndex: index, playerId: p.id, name: p.name, expected: ev.move, trick: !!ev.trick,
-        hitT: ev.hitT, outcome: '', note: '', moves: inWin.map(function (x) { return x.move; })
+        callT: ev.t, hitT: ev.hitT, windowFrom: w.from, windowTo: w.to,
+        outcome: '', note: '',
+        moveT: null,          // run-clock time of the move that decided it (null if none)
+        deltaMs: null,        // moveT - hitT: negative = before the obstacle arrived
+        moves: inWin.map(function (x) { return { move: x.move, t: Math.round(x.t), deltaMs: Math.round(x.t - ev.hitT) }; })
       };
       var hit = inWin.filter(function (x) { return x.move === ev.move; })[0];
       if (!ev.trick && hit) {
         res.outcome = 'done';
+        res.moveT = Math.round(hit.t); res.deltaMs = Math.round(hit.t - ev.hitT);
         res.note = (hit.t >= ev.hitT ? '+' : '−') + (Math.abs(hit.t - ev.hitT) / 1000).toFixed(1) + ' s';
       } else if (vis < T.MIN_WINDOW_FRAMES || vis < frames * T.MIN_SEEN_FRACTION) {
         res.outcome = 'unseen';
         res.note = 'not in view';
       } else if (ev.trick) {
         res.outcome = inWin.length ? 'missed' : 'done';
+        if (inWin.length) { res.moveT = Math.round(inWin[0].t); res.deltaMs = Math.round(inWin[0].t - ev.hitT); }
         res.note = inWin.length ? 'moved (' + inWin[0].move + ') on a trick call' : 'stayed still';
       } else {
         res.outcome = 'missed';
-        res.note = early ? 'too early' : (inWin.length ? 'did ' + inWin[0].move + ' instead' : 'no ' + ev.move + ' seen');
+        res.note = inWin.length ? 'did ' + inWin[0].move + ' instead' : 'no ' + ev.move + ' seen';
       }
       return res;
     }
