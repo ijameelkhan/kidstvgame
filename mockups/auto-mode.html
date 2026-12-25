@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunPlay — auto mode mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 24px 64px; background: #F4F1EA; color: #1E1B2E; font: 16px/1.45 -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  .lead { max-width: 780px; margin: 0 0 28px; color: #4A4660; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(600px, 1fr)); gap: 36px 32px; }
+  figure { margin: 0; }
+  figcaption { margin-top: 12px; max-width: 620px; }
+  figcaption b { display: block; font-size: 17px; }
+  figcaption span { color: #4A4660; font-size: 14.5px; }
+  .num { display: inline-block; width: 26px; height: 26px; border-radius: 50%; background: #1E1B2E; color: #fff; text-align: center; line-height: 26px; font-size: 14px; margin-right: 8px; }
+
+  /* a TV: 16:9, 600 x 338 */
+  .tv { width: 600px; background: #15151c; border-radius: 12px; padding: 9px 9px 16px; box-shadow: 0 14px 34px rgba(30,27,46,.28); }
+  .scr { position: relative; width: 582px; height: 327px; border-radius: 5px; overflow: hidden; background: linear-gradient(#bfe6ff 0 52%, #a9dd8f 52% 100%); font-weight: 700; }
+  .scr.night { background: linear-gradient(#2c2a55, #47407f); color: #fff; }
+  .sun { position: absolute; right: 44px; top: 26px; width: 52px; height: 52px; border-radius: 50%; background: #FFC93C; border: 3px solid #1E1B2E; }
+  .hill { position: absolute; left: -40px; right: -40px; bottom: 96px; height: 90px; border-radius: 50%; background: #8fd07a; border: 3px solid #1E1B2E; }
+  .path { position: absolute; left: 50%; bottom: 0; width: 0; height: 0; margin-left: -150px; border-left: 150px solid transparent; border-right: 150px solid transparent; border-bottom: 170px solid #f2d28b; }
+  .title { position: absolute; left: 0; right: 0; top: 30px; text-align: center; font-size: 38px; letter-spacing: -.5px; -webkit-text-stroke: 0; color: #1E1B2E; }
+  .title small { display: block; font-size: 15px; font-weight: 600; color: #3b3760; margin-top: 2px; }
+  .big { position: absolute; left: 50%; transform: translateX(-50%); bottom: 96px; background: #23C55E; color: #fff; font-size: 24px; padding: 12px 34px; border-radius: 40px; border: 4px solid #1E1B2E; box-shadow: 0 0 0 6px rgba(255,255,255,.75); white-space: nowrap; }
+  .qr { position: absolute; right: 16px; bottom: 14px; background: #fff; border: 3px solid #1E1B2E; border-radius: 10px; padding: 6px 8px; font-size: 10.5px; font-weight: 600; text-align: center; width: 92px; }
+  .qr i { display: block; width: 50px; height: 50px; margin: 0 auto 4px; background: repeating-conic-gradient(#1E1B2E 0 25%, #fff 0 50%) 0 0/12px 12px; }
+  .legend { position: absolute; left: 14px; bottom: 12px; font-size: 11.5px; font-weight: 600; background: rgba(255,255,255,.85); border: 2px solid #1E1B2E; border-radius: 16px; padding: 4px 10px; color: #1E1B2E; }
+  .legend b { background: #1E1B2E; color: #fff; border-radius: 6px; padding: 0 6px; margin: 0 3px 0 6px; font-size: 10.5px; }
+  .legend b:first-child { margin-left: 0; }
+  .q { position: absolute; left: 0; right: 0; top: 20px; text-align: center; font-size: 26px; color: #1E1B2E; }
+  .q small { display: block; font-size: 13px; font-weight: 600; color: #3b3760; }
+  .row { position: absolute; left: 0; right: 0; top: 92px; display: flex; justify-content: center; gap: 12px; }
+  .who { width: 82px; text-align: center; font-size: 13px; color: #1E1B2E; position: relative; }
+  .who em { font-style: normal; display: block; width: 66px; height: 66px; margin: 0 auto 5px; border-radius: 50%; background: var(--c); border: 3px solid #1E1B2E; font-size: 32px; line-height: 60px; }
+  .who.on em { box-shadow: 0 0 0 4px #23C55E; }
+  .who.on:after { content: "✓"; position: absolute; right: 6px; top: -4px; width: 22px; height: 22px; border-radius: 50%; background: #23C55E; color: #fff; border: 2px solid #1E1B2E; font-size: 13px; line-height: 19px; }
+  .who.focus em { box-shadow: 0 0 0 4px #fff, 0 0 0 8px #6C4DF6; transform: scale(1.1); }
+  .who.dim { opacity: .45; }
+  .who small { display: block; font-size: 10.5px; font-weight: 600; color: #3b3760; }
+  .start { position: absolute; left: 50%; transform: translateX(-50%); bottom: 54px; background: #23C55E; color: #fff; font-size: 19px; padding: 9px 30px; border-radius: 30px; border: 3px solid #1E1B2E; white-space: nowrap; }
+  .start.off { background: #b9b6c7; }
+  .opts { position: absolute; left: 0; right: 0; top: 96px; display: flex; justify-content: center; gap: 16px; }
+  .opt { width: 150px; background: #fff; border: 3px solid #1E1B2E; border-radius: 18px; padding: 14px 10px; text-align: center; color: #1E1B2E; }
+  .opt .i { font-size: 34px; line-height: 1; }
+  .opt b { display: block; font-size: 18px; margin-top: 4px; }
+  .opt small { font-weight: 600; color: #4A4660; font-size: 12px; }
+  .opt.focus { box-shadow: 0 0 0 4px #fff, 0 0 0 8px #6C4DF6; transform: scale(1.06); }
+  .panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-54%); width: 430px; background: #fff; color: #1E1B2E; border: 3px solid #1E1B2E; border-radius: 22px; padding: 16px 20px; text-align: center; }
+  .panel h3 { margin: 0 0 8px; font-size: 22px; }
+  .sc { display: flex; justify-content: center; gap: 18px; margin-bottom: 10px; font-size: 14px; }
+  .sc em { font-style: normal; display: block; width: 46px; height: 46px; border-radius: 50%; background: var(--c); border: 3px solid #1E1B2E; margin: 0 auto 3px; font-size: 23px; line-height: 40px; }
+  .next { background: #F1EEFF; border-radius: 14px; padding: 8px 12px; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .ring { width: 38px; height: 38px; border-radius: 50%; border: 4px solid #6C4DF6; border-right-color: #d9d2fb; font-size: 17px; line-height: 30px; }
+  .dots { display: flex; justify-content: center; gap: 6px; margin-top: 10px; }
+  .dots i { width: 22px; height: 8px; border-radius: 4px; background: #d9d6e6; } .dots i.d { background: #23C55E; } .dots i.n { background: #6C4DF6; }
+  .hud { position: absolute; left: 12px; top: 10px; background: #fff; border: 3px solid #1E1B2E; border-radius: 14px; padding: 3px 10px; font-size: 12px; color: #1E1B2E; }
+  .banner { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #fff; border: 3px solid #1E1B2E; border-radius: 16px; padding: 4px 22px; font-size: 26px; color: #1E1B2E; }
+  .runner { position: absolute; bottom: 30px; width: 44px; text-align: center; font-size: 34px; }
+  .wide { grid-column: 1 / -1; background: #fff; border-radius: 16px; padding: 18px 22px; max-width: 920px; }
+  .wide h2 { margin: 0 0 8px; font-size: 19px; }
+  .wide li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<h1>Auto mode — kids start it themselves with the TV remote</h1>
+<p class="lead">No phone and no parent needed. One button on the TV's first screen, the kids pick who is playing, and the TV plays several runs back to back, then tells them to take a break. Everything is done with the remote's arrows and OK.</p>
+
+<div class="grid">
+
+<figure>
+  <div class="tv"><div class="scr">
+    <div class="sun"></div><div class="hill"></div><div class="path"></div>
+    <div class="title">RunPlay<small>with Pip</small></div>
+    <div class="big">▶ Press OK to play</div>
+    <div class="qr"><i></i>Grown-ups: scan to set up a run</div>
+    <div class="legend"><b>OK</b>Play</div>
+  </div></div>
+  <figcaption><b><span class="num">1</span>First screen</b><span>One big button. The phone code stays in the corner for a parent who wants to choose everything.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="tv"><div class="scr">
+    <div class="q">Who's playing?<small>Pick up to 3</small></div>
+    <div class="row">
+      <div class="who on" style="--c:#FF6B6B"><em>🎎</em>Ayesha</div>
+      <div class="who on focus" style="--c:#4FB7FF"><em>🤴</em>Ibrahim</div>
+      <div class="who" style="--c:#2ED3A6"><em>👸</em>Fatima</div>
+      <div class="who" style="--c:#6C4DF6"><em>🧔</em>Baba</div>
+      <div class="who" style="--c:#FF9A3C"><em>🐻</em>Mama</div>
+      <div class="who" style="--c:#FF8FC7"><em>👶</em>Gulalai<small>rides along</small></div>
+    </div>
+    <div class="start">▶ Start with 2</div>
+    <div class="legend"><b>◀ ▶</b>Move<b>OK</b>Pick<b>▼</b>Start<b>Back</b>Home</div>
+  </div></div>
+  <figcaption><b><span class="num">2</span>The kids pick themselves</b><span>The family is already saved on the Mac, so the TV shows everyone with their avatar. Pip calls each child by name, exactly as in a parent-made run. Picking faces also answers "how many kids".</span></figcaption>
+</figure>
+
+<figure>
+  <div class="tv"><div class="scr">
+    <div class="q">How long?</div>
+    <div class="opts">
+      <div class="opt"><div class="i">🐇</div><b>Quick</b><small>3 runs · about 5 min</small></div>
+      <div class="opt focus"><div class="i">🏃</div><b>Normal</b><small>5 runs · about 10 min</small></div>
+      <div class="opt"><div class="i">🏆</div><b>Big</b><small>8 runs · about 15 min</small></div>
+    </div>
+    <div class="legend"><b>◀ ▶</b>Move<b>OK</b>Go<b>Back</b>Who's playing</div>
+  </div></div>
+  <figcaption><b><span class="num">3</span>How long</b><span>Three sizes, each with a clear end. A parent can set the longest one allowed from the phone.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="tv"><div class="scr" style="background:linear-gradient(#ffd9ec 0 52%, #ffc2de 52% 100%)">
+    <div class="path" style="border-bottom-color:#fff3c4"></div>
+    <div class="hud">Run 2 of 5 · Candy Run</div>
+    <div class="banner">JUMP!</div>
+    <div class="runner" style="left:210px">🎎</div><div class="runner" style="left:330px">🤴</div>
+    <div class="legend"><b>OK</b>Pause<b>Back</b>Stop</div>
+  </div></div>
+  <figcaption><b><span class="num">4</span>During a run</b><span>The same game as now, plus a small "Run 2 of 5" label. Each run uses a different place, and the places already played are not repeated.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="tv"><div class="scr night">
+    <div class="panel">
+      <h3>Candy Run — done!</h3>
+      <div class="sc">
+        <div style="--c:#FF6B6B"><em>🎎</em>Ayesha ⭐ 8</div>
+        <div style="--c:#4FB7FF"><em>🤴</em>Ibrahim ⭐ 7</div>
+      </div>
+      <div class="next"><div class="ring">8</div><span>Next: <b>Under the sea</b> 🐠 · Catch your breath!</span></div>
+      <div class="dots"><i class="d"></i><i class="d"></i><i class="n"></i><i></i><i></i></div>
+    </div>
+    <div class="legend"><b>OK</b>Go now<b>Back</b>Stop</div>
+  </div></div>
+  <figcaption><b><span class="num">5</span>Between runs</b><span>Scores for a few seconds, then a short countdown to the next place. Nobody has to press anything. OK skips the wait.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="tv"><div class="scr night">
+    <div class="panel">
+      <div style="font-size:40px;line-height:1">💧</div>
+      <h3>Great running! Time for a drink.</h3>
+      <div class="sc">
+        <div style="--c:#FF6B6B"><em>🎎</em>Ayesha ⭐ 41</div>
+        <div style="--c:#4FB7FF"><em>🤴</em>Ibrahim ⭐ 37</div>
+      </div>
+      <div class="next" style="background:#EAF8EE">5 runs · 10 minutes of moving</div>
+    </div>
+    <div class="legend"><b>OK</b>Home</div>
+  </div></div>
+  <figcaption><b><span class="num">6</span>The end is a break</b><span>It always stops by itself. To play again, the kids go back to the first screen, where a parent's limit can apply.</span></figcaption>
+</figure>
+
+<div class="wide">
+  <h2>How it would behave, and what I'd decide for you unless you say otherwise</h2>
+  <ul>
+    <li><b>No camera and no "got it wrong" button.</b> With no phone in the room, every call-out earns a star, like the game without the camera today.</li>
+    <li><b>Each child keeps their own level and lessons</b> from the Family screen, so a run is as personal as one a parent sends.</li>
+    <li><b>It always ends.</b> No endless mode. I'd also add a parent setting on the phone: longest session allowed, and a rest time before auto mode can start again (for example 20 minutes).</li>
+    <li><b>Places rotate</b> and the runs get slightly harder as they go, then ease off on the last one.</li>
+    <li><b>Language and music</b> follow whatever the parent last chose.</li>
+    <li><b>Sound.</b> The first OK press on the remote is what unlocks sound and full screen, so this flow fixes that step too.</li>
+  </ul>
+  <h2 style="margin-top:14px">Questions for you</h2>
+  <ol>
+    <li>Pick faces (as drawn), or only choose "1, 2 or 3 kids" with no names?</li>
+    <li>Are three sizes right, or should it be one fixed length?</li>
+    <li>Should a parent limit exist from day one, or later?</li>
+  </ol>
+</div>
+
+</div>
+</body>
+</html>

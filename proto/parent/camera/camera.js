@@ -21,6 +21,7 @@
   const DRY_KEY = REMOTE ? 'runplay.camera.dryRemote' : 'runplay.camera.dry';   // remembered separately: test page defaults to dry, remote to real
   const COSTUME_KEY = 'runplay.camera.costumes';
   const DEBUG_KEY = 'runplay.camera.debug';                  // skeleton lines on the full-screen camera
+  const REC_OFF_KEY = 'runplay.camera.recordOff';            // "Record video" switched off by hand: holds even for a run sent with "Record this run"
   const REC_KEY = 'runplay.camera.record';                   // "Record video" switch
   const Ui = window.RunPlayCameraUi;
   const REMOTE_CAMERA_WIDTH = 1280, REMOTE_CAMERA_HEIGHT = 720;   // full-screen mode asks for a wide picture: less is cropped away
@@ -32,7 +33,7 @@
   const ANCHOR_MIN_VISIBILITY = 0.55;
   const MIN_TAP_PX = 64;                                     // a person's tap target is never smaller than this
   const BOX_POINTS = [0, 7, 8, 11, 12, 13, 14, 23, 24, 25, 26, 27, 28];
-  const AVATAR_ICONS = { kid: '🏃', robot: '🤖', hero: '🦸', fairy: '🧚', grandparent: '👴' };
+  const AVATAR_ICONS = Ui.AVATAR_ICONS;                // icons and the unknown-id fallback live in ui-logic.js (tested)
   const CAMERA_WIDTH = 640, CAMERA_HEIGHT = 480, CAMERA_FPS = 30;
   const CAMERA_MAX_WIDTH = 1280, CAMERA_MAX_HEIGHT = 720;   // never ask the camera for more than 720p (the recording uses the same stream)
   // recording (on this device only; nothing is uploaded)
@@ -79,7 +80,7 @@
     testLine: $('test-line'), log: $('log'), costumes: $('costumes'),
     cam: $('cam'), rBack: $('r-back'), rFlip: $('r-flip'), rMore: $('r-more'), rRec: $('r-rec'), rPill: $('r-pill'), rPlayers: $('r-players'),
     rGo: $('r-go'), rCtl: $('r-ctl'), rPause: $('r-pause'), rStop: $('r-stop'), rResults: $('r-results'), rResultsTitle: $('r-results-title'),
-    rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rSwap: $('r-swap'), rGoSome: $('r-go-some'), sFlip: $('s-flip'),
+    rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rRecNote: $('r-rec-note'), rSwap: $('r-swap'), rGoSome: $('r-go-some'), sFlip: $('s-flip'),
     rSheet: $('r-sheet'), sFront: $('s-front'), sBack: $('s-back'), sSide: $('s-side'), sCostumes: $('s-costumes'), sRecord: $('s-record'),
     sPractice: $('s-practice'), sAnyway: $('s-anyway'), sTimer: $('s-timer'), sLive: $('s-live'), sGuide: $('s-guide'), sSaveVideo: $('s-save-video'), sSaveJson: $('s-save-json'),
     sAdvanced: $('s-advanced'), sAdvBody: $('s-adv-body'), sDebug: $('s-debug'), sFile: $('s-file'), sInfo: $('s-info'),
@@ -145,7 +146,7 @@
   }
   function playerFor(slot) {
     const p = state.players[slot];
-    const avatar = p ? (AVATAR_ICONS[p.avatar] ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
+    const avatar = Ui.avatarId(p);
     return {
       id: p ? p.id : 'slot' + slot,
       icon: AVATAR_ICONS[avatar], avatar: avatar,
@@ -437,6 +438,20 @@
     rec.mime = REC_MIME_TYPES.find((m) => { try { return window.MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
   }
 
+  // Is the video of this run wanted? "Record this run" on the remote switches it on for that run; the switch in ⋯
+  // can still turn it off (remembered), and switches it on for runs that did not ask.
+  function wantsVideo() {
+    const run = (typeof remote !== 'undefined') ? (remote.pending || remote.last) : null;
+    if (run && run.record === true) { return !stored(REC_OFF_KEY, false); }
+    return rec.autoOn;
+  }
+  // one line for the results card and the details file when a wanted video did not happen
+  function videoNote() {
+    const wanted = !!rec.requested || wantsVideo();
+    let why = '';
+    if (wanted && !rec.last && !rec.recorder) { why = !rec.supported ? 'this browser cannot record video (no MediaRecorder)' : (rec.error || (rec.requested ? 'the recording was empty' : 'the run never started here')); }
+    return { wanted: wanted, recorded: !!rec.last, bytes: rec.last ? rec.last.bytes || rec.bytes : rec.bytes, mime: rec.mime, upright: rec.upright !== false, keptOnThisDeviceOnly: true, problem: why };
+  }
   function stamp(d) {
     const p = (n) => String(n).padStart(2, '0');
     return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
@@ -540,8 +555,10 @@
     if (rec.recorder && msg.recId && !rec.recId) { rec.recId = cleanId(msg.recId); }
     const running = msg.state === 'ready' || msg.state === 'playing' || msg.state === 'paused';
     if (!running) { rec.suppress = false; }
-    if (rec.autoOn && !rec.recorder && running && !rec.suppress) {
+    if (wantsVideo() && !rec.recorder && running && !rec.suppress) {
+      rec.requested = true;
       startRecording('run');
+      if (!rec.recorder && !rec.error) { rec.error = rec.supported ? 'Could not start recording.' : 'This browser cannot record video.'; }
     } else if (rec.recorder && rec.startedBy === 'run' && !running) {
       stopRecording('the run ended (' + msg.state + ')');
     }
@@ -714,6 +731,7 @@
         ? 'Camera at the side. Jump and duck are scored; left and right are NOT (they cannot be seen from the side). Player 1 is the one nearest the camera. With more than one player they may hide each other.'
         : 'Camera beside or under the TV, looking at the players’ faces.');
     state.tracker.setView(v);
+    trace.op(performance.now(), { op: 'view', view: v });
   }
   function setView(view) {
     if (state.view === view) { return; }
@@ -742,6 +760,7 @@
     state.tracker.setFlipOrder(state.flip);
     if (how === 'manual') { state.tracker.startManual(expectedCount() || MAX_PLAYERS); }
     else { state.tracker.startCalibration(expectedCount()); }
+    trace.op(performance.now(), how === 'manual' ? { op: 'manual', n: expectedCount() || MAX_PLAYERS } : { op: 'auto', n: expectedCount() });
     logAssign(how === 'manual' ? 'pick players by hand' : 'automatic assignment started', { players: expectedCount() });
   }
   function startCalibration() { beginAssignment('auto'); }
@@ -795,7 +814,7 @@
     if (remote.on) { remoteTap(hit, e); return; }        // full-screen camera: hint-led tagging
     const person = hit.slot !== null ? state.lastFrame.frame.people.find((p) => p.slot === hit.slot && !p.calibrating || p.slot === hit.slot && p.trackId === hit.trackId) : null;
     if (person && person.unsure) {                       // "unsure — tap to confirm"
-      state.tracker.confirm(hit.slot);
+      state.tracker.confirm(hit.slot); trace.op(performance.now(), { op: 'confirm', slot: hit.slot });
       logAssign('confirmed by tap', { slot: hit.slot, player: playerFor(hit.slot).name });
       closeChooser();
       return;
@@ -841,8 +860,9 @@
 
   function assignPerson(trackId, slot) {
     closeChooser();
-    if (state.tracker.mode() !== 'manual') { state.tracker.startManual(expectedCount() || MAX_PLAYERS); }
+    if (state.tracker.mode() !== 'manual') { state.tracker.startManual(expectedCount() || MAX_PLAYERS); trace.op(performance.now(), { op: 'manual', n: expectedCount() || MAX_PLAYERS }); }
     const okay = state.tracker.assign(trackId, slot);
+    if (okay) { traceAssign(trackId, slot); }
     logAssign(slot === null ? 'tapped: not playing' : 'tapped: assigned', { trackId: trackId, slot: slot, player: slot === null ? null : playerFor(slot).name, ok: okay });
     if (!okay) { addLog('info', 'That person moved out of the picture. Tap them again.'); }
     else if (slot !== null) { addLog('info', playerFor(slot).name + ' picked. Stand still for a second.'); }
@@ -912,7 +932,9 @@
     }
     state.videoSize = size;
     state.tracker.setAspect(geo.picW / geo.picH);
+    if (state.traceAspect !== geo.picW / geo.picH) { state.traceAspect = geo.picW / geo.picH; trace.op(now, { op: 'aspect', aspect: Math.round(state.traceAspect * 10000) / 10000 }); }
     const frame = state.tracker.update(now, poses);
+    trace.frame(now, runClock(now), poses);
     state.lastFrame = { poses: poses, frame: frame, at: now };
 
     const stats = state.stats;
@@ -969,12 +991,26 @@
 
   // ---------- details of a run: what the camera measured and decided, for working out afterwards why ----------
   // Numbers only: no picture, no video. Sent to the Mac beside the TV's own log when the run was recorded (README).
-  const DIAG_SAMPLE_MS = 250, DIAG_MAX_SAMPLES = 24, DIAG_MAX_BYTES = 280000;
-  const diag = { on: false, callouts: {}, detections: [], cheers: [], clock: [], fps: [], startedWall: 0, lastFpsAt: -1e9, uploaded: null };
+  const DIAG_SAMPLE_MS = 250, DIAG_MAX_SAMPLES = 24, DIAG_MAX_BYTES = 700000;
+  const TRACE_BEFORE_GO_MS = 30000;                   // how much of the tagging before GO goes into the file
+  const trace = Detect.createTrace(240000);
+  // a tag in the trace says WHERE the tagged person was: a replay finds them by place, not by track number
+  function traceAssign(trackId, slot) {
+    const t = ((state.lastFrame && state.lastFrame.frame.tracks) || []).find((x) => x.id === trackId);
+    trace.op(performance.now(), { op: 'assign', slot: slot, x: t ? r3(t.cx) : null, y: t ? r3(t.cy) : null });
+  }
+  // how the tracker stands right now, for the head of a trace that starts here
+  function traceHead(fromT) {
+    const people = (state.lastFrame && state.lastFrame.frame.people) || [];
+    return { view: state.view, aspect: Math.round((geo.picW / geo.picH) * 10000) / 10000, mode: state.tracker.mode(), players: state.tracker.playerCount(), maxPlayers: MAX_PLAYERS,
+      startsAtMs: Math.round(fromT), goAtMs: Math.round(diag.goPerf) };
+  }
+  const diag = { goPerf: 0, runMinusPage: null, on: false, callouts: {}, detections: [], cheers: [], clock: [], fps: [], startedWall: 0, lastFpsAt: -1e9, uploaded: null };
   function r3(v) { return (typeof v === 'number' && isFinite(v)) ? Math.round(v * 1000) / 1000 : null; }
   function diagStart() {
     diag.on = true; diag.callouts = {}; diag.detections = []; diag.cheers = []; diag.clock = []; diag.fps = [];
-    diag.startedWall = Date.now(); diag.lastFpsAt = -1e9; diag.uploaded = null;
+    diag.startedWall = Date.now(); diag.lastFpsAt = -1e9; diag.uploaded = null; diag.goPerf = performance.now();
+    diag.facing = {};
     state.cheersSent = 0;
   }
   function diagCallout(index) {
@@ -998,6 +1034,7 @@
   // Called for every camera frame while a run is being scored: what each called player's numbers were inside the window.
   function diagSample(frame, rt) {
     if (!diag.on || !state.scorer) { return; }
+    diag.runMinusPage = rt - (state.lastFrame ? state.lastFrame.at : performance.now());
     if (rt - diag.lastFpsAt >= 5000 && diag.fps.length < 120) {
       diag.lastFpsAt = rt;
       diag.fps.push({ runMs: Math.round(rt), fps: Math.round(state.stats.fps * 10) / 10, detectMs: Math.round(state.stats.inferMs || 0), posesSeen: state.lastFrame ? state.lastFrame.poses.length : null, peopleFollowed: frame.tracks.length });
@@ -1011,6 +1048,18 @@
       const person = frame.people.find((p) => p.slot === slot), d = diagPlayer(c, pl.id), m = person && person.metrics;
       const st = person ? person.state : 'no such player';
       d.frames++; d.states[st] = (d.states[st] || 0) + 1;
+      const b = state.tracker.baseline(slot);
+      if (b && (!d.standingPose || d.standingPose.takenAtRunMs !== toRun(b.takenT) || d.standingPose.sidewaysFromRunMs !== toRun(b.restT))) {
+        // the resting pose the moves in this window are measured from (the last one, if it was re-taken inside the window)
+        d.standingPose = { centreX: r3(b.cx), shoulderY: r3(b.sy), unit: r3(b.unit), sizeFrom: b.unitFrom, takenAtRunMs: toRun(b.takenT), takenBecause: b.takenWhy || '',
+          sidewaysFromRunMs: toRun(b.restT), retakenInWindow: (d.standingPose ? (d.standingPose.retakenInWindow || 0) + 1 : 0) };
+      }
+      // which way round the model names the shoulders: "left" at the larger x = facing the camera
+      const tk = person && frame.tracks.find((x) => x.slot === slot), lm = tk && state.lastFrame && state.lastFrame.poses[tk.poseIndex];
+      if (lm && lm[11] && lm[12]) {
+        const fc = diag.facing[pl.id] || (diag.facing[pl.id] = { frames: 0, leftShoulderAtLargerX: 0, noseVisibleSum: 0 });
+        fc.frames++; if (lm[11].x > lm[12].x) { fc.leftShoulderAtLargerX++; } fc.noseVisibleSum += (lm[0] && lm[0].visibility) || 0;
+      }
       if (person && person.visible) { d.seen++; d.framing = person.framing; }
       if (m) {
         d.maxRise = hi(d.maxRise, m.rise); d.minRise = lo(d.minRise, m.rise); d.maxHeadRise = hi(d.maxHeadRise, m.headRise); d.minHeadRise = lo(d.minHeadRise, m.headRise);
@@ -1026,6 +1075,8 @@
       }
     }
   }
+  // tracker times are page-clock ms; in the file they are run-clock ms (negative = before the run started)
+  function toRun(perfMs) { return (typeof perfMs === 'number' && diag.runMinusPage !== null) ? Math.round(perfMs + diag.runMinusPage) : null; }
   function diagVerdict(r, rt) {
     if (!diag.on) { return; }
     const c = diagCallout(r.eventIndex);
@@ -1053,7 +1104,8 @@
       }
       return Object.assign({}, c, { players: players });
     });
-    const base = state.players.map((p, i) => { const b = state.tracker.baseline(i); return b ? { slot: i, sizeFrom: b.unitFrom, unit: r3(b.unit), shoulderY: r3(b.sy), centreX: r3(b.cx), framing: b.framing || null } : { slot: i, calibrated: false }; });
+    const base = state.players.map((p, i) => { const b = state.tracker.baseline(i); return b ? { slot: i, sizeFrom: b.unitFrom, unit: r3(b.unit), shoulderY: r3(b.sy), centreX: r3(b.cx), framing: b.framing || null,
+      takenAtRunMs: toRun(b.takenT), takenBecause: b.takenWhy || '', sidewaysFromRunMs: toRun(b.restT), backToCameraAtCalibration: !!b.facingAway } : { slot: i, calibrated: false }; });
     const out = {
       kind: 'camera-details', v: 1, recId: remote.recId || null, startedAtMs: diag.startedWall, savedAtMs: Date.now(),
       note: 'Numbers the phone camera page measured and decided. No picture or video. rise/shift/tilt are in body units (see README thresholds).',
@@ -1063,15 +1115,31 @@
       scoring: { practiceOnly: state.dryRun, notScoringBecause: state.mismatch || '', recipeFrom: state.recipeSource || '', assignment: state.tracker.mode(), cheersSent: state.cheersSent || 0, judgesSent: state.judgesSent || 0,
         thresholds: { jumpRise: Detect.THRESHOLDS.JUMP_RISE, jumpHeadRise: Detect.THRESHOLDS.JUMP_HEAD_RISE, jumpMinSpeed: Detect.THRESHOLDS.JUMP_MIN_SPEED, duckDrop: Detect.THRESHOLDS.DUCK_DROP,
           duckHeadDrop: Detect.THRESHOLDS.DUCK_HEAD_DROP, leanShift: Detect.THRESHOLDS.LEAN_SHIFT, leanTilt: Detect.THRESHOLDS.LEAN_TILT } },
-      recipe: state.recipe ? { id: state.recipe.id || null, title: state.recipe.title || '', durationMs: state.recipe.durationMs, events: state.recipe.events.length } : null,
-      players: state.players.map((p, i) => ({ slot: i, id: p.id, name: p.name })),
+      recipe: state.recipe ? { id: state.recipe.id || null, title: state.recipe.title || '', durationMs: state.recipe.durationMs, eventCount: state.recipe.events.length,
+        events: state.recipe.events.map((e) => ({ type: e.type, t: e.t, hitT: e.hitT, move: e.move || null, target: e.target ?? null, trick: !!e.trick })) } : null,
+      players: state.players.map((p, i) => ({ slot: i, id: p.id, name: p.name, mode: p.mode || 'play' })),
       standingPose: base,
+      // which way the player seemed to face: with the camera in front and a raw (un-mirrored) picture the model's "left"
+      // shoulder is at the larger x. A low share means back to the camera, or a mirrored picture.
+      facing: Object.keys(diag.facing || {}).map((id) => { const f = diag.facing[id]; return { playerId: id, frames: f.frames, leftShoulderAtLargerXShare: f.frames ? r3(f.leftShoulderAtLargerX / f.frames) : null, noseVisibility: f.frames ? r3(f.noseVisibleSum / f.frames) : null }; }),
+      video: videoNote(),
       tally: state.scorer ? state.scorer.tally : null,
       taps: state.tapLog.slice(),
       assignments: state.assignLog.slice(-80),
       callouts: callouts, detections: diag.detections, cheers: diag.cheers, tvClock: diag.clock, speed: diag.fps
     };
     let text = JSON.stringify(out);
+    // the trace (for replaying the run through the detector) takes whatever room is left, thinned if it has to be
+    // from the moment tagging began (so a replay tags the same people), else the last 30 s before GO
+    const began = trace.lastStart(diag.goPerf);
+    const from = began !== null ? Math.max(0, began - 50) : Math.max(0, diag.goPerf - TRACE_BEFORE_GO_MS);
+    for (const every of [1, 2, 3, 4, 6]) {
+      const tr = trace.dump(from, traceHead(from), every), trText = JSON.stringify(tr);
+      if (text.length + trText.length <= DIAG_MAX_BYTES || every === 6) {
+        if (text.length + trText.length <= DIAG_MAX_BYTES) { out.trace = tr; text = JSON.stringify(out); } else { out.traceLeftOut = 'too big'; }
+        break;
+      }
+    }
     if (text.length > DIAG_MAX_BYTES) {                 // keep it small: thin the samples first, then the long lists
       for (const c of out.callouts) { for (const id of Object.keys(c.players)) { c.players[id].samples = c.players[id].samples.filter((x, i) => i % 3 === 0); } }
       out.trimmed = 'samples'; text = JSON.stringify(out);
@@ -1085,11 +1153,18 @@
     diag.on = false;
     if (!remote.last || remote.last.record !== true) { diag.uploaded = { ok: false, why: 'the run was not recorded' }; return; }
     if (!remote.recId) { diag.uploaded = { ok: false, why: 'the TV gave no recording id' }; return; }
-    const id = remote.recId.slice(0, 57) + '-camera', body = buildDetails();
-    fetch('/api/recordings?id=' + encodeURIComponent(id) + '&kind=log&ext=json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
+    const id = remote.recId.slice(0, 57) + '-camera', asked = performance.now();
+    diag.uploaded = { ok: false, why: 'not sent yet' };
+    // wait a moment for the video to finish, so the file can say whether there is one (the video itself stays here)
+    const send = () => {
+      if (rec.recorder && performance.now() - asked < 4000) { window.setTimeout(send, 250); return; }
+      const body = buildDetails();
+      fetch('/api/recordings?id=' + encodeURIComponent(id) + '&kind=log&ext=json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
       .then((res) => res.json().then((j) => { diag.uploaded = { ok: res.ok && !!j.ok, file: j.file || '', bytes: body.length, why: j.error || '' }; }))
       .catch((e) => { diag.uploaded = { ok: false, why: String(e && e.message ? e.message : e), bytes: body.length }; })
       .then(() => { addLog('info', diag.uploaded.ok ? 'Run details saved on the Mac (' + diag.uploaded.file + ').' : 'Run details were not saved: ' + diag.uploaded.why); });
+    };
+    send();
   }
   // ⋯ → Advanced: what the camera thinks is going on, in one line.
   function debugText() {
@@ -1221,8 +1296,9 @@
     const S = a.sw, L = a.L, R = a.R;
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2, S * 0.04); ctx.strokeStyle = INK;
-    if (kind === 'hero') {
-      const drop = S * 1.5, flare = S * 0.42;
+    if (kind === 'hero' || kind === 'prince') {
+      // the prince's cape is the hero's, cut short
+      const drop = S * (kind === 'prince' ? 0.85 : 1.5), flare = S * (kind === 'prince' ? 0.3 : 0.42);
       ctx.fillStyle = color;
       if (state.view === 'back') {
         // seen from behind the whole cape shows
@@ -1254,6 +1330,12 @@
     }
     ctx.restore();
   }
+  // A bow: two triangles and a knot. (x, y) is the knot, w the reach of each side.
+  function drawBow(x, y, w, color) {
+    ctx.fillStyle = color;
+    for (const dir of [-1, 1]) { pathPoly([[x, y], [x + dir * w, y - w * 0.6], [x + dir * w, y + w * 0.6]]); ctx.fill(); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(x, y, w * 0.26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
   // Things worn on the head: drawn after the skeleton.
   function drawCostumeFront(kind, a, color) {
     if (!a.head || a.hr < 5) { return; }
@@ -1270,6 +1352,26 @@
       pathPoly([[h.x - w, y], [h.x - w * 0.95, y - t * 0.7], [h.x - w * 0.5, y - t * 0.3], [h.x, y - t * 1.15], [h.x + w * 0.5, y - t * 0.3], [h.x + w * 0.95, y - t * 0.7], [h.x + w, y]]);
       ctx.fill(); ctx.stroke();
       ctx.fillStyle = color; ctx.beginPath(); ctx.arc(h.x, y - t * 0.45, r * 0.13, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'princess' || kind === 'prince') {
+      // princess: a small tiara with one jewel; prince: a wider crown with three points and a band
+      const big = kind === 'prince', y = h.y - r * 1.0, w = r * (big ? 0.95 : 0.7), t = r * (big ? 0.75 : 0.5);
+      ctx.fillStyle = '#FFC93C';
+      if (big) { pathPoly([[h.x - w, y], [h.x - w, y - t], [h.x - w * 0.5, y - t * 0.5], [h.x, y - t * 1.1], [h.x + w * 0.5, y - t * 0.5], [h.x + w, y - t], [h.x + w, y]]); }
+      else { pathPoly([[h.x - w, y], [h.x - w * 0.55, y - t * 0.45], [h.x, y - t * 1.2], [h.x + w * 0.55, y - t * 0.45], [h.x + w, y]]); }
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(h.x, y - t * (big ? 0.38 : 0.42), r * (big ? 0.14 : 0.12), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (kind === 'bear') {
+      // two round ears on top of the head, and a small scarf bow under the chin (not from behind)
+      for (const dir of [-1, 1]) {
+        const ex = h.x + dir * r * 0.78, ey = h.y - r * 0.92;
+        ctx.fillStyle = '#A9744F'; ctx.beginPath(); ctx.arc(ex, ey, r * 0.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#F2C9A5'; ctx.beginPath(); ctx.arc(ex, ey, r * 0.19, 0, Math.PI * 2); ctx.fill();
+      }
+      if (state.view === 'front') { drawBow(a.mx, a.my - r * 0.05, r * 0.42, color); }
+    } else if (kind === 'doll') {
+      // a hair bow either side of the head
+      drawBow(h.x - r * 1.05, h.y - r * 0.55, r * 0.4, color);
+      drawBow(h.x + r * 1.05, h.y - r * 0.55, r * 0.4, color);
     } else if (kind === 'robot') {
       const top = h.y - r * 1.05;
       ctx.beginPath(); ctx.moveTo(h.x, top); ctx.lineTo(h.x, top - r * 0.8);
@@ -1633,6 +1735,7 @@
       if (used[i]) { continue; }
       const t = people.shift();
       const okay = state.tracker.assign(t.id, i);
+      if (okay) { traceAssign(t.id, i); }
       logAssign('start without tagging: assigned in order', { trackId: t.id, slot: i, player: playerFor(i).name, ok: okay });
     }
   }
@@ -1642,7 +1745,7 @@
     const lf = state.lastFrame;
     const person = (hit.slot !== null && hit.slot !== undefined) ? lf.frame.people.find((p) => p.slot === hit.slot) : null;
     if (person && person.unsure) {
-      state.tracker.confirm(hit.slot);
+      state.tracker.confirm(hit.slot); trace.op(performance.now(), { op: 'confirm', slot: hit.slot });
       logAssign('confirmed by tap', { slot: hit.slot, player: playerFor(hit.slot).name });
       state.lastTap.result = 'confirmed';
       renderRemote();
@@ -1742,7 +1845,7 @@
       remote.pick = i;
     } else if (taggedFlags()[i]) {
       const t = lf && lf.frame.tracks.find((x) => x.slot === i);
-      if (t) { state.tracker.assign(t.id, null); logAssign('untagged from the chip', { slot: i, player: playerFor(i).name }); }
+      if (t) { state.tracker.assign(t.id, null); traceAssign(t.id, null); logAssign('untagged from the chip', { slot: i, player: playerFor(i).name }); }
       else { beginAssignment('manual'); }              // that person is out of the picture: nothing to untag, start over
       remote.pick = i;
     } else { remote.pick = remote.pick === i ? null : i; }
@@ -1770,6 +1873,9 @@
       remote.last = run; remote.pending = null; remote.started = true; remote.stopped = false;
       remote.phase = 'starting';
       remote.recId = '';
+      rec.requested = false; rec.error = '';
+      if (rec.last && rec.last.videoUrl) { try { URL.revokeObjectURL(rec.last.videoUrl); } catch (e) { /* already gone */ } }
+      rec.last = null;                                    // the results card only ever offers THIS run's video
       diagStart();
       state.recipeAt = performance.now(); state.stale = false;      // the recipe we hold IS this run's recipe
       addLog('info', 'GO: run sent to the TV.');
@@ -1810,7 +1916,7 @@
   function sendPrepare(recipe) {
     post('tv', { type: 'prepare', title: recipe.title || 'Run', env: recipe.env,
       players: recipe.players.map((p) => ({ id: p.id, name: p.name, color: p.color,
-        avatar: AVATAR_ICONS[p.avatar] ? p.avatar : (p.kind === 'grownup' ? 'grandparent' : 'kid'), kind: p.kind })) }).catch(() => {});
+        avatar: Ui.avatarId(p), kind: p.kind })) }).catch(() => {});
   }
   function remoteOnStatus(msg) {
     if (!remote.on) { return; }
@@ -1873,10 +1979,11 @@
     const trouble = framingTrouble();
     const unsure = state.players.map((p, i) => { const q = people.find((x) => x.slot === i); return !!q && !!q.unsure; });
     // tagged but the camera does not know their standing pose yet (just tagged, or they walked somewhere else)
-    let stillName = '', lostName = '';
+    let stillName = '', lostName = '', behindName = '';
     state.players.forEach((p, i) => {
       const q = people.find((x) => x.slot === i);
       if (!q) { return; }
+      if (!behindName && state.view === 'front' && q.visible && q.facingAway) { behindName = p.name; }
       if (!stillName && q.visible && (q.state === 'calibrating' || (q.metrics && (q.metrics.moved || q.metrics.settling)))) { stillName = p.name; }
       if (!lostName && q.state === 'lost' && q.lostMs > 1500) { lostName = p.name; }
     });
@@ -1886,7 +1993,7 @@
     // the one hint
     let hint = { text: '', kind: 'info' };
     if (setup || phase === 'none') {
-      hint = Ui.setupHint({ note: remote.note || '', stillName: stillName, countdown: countLeft(), error: remote.msg, noRun: phase === 'none', sending: remote.sending, cameraOn: !!state.stream || remote.guide !== -1,
+      hint = Ui.setupHint({ note: remote.note || '', stillName: stillName, behindName: behindName, countdown: countLeft(), error: remote.msg, noRun: phase === 'none', sending: remote.sending, cameraOn: !!state.stream || remote.guide !== -1,
         modelReady: state.modelState === 'ready', peopleSeen: state.lastFrame ? state.lastFrame.frame.tracks.length : 0,
         tooClose: trouble.tooClose, closeName: trouble.closeName, outName: trouble.outName,
         names: state.players.map((p) => p.name), tagged: manual ? tagged : tagged.map(() => false), unsure: unsure, selected: remote.pick,
@@ -1967,7 +2074,7 @@
         const sc = tv.find((s) => s.id === id) || {};
         const rp = recipe ? recipe.players.find((p) => p.id === id) : null;
         const slot = state.players.findIndex((p) => p.id === id);
-        const avatar = rp ? (AVATAR_ICONS[rp.avatar] ? rp.avatar : (rp.kind === 'grownup' ? 'grandparent' : 'kid')) : 'kid';
+        const avatar = Ui.avatarId(rp);
         const real = slot >= 0 && state.scorer ? Ui.realMoves(state.scorer.results, id) : '';
         return { icon: AVATAR_ICONS[avatar], color: (rp && typeof rp.color === 'string') ? rp.color : '#6C4DF6', name: sc.name || (rp && rp.name) || id,
           // the TV's own count of real moves when it sends one (`cheers`), else what this page saw
@@ -1985,8 +2092,12 @@
           return row;
         }));
         el.rAgain.hidden = !remote.last;
-        el.rSaveVideo.hidden = !rec.last;
       }
+      // (outside the signature check: the video finishes a moment after the results arrive)
+      const vn = videoNote();
+      el.rSaveVideo.hidden = !rec.last;
+      el.rRecNote.hidden = !(vn.wanted && vn.problem);
+      el.rRecNote.textContent = vn.problem ? 'No video of this run: ' + vn.problem + '.' : '';
     } else { remote.resSig = ''; }
 
     if (!el.rSheet.hidden) { renderSheet(); }
@@ -1998,7 +2109,7 @@
     el.sBack.setAttribute('aria-pressed', String(state.view === 'back'));
     el.sSide.setAttribute('aria-pressed', String(state.view === 'side'));
     el.sCostumes.checked = state.costumes;
-    el.sRecord.checked = rec.autoOn; el.sRecord.disabled = !rec.supported;
+    el.sRecord.checked = wantsVideo(); el.sRecord.disabled = !rec.supported;
     el.sPractice.checked = state.dryRun;
     el.sDebug.checked = state.debug;
     el.sAnyway.hidden = remote.phase !== 'setup';
@@ -2120,6 +2231,7 @@
   el.recAuto.addEventListener('change', () => {
     rec.autoOn = el.recAuto.checked;
     remember(REC_KEY, rec.autoOn);
+    remember(REC_OFF_KEY, !rec.autoOn);                  // an explicit "off" also holds for runs sent with "Record this run"
     // switched on while a run is already going: start now
     const st = state.status && state.status.state;
     if (rec.autoOn && !rec.recorder && (st === 'ready' || st === 'playing' || st === 'paused')) { startRecording('run'); }

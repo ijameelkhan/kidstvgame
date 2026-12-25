@@ -173,6 +173,39 @@ player then walks back to their spot. The tracker copes with that on its own:
 - **⋯ → Start in 10 seconds**: beeps once a second on the phone, then starts as GO would (untagged
   players are taken in order). Tap the pill to stop it. Made for propping the phone and walking back.
 
+### Sideways moves are measured from where the player last stood
+
+Children do not step back to the middle after a side-step, so the sideways resting place follows the
+player: wherever their shoulders have stayed for `REST_MS` (within `REST_TOL` body lengths) is where the
+next left or right is measured from. Step left and stay: "left". Step right from there: "right". Coming
+back the other way within `RETURN_HOME_MS` of settling is "coming back", not a new move. Height is not
+re-taken this way (a held duck is not standing; `DUCK_NO_REBASE_MS`).
+
+"Has the player walked nearer or further?" compares shoulder width, head-to-shoulder height and torso
+length each on its own and believes the one that changed least; with only one of them visible the size
+is taken as unchanged. (In the first real run a side-step with the body turned made the shoulders look
+half as wide, which was read as "walked away" and froze everything after it.)
+
+Left and right are the player's OWN left and right. With the camera in front and a raw picture the
+player's left is towards the larger x; the selfie and the back camera both give the detector the raw,
+un-mirrored picture (only the preview is mirrored). If the shoulders are the wrong way round for a
+camera in front, the hint asks "Is the camera behind Aisha? Set it in ⋯"; the page does not switch by
+itself. `test/detect.test.js` pins the convention for front/behind x raw/mirrored, and side.
+
+### Video of the run
+
+"Record this run" on the remote switches the camera's video on for that run. ⋯ → Record video shows it
+on and can switch it off (remembered until switched on again). The results card shows **Save the video
+of this run** when there is one, or one line saying why there is none. The video never leaves the phone.
+
+### Replaying a real run
+
+    node proto/parent/camera/test/replay.js proto/recordings/<recId>-camera.json [front|back|side] [mirrored]
+
+prints per call-out what the phone decided in the run and what today's detector decides from the same
+landmarks; the optional words replay it as if the camera position or mirroring had been different.
+It needs the `trace` in the file (below).
+
 ### Run details saved on the Mac (no AirDrop)
 
 When the run was sent with **record** on (and not in practice), at the results screen the page posts
@@ -181,7 +214,7 @@ one small JSON file of numbers to the Mac, next to the TV's own run log:
     POST /api/recordings?id=<recId>-camera&kind=log&ext=json   ->   proto/recordings/<recId>-camera.json
 
 `recId` is the TV's recording id from `runinfo` / `status`, so `<recId>.json` (TV) and
-`<recId>-camera.json` (phone) pair up. About 45 KB for a 1-minute run, capped under 300 KB. It holds
+`<recId>-camera.json` (phone) pair up. About 250 KB for a 1-minute run (mostly the trace), capped at 700 KB. It holds
 no picture, no video and no names beyond the recipe's player ids/names:
 
 - `camera`: frame size, front/back, mirrored preview, stage turn, frame turned back, viewport, speed.
@@ -194,6 +227,16 @@ no picture, no video and no names beyond the recipe's player ids/names:
   their states, the extremes of rise / head rise / shift / tilt / up-speed, a few samples through the
   window, the cheer (when sent) and the verdict with its reason.
 - `detections`, `cheers`, `tvClock` (every TV status with the run clock the page derived), `speed`.
+- per call-out and player `standingPose`: the resting pose the moves were measured from (centre, shoulder
+  height, unit), when and why it was last taken, and since when the sideways resting place holds.
+- `facing`: how often the model's left shoulder was at the larger x (near 1 = facing a camera in front;
+  near 0 = back to the camera, or a mirrored picture), and how visible the nose was.
+- `video`: wanted, recorded, size, and the problem if there is none.
+- `recipe.events`: type, times, move, target, trick for every event.
+- `trace`: for every camera frame from the moment tagging began (at most 4 minutes back), nine landmarks per person (nose, ears, shoulders,
+  hips, knees) as whole numbers, plus every tag/untag/view change. About 110 bytes a frame, so a
+  1-minute run is about 250 KB in all; the file is capped at 700 KB and the trace is thinned (every
+  2nd, 3rd... frame, `every`) to fit. No picture can be rebuilt from it.
 
 The file also shows up in `GET /api/recordings` as an entry of its own (with `ok: false`, since it has
 no video); the server needed no change. ⋯ → Advanced shows a live line of the same state, e.g.
@@ -210,6 +253,16 @@ In the run: "Can't see Aisha" when a player has been gone for 1.5 s, and "Aisha,
 second…" between call-outs while a new standing pose is being taken.
 Nothing shows when everybody is tagged and framed. The wording and order live in `ui-logic.js`
 (`setupHint`, `runHint`) and are tested in `test/ui.test.js`.
+
+### Avatars
+
+Icons for chips and name tags come from `AVATAR_ICONS` in `ui-logic.js` (kid, robot, hero, fairy,
+grandparent, giant, princess, prince, doll, bear, baby; the same icons as `parent/app.js`, checked by
+a test). An avatar id this page does not know falls back to
+the runner (or the grandparent for a grown-up), tested in `test/ui.test.js`, which also checks that
+every id in `shared/content.js` has an icon. Costumes: hero cape, fairy wings and crown, robot antenna
+and visor, princess tiara, prince crown and short cape, bear ears and a small bow, doll hair bows;
+giant and baby have none.
 
 ### Options (the ⋯ button; a sheet on the right, all remembered on this phone)
 

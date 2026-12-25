@@ -56,6 +56,9 @@
     if (i !== -1 && s.names[i] && !nobodyToTap) { return say('Tap ' + s.names[i]); }
     // tagged, but their standing pose is not known yet (or they have moved): it takes about a second of standing still
     if (s.stillName) { return say(s.stillName + ', stand still for a second…'); }
+    // the shoulders are the wrong way round for a camera in front: it is probably looking at their back,
+    // and then left and right would be scored the wrong way round
+    if (s.behindName) { return say('Is the camera behind ' + s.behindName + '? Set it in ⋯', 'warn'); }
     if (nobodyToTap) { return say('Can’t see ' + s.names[i] + ' yet — step into view'); }
     return say('');
   }
@@ -230,10 +233,22 @@
     return bits.join(' · ');
   }
 
+  // Avatar ids from shared/content.js -> the icon on chips and name tags (the same icons the remote shows).
+  var AVATAR_ICONS = { kid: '\uD83C\uDFC3', robot: '\uD83E\uDD16', hero: '\uD83E\uDDB8', fairy: '\uD83E\uDDDA', grandparent: '\uD83D\uDC74',
+    giant: '\uD83E\uDDD4', princess: '\uD83D\uDC78', prince: '\uD83E\uDD34', doll: '\uD83C\uDF8E', bear: '\uD83D\uDC3B', baby: '\uD83D\uDC76' };
+  // The avatar a player shows: the picked one when this page knows it, else the default for a kid or a grown-up.
+  // An id this page has never heard of (a newer remote) never breaks anything: it gets the default look.
+  function avatarId(player) {
+    var id = player && typeof player.avatar === 'string' ? player.avatar : '';
+    if (Object.prototype.hasOwnProperty.call(AVATAR_ICONS, id)) { return id; }
+    return player && player.kind === 'grownup' ? 'grandparent' : 'kid';
+  }
+  function avatarIcon(player) { return AVATAR_ICONS[avatarId(player)]; }
+
   // The TV's count of moves the camera really saw, for the results card.
   function cheersText(n) { n = Math.max(0, Math.round(Number(n) || 0)); return n === 0 ? 'no moves seen' : n + (n === 1 ? ' real move' : ' real moves'); }
 
-  var api = { cheersText: cheersText, boxOnOverlay: boxOnOverlay, debugLine: debugLine, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
+  var api = { cheersText: cheersText, AVATAR_ICONS: AVATAR_ICONS, avatarId: avatarId, avatarIcon: avatarIcon, boxOnOverlay: boxOnOverlay, debugLine: debugLine, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
     stageInsets: stageInsets, frameTurn: frameTurn, pictureSize: pictureSize, frameToPicture: frameToPicture, pictureToFrame: pictureToFrame,
     frameMatrix: frameMatrix, videoRotation: videoRotation, tapToPicture: tapToPicture, pickPerson: pickPerson, turnFromGamma: turnFromGamma,
     startWithLabel: startWithLabel, START_WITH_AFTER_MS: START_WITH_AFTER_MS,

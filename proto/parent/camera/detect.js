@@ -113,8 +113,13 @@ var RunPlayDetect = (function () {
     QUIET_SHIFT: 0.12,
     QUIET_TILT: 0.09,
     BASE_ADAPT_MS: 4000,            // ... then the baseline creeps to the current pose with this time constant
+    REST_MS: 900,                   // standing in one place (sideways) for this long: that place is where sideways moves are measured from,
+    REST_TOL: 0.15,                 // "one place" = shoulder centre within this range (body lengths). A step left then staying there counts,
+    REST_MIN_FRAMES: 6,             // and the next step right is measured from there.
+    RETURN_HOME_MS: 2000,           // after settling in the new place, going back the other way within this long is "coming back", not a new move
+    DUCK_NO_REBASE_MS: 6000,        // a duck held this long is still a duck, not a new standing pose
     REBASE_STILL_MS: 2500,          // standing still somewhere else for this long ...
-    REBASE_TOL: 0.10,               // (still = everything within this range) ...
+    REBASE_TOL: 0.14,               // (still = everything within this range) ...
     REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline,
     REBASE_TORSO_SQUASH: 0.82,      // unless the torso looks this much shorter (crouching / sitting is not standing)
     REBASE_THIGH_SQUASH: 0.75,      // or the hip-to-knee height has shrunk to this
@@ -314,6 +319,20 @@ var RunPlayDetect = (function () {
       return Math.max(T.SHOULDER_TO_TORSO * f.sw, (f.headY !== null && f.headY !== undefined) ? T.HEAD_TO_TORSO * (f.sy - f.headY) : 0);
     }
 
+    // How much bigger or smaller the person looks than in their standing pose (1 = the same). Shoulder width shrinks
+    // when they turn sideways, head-to-shoulder height when they duck, the torso when they bend: so each is compared
+    // on its own and the one that changed LEAST is believed. Only walking nearer or further changes all of them.
+    function sizeRatio(b, sw, sy, headY, torso) {
+      var best = null, r, i, parts = [];
+      if (b.sw > 0 && sw > 0) { parts.push(sw / b.sw); }
+      if (b.headY !== null && headY !== null && headY !== undefined && b.sy - b.headY > 0 && sy - headY > 0) { parts.push((sy - headY) / (b.sy - b.headY)); }
+      if (b.torso !== null && torso !== null && torso !== undefined && b.torso > 0 && torso > 0) { parts.push(torso / b.torso); }
+      // one measure alone proves nothing (narrow shoulders = turned, or further away?): then the size is taken as unchanged
+      if (parts.length < 2) { return 1; }
+      for (i = 0; i < parts.length; i++) { r = parts[i]; if (best === null || Math.abs(Math.log(r)) < Math.abs(Math.log(best))) { best = r; } }
+      return best;
+    }
+
     // ---- stand-still collector (one person) ----
     function newCand(f) {
       return { anchor: { cx: f.cx, sy: f.sy, size: f.size }, n: 0, cx: [], sy: [], headY: [], sw: [], upper: [], hy: [], lean: [], torso: [], thigh: [], dx: [] };
@@ -346,6 +365,7 @@ var RunPlayDetect = (function () {
       return base;
     }
     function becomeReady(sl, base, t) {
+      base.takenT = t; base.takenWhy = 'calibrated'; base.restT = t;
       sl.base = base; sl.state = 'ok'; sl.cal = null; sl.s = null; sl.hist = [];
       sl.lastT = t; sl.lastC = { x: base.cx, y: base.sy }; sl.lastSize = base.unit;
       sl.settleUntil = -Infinity; sl.rebaseAt = null;
@@ -479,6 +499,8 @@ var RunPlayDetect = (function () {
 
     // fast: the person's size has changed (see MOVED_*), so a short stand-still is enough.
     function rebaseIfSettled(sl, t, fast) {
+      // still down after a duck: crouching there is not a new standing pose (for a while; then believe it)
+      if (!sl.armed.duck && t - sl.lastDuckT <= T.DUCK_NO_REBASE_MS) { return false; }
       var stillMs = fast ? T.MOVED_STILL_MS : T.REBASE_STILL_MS, minFrames = fast ? T.MOVED_MIN_FRAMES : T.REBASE_MIN_FRAMES;
       var h = sl.hist, list = [], first = null;
       var lo = { sy: Infinity, cx: Infinity }, hi = { sy: -Infinity, cx: -Infinity };
@@ -492,13 +514,34 @@ var RunPlayDetect = (function () {
       if (!first || list.length < minFrames) { return false; }   // need history covering the whole period
       var b = sl.base;
       // how much bigger or smaller the whole person looks now than in the standing pose (1 = the same)
-      var up = meanOf(list, 'up'), k = (b.up && up) ? up / b.up : 1;
-      var tol = T.REBASE_TOL * b.unit * Math.min(1, k);
+      var k = sizeRatio(b, meanOf(list, 'sw'), meanOf(list, 'sy'), b.headY !== null ? meanOf(list, 'headY') : null, b.torso !== null ? meanOf(list, 'torso') : null);
+      var tol = T.REBASE_TOL * b.unit * k;
       if (hi.sy - lo.sy > tol || (hi.cx - lo.cx) * aspect > tol) { return false; }
       var torso = b.torso !== null ? meanOf(list, 'torso') : null, thigh = b.thigh !== null ? meanOf(list, 'thigh') : null;
       if ((torso !== null && torso <= T.REBASE_TORSO_SQUASH * b.torso * k) || (thigh !== null && thigh <= T.REBASE_THIGH_SQUASH * b.thigh * k)) { return false; }
       setBase(sl, list);
+      b.takenT = t; b.takenWhy = fast ? 'moved nearer or further' : 'stood still somewhere else';
       return true;
+    }
+    // Sideways only: wherever the player has been standing for REST_MS is where left and right are measured from.
+    // (Children do not step back to the middle after a side-step.) Height is left alone: a held duck is not standing.
+    function followRest(sl, t, scale) {
+      var h = sl.hist, n = 0, lo = Infinity, hi = -Infinity, sum = 0, ln = 0, lsum = 0, first = null;
+      for (var i = h.length - 1; i >= 0; i--) {
+        var e = h[i];
+        if (e.t < t - T.REST_MS) { first = e; break; }
+        n++; sum += e.cx; lo = Math.min(lo, e.cx); hi = Math.max(hi, e.cx);
+        if (e.lean !== null) { ln++; lsum += e.lean; }
+      }
+      var b = sl.base;
+      if (!first || n < T.REST_MIN_FRAMES || (hi - lo) * aspect > T.REST_TOL * b.unit * scale) { return false; }
+      var to = sum / n, from = b.cx;
+      sl.home = (sl.sideT !== undefined && t - sl.sideT <= T.REST_MS + 600) ? { went: sl.sideMove, until: t + T.RETURN_HOME_MS } : null;
+      b.cx = to;
+      if (b.lean !== null && ln >= n / 2) { b.lean = lsum / ln; }
+      b.restT = t;
+      sl.since.left = null; sl.since.right = null; sl.armed.left = true; sl.armed.right = true;
+      return Math.abs(to - from) * aspect / b.unit;
     }
 
     function held(sl, key, cond, t, holdMs) {
@@ -548,7 +591,7 @@ var RunPlayDetect = (function () {
       var tilt = (b.lean !== null && lean !== null) ? sign * (lean - b.lean) * aspect / U : null;
       var torsoRatio = (b.torso !== null && cur.torso !== null) ? cur.torso / b.torso : null;
       var unitNow = unitOf(cur, b.unitFrom), upNow = unitOf(cur, 'upper');
-      var scale = (b.up && upNow) ? upNow / b.up : 1;
+      var scale = sizeRatio(b, cur.sw, cur.sy, cur.headY, cur.torso);
       var moved = scale < T.MOVED_SCALE_LOW || scale > T.MOVED_SCALE_HIGH;
 
       sl.hist.push({ t: t, rise: rise, sy: cur.sy, cx: cur.cx, headY: cur.headY, hy: cur.hy, lean: lean, torso: cur.torso, thigh: cur.thigh, sw: cur.sw, unit: unitNow, up: upNow });
@@ -561,6 +604,7 @@ var RunPlayDetect = (function () {
       if (sl.rebaseAt !== null && t >= sl.rebaseAt) {
         // Back after a long absence: whatever they have been doing since they came back is the new standing pose.
         setBase(sl, sl.hist);
+        b.takenT = t; b.takenWhy = 'back after being out of view';
         sl.rebaseAt = null;
         sl.hist = [];
         return;
@@ -612,8 +656,12 @@ var RunPlayDetect = (function () {
         var leftHeld = held(sl, 'left', leftCond && !rightCond, t, T.LEAN_HOLD_MS);
         var rightHeld = held(sl, 'right', rightCond && !leftCond, t, T.LEAN_HOLD_MS);
         var centred = Math.abs(shift) < T.LEAN_SHIFT * R && Math.abs(tl) < T.LEAN_TILT * R;
-        if (sl.armed.left && leftHeld) { fire('left', Math.max(shift / T.LEAN_SHIFT, tl / T.LEAN_TILT)); }
-        if (sl.armed.right && rightHeld) { fire('right', Math.max(-shift / T.LEAN_SHIFT, -tl / T.LEAN_TILT)); }
+        // going back to the place they just stepped away from is not a new move
+        var home = sl.home && t <= sl.home.until ? sl.home.went : '';
+        var goingHome = (home === 'right' && leftCond) || (home === 'left' && rightCond);
+        if (goingHome && ((sl.armed.left && leftHeld) || (sl.armed.right && rightHeld))) { sl.armed.left = false; sl.armed.right = false; }
+        if (sl.armed.left && leftHeld) { sl.sideT = t; sl.sideMove = 'left'; fire('left', Math.max(shift / T.LEAN_SHIFT, tl / T.LEAN_TILT)); }
+        if (sl.armed.right && rightHeld) { sl.sideT = t; sl.sideMove = 'right'; fire('right', Math.max(-shift / T.LEAN_SHIFT, -tl / T.LEAN_TILT)); }
         if (centred) { sl.armed.left = true; sl.armed.right = true; }
       }
 
@@ -629,7 +677,10 @@ var RunPlayDetect = (function () {
         if (b.torso !== null && cur.torso !== null) { b.torso += (cur.torso - b.torso) * g; b.hy += (cur.hy - b.hy) * g; b.lean += (lean - b.lean) * g; }
         if (b.thigh !== null && cur.thigh !== null) { b.thigh += (cur.thigh - b.thigh) * g; }
       } else if (!quiet) {
-        rebaseIfSettled(sl, t);
+        if (!rebaseIfSettled(sl, t) && view !== 'side' && (Math.abs(shift) >= T.QUIET_SHIFT || (tilt !== null && Math.abs(tilt) >= T.QUIET_TILT))) {
+          var by = followRest(sl, t, scale);
+          if (by !== false && by >= T.LEAN_SHIFT) { note('recentred', sl.index, { trackId: sl.trackId, reason: 'standing in a new place', by: Math.round(by * 100) / 100 }); }
+        }
       }
     }
 
@@ -841,6 +892,117 @@ var RunPlayDetect = (function () {
     }
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Trace and replay: the few landmarks the tracker reads, as small whole numbers, for every frame of a run, so a
+  // real run can be played through the detector again later (test/replay.js). Numbers only: no picture can be
+  // rebuilt from nine points per person.
+  // ---------------------------------------------------------------------------------------------
+  var TRACE_POINTS = [LM.NOSE, LM.L_EAR, LM.R_EAR, LM.L_SHOULDER, LM.R_SHOULDER, LM.L_HIP, LM.R_HIP, LM.L_KNEE, LM.R_KNEE];
+  function packPose(lm) {
+    var out = [], i, p;
+    for (i = 0; i < TRACE_POINTS.length; i++) {
+      p = lm && lm[TRACE_POINTS[i]];
+      if (!p || !isFinite(p.x) || !isFinite(p.y)) { out.push(-9999, -9999, 0); continue; }
+      out.push(Math.round(p.x * 1000), Math.round(p.y * 1000), Math.round(Math.max(0, Math.min(1, p.visibility === undefined ? 1 : p.visibility)) * 9));
+    }
+    return out;
+  }
+  function unpackPose(a) {
+    var lm = [], i;
+    for (i = 0; i < 33; i++) { lm.push(null); }
+    for (i = 0; i < TRACE_POINTS.length; i++) {
+      if (a[i * 3] === -9999) { continue; }
+      lm[TRACE_POINTS[i]] = { x: a[i * 3] / 1000, y: a[i * 3 + 1] / 1000, z: 0, visibility: a[i * 3 + 2] / 9 };
+    }
+    return lm;
+  }
+  // Keeps the last `keepMs` of frames and of what was done to the tracker (tag, untag, view...).
+  function createTrace(keepMs) {
+    var frames = [], ops = [];
+    keepMs = keepMs || 150000;
+    return {
+      // tRun: run clock in ms, or null when no run is being scored
+      frame: function (t, tRun, poses) {
+        var f = [Math.round(t), (tRun === null || tRun === undefined) ? -1 : Math.round(tRun)];
+        for (var i = 0; i < poses.length && i < 4; i++) { f.push(packPose(poses[i])); }
+        frames.push(f);
+        while (frames.length && frames[0][0] < t - keepMs) { frames.shift(); }
+        while (ops.length && ops[0].t < t - keepMs) { ops.shift(); }
+      },
+      op: function (t, o) { var e = { t: Math.round(t) }; for (var k in o) { e[k] = o[k]; } ops.push(e); },
+      // when the tracker was last started afresh (tagging by hand or automatic) before time t, if that is still kept
+      lastStart: function (t) {
+        var at = null;
+        for (var i = 0; i < ops.length; i++) { if (ops[i].t <= t && (ops[i].op === 'manual' || ops[i].op === 'auto')) { at = ops[i].t; } }
+        return (at !== null && frames.length && frames[0][0] <= at) ? at : null;
+      },
+      // everything from time `fromT` on; `head` says how the tracker stood at that moment (see replay)
+      dump: function (fromT, head, every) {
+        var fs = [], os = [], i;
+        every = every || 1;
+        for (i = 0; i < frames.length; i++) { if (frames[i][0] >= fromT && i % every === 0) { fs.push(frames[i]); } }
+        for (i = 0; i < ops.length; i++) { if (ops[i].t >= fromT) { os.push(ops[i]); } }
+        return { v: 1, points: TRACE_POINTS, format: '[tMs, runMs or -1, pose, pose...]; pose = x*1000, y*1000, visibility*9 per point', every: every, head: head, ops: os, frames: fs };
+      }
+    };
+  }
+  // Play a details file (written by the camera page) through the tracker and the scorer again.
+  //   details.trace: from createTrace().dump; details.recipe.events: [{ type, t, hitT, move, target, trick }]; details.players.
+  // Returns { verdicts: [{ eventIndex, playerId, move, trick, outcome, note }], cheers, detections, events, calibratedAt }.
+  function replay(details, options) {
+    var tr = details && details.trace;
+    if (!tr || !tr.frames || !tr.frames.length) { return null; }
+    options = options || {};
+    var head = tr.head || {}, view = options.view || head.view || 'front';
+    var tracker = createTracker({ view: view, aspect: head.aspect || 16 / 9, maxPlayers: head.maxPlayers || 3, mirroredInput: !!options.mirroredInput });
+    if (head.mode === 'manual') { tracker.startManual(head.players || 1); } else { tracker.startCalibration(head.players || 0); }
+    var recipe = { players: (details.players || []).map(function (p) { return { id: p.id, name: p.name, mode: p.mode || 'play' }; }), events: (details.recipe && details.recipe.events) || [] };
+    if (typeof recipe.events === 'number') { recipe.events = []; }
+    var scorer = createScorer(recipe, { sideView: view === 'side' });
+    var want = [], i, opI = 0, out = { verdicts: [], cheers: [], detections: [], events: [], calibratedAt: null, frames: 0 };
+    for (i = 0; i < (head.slots || []).length; i++) { want.push({ slot: head.slots[i].slot, x: head.slots[i].x, y: head.slots[i].y }); }
+    function nearest(tracks, x, y) {
+      var best = null, bd = Infinity;
+      for (var j = 0; j < tracks.length; j++) { var d = Math.abs(tracks[j].cx - x) + Math.abs(tracks[j].cy - y); if (d < bd) { bd = d; best = tracks[j]; } }
+      return best;
+    }
+    var lastTracks = [];
+    for (i = 0; i < tr.frames.length; i++) {
+      var f = tr.frames[i], t = f[0], rt = f[1] === -1 ? null : f[1], poses = [], j, o, tk;
+      while (opI < tr.ops.length && tr.ops[opI].t <= t) {
+        o = tr.ops[opI++];
+        if (o.op === 'manual') { tracker.startManual(o.n || 1); want = []; }
+        else if (o.op === 'auto') { tracker.startCalibration(o.n || 0); want = []; }
+        else if (o.op === 'view') { tracker.setView(options.view || o.view); }
+        else if (o.op === 'aspect') { tracker.setAspect(o.aspect); }
+        else if (o.op === 'assign') { want.push({ slot: o.slot, x: o.x, y: o.y }); }
+        else if (o.op === 'confirm') { tracker.confirm(o.slot); }
+      }
+      // a tag is given to whoever is nearest to where the tagged person was (track numbers are not the same in a replay)
+      while (want.length && lastTracks.length) { o = want.shift(); tk = nearest(lastTracks, o.x, o.y); if (tk) { tracker.assign(tk.id, o.slot); } }
+      for (j = 2; j < f.length; j++) { poses.push(unpackPose(f[j])); }
+      var res = tracker.update(t, poses);
+      lastTracks = res.tracks;
+      out.frames++;
+      for (j = 0; j < res.events.length; j++) {
+        var e = res.events[j], copy = { t: t, runMs: rt };
+        for (var k in e) { copy[k] = e[k]; }
+        out.events.push(copy);
+        if (e.type === 'calibrated' && out.calibratedAt === null) { out.calibratedAt = t; }
+      }
+      for (j = 0; j < res.detections.length; j++) { out.detections.push({ t: t, runMs: rt, slot: res.detections[j].slot, move: res.detections[j].move, strength: res.detections[j].strength }); }
+      if (rt !== null) {
+        feedScorer(scorer, res, rt);
+        var cs = scorer.cheers(rt);
+        for (j = 0; j < cs.length; j++) { out.cheers.push({ runMs: rt, eventIndex: cs[j].eventIndex, playerId: cs[j].playerId, move: cs[j].move }); }
+        var rs = scorer.advance(rt);
+        for (j = 0; j < rs.length; j++) { out.verdicts.push({ eventIndex: rs[j].eventIndex, playerId: rs[j].playerId, move: rs[j].move, trick: !!rs[j].trick, outcome: rs[j].outcome, note: rs[j].note }); }
+      }
+    }
+    out.tally = scorer.tally;
+    return out;
+  }
+
   // The people the camera should expect: everyone except scripted "funny" characters, in recipe order
   // (recipe order is left to right on the TV).
   function cameraPlayers(recipe) {
@@ -1031,6 +1193,7 @@ var RunPlayDetect = (function () {
     createTracker: createTracker,
     createScorer: createScorer,
     feedScorer: feedScorer,
+    createTrace: createTrace, replay: replay, packPose: packPose, unpackPose: unpackPose, TRACE_POINTS: TRACE_POINTS,
     cameraPlayers: cameraPlayers
   };
 })();

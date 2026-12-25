@@ -45,11 +45,12 @@ function figure(who, pose, noise, r) {
     var n = noise ? noise * who.torso : 0;
     lm[i] = { x: x + (n ? gauss(r) * n : 0), y: y + (n ? gauss(r) * n : 0), z: 0, visibility: v === undefined ? 0.95 : v };
   }
-  var sw = 0.38 * k, hw = 0.22 * k;
-  var headY = shY + (pose.shrug || 0) * who.torso - 0.45 * k + (pose.nod || 0) * who.torso;   // a shrug does not lift the head
-  var hv = who.headHidden ? 0.05 : 0.95;
+  var sw = 0.38 * k * (1 - (pose.turn || 0)), hw = 0.22 * k * (1 - (pose.turn || 0));   // turn: body turned sideways-on, shoulders look narrower
+  var headY = shY + (pose.shrug || 0) * who.torso - (who.headUp || 0.45) * k + (pose.nod || 0) * who.torso;   // a shrug does not lift the head
+  var turnedAway = !!who.turnHides && (pose.turn || 0) > 0.2;   // turned sideways-on: face and hips no longer made out, only the shoulders
+  var hv = (who.headHidden || turnedAway) ? 0.05 : 0.95;
   put(0, shX, headY, hv); put(7, shX + facing * 0.1 * k, headY, hv); put(8, shX - facing * 0.1 * k, headY, hv);
-  var legs = who.upperOnly ? 0.05 : 0.95;                 // upperOnly: cut off at the waist, hips and knees are guesses below the frame
+  var legs = (who.upperOnly || turnedAway) ? 0.05 : 0.95;                 // upperOnly: cut off at the waist, hips and knees are guesses below the frame
   put(11, shX + facing * sw, shY, who.sideOn ? (facing > 0 ? 0.95 : 0.2) : 0.95); put(12, shX - facing * sw, shY, who.sideOn ? (facing > 0 ? 0.2 : 0.95) : 0.95);
   put(23, hipX + facing * hw, who.upperOnly ? 1.3 : hipY, legs); put(24, hipX - facing * hw, who.upperOnly ? 1.3 : hipY, legs);
   put(25, hipX + facing * hw, who.upperOnly ? 1.8 : kneeY, who.kneesHidden ? 0.1 : legs); put(26, hipX - facing * hw, who.upperOnly ? 1.8 : kneeY, who.kneesHidden ? 0.1 : legs);
@@ -63,7 +64,7 @@ function at(keys, t) {
   for (var i = 1; i < keys.length; i++) {
     if (t <= keys[i][0]) {
       var a = keys[i - 1], b = keys[i], u = (t - a[0]) / (b[0] - a[0]), out = {};
-      ['up', 'crouch', 'fold', 'side', 'tilt', 'shrug', 'nod'].forEach(function (k) {
+      ['up', 'crouch', 'fold', 'side', 'tilt', 'shrug', 'nod', 'turn'].forEach(function (k) {
         out[k] = (a[1][k] || 0) + ((b[1][k] || 0) - (a[1][k] || 0)) * u;
       });
       out.scale = (a[1].scale || 1) + ((b[1].scale || 1) - (a[1].scale || 1)) * u;
@@ -562,6 +563,50 @@ check('walks TOWARDS the camera: not a jump on the way, and a jump afterwards st
 o = run([{ who: ADULT, keys: join(duckKeys(4000, 2500), jumpKeys(9000)) }], { manual: 1, noise: NOISE, endMs: 11000, each: assignAt(300, 0, 0) });
 check('a long deep duck is still a duck (not mistaken for walking away), and the jump after it counts', same(moves(o), ['duck', 'jump']), { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), e: types(o) });
 
+section('Left and right are the PLAYER\'s own left and right (they copy the TV runner, seen from behind)');
+// The player steps to their OWN left. Where that goes in the raw frame depends on where the camera is and on mirroring:
+//   camera in front (by the TV, looking back at them): larger x;  camera behind them: smaller x;  a mirrored feed swaps it.
+// The page hands the detector the raw, un-mirrored frame for the selfie AND the back camera (only the preview is mirrored).
+[['front', false, 1], ['front', true, -1], ['back', false, -1], ['back', true, 1]].forEach(function (c) {
+  var who = { x: 0.5, hipY: 0.62, torso: 0.2, facing: c[0] === 'back' ? 'away' : undefined };
+  var oo = run([{ who: who, keys: join(stepKeys(3000, c[2] * 1.2), stepKeys(7000, -c[2] * 1.2)) }], { noise: NOISE, endMs: 10000, tracker: { view: c[0], mirroredInput: c[1] } });
+  check('camera ' + (c[0] === 'back' ? 'behind' : 'in front') + (c[1] ? ', mirrored feed' : ', raw feed') + ': own left = ' + (c[2] > 0 ? 'larger' : 'smaller') + ' x reads LEFT, the other way RIGHT',
+    same(moves(oo), ['left', 'right']), oo.dets);
+});
+o = run([{ who: { x: 0.5, hipY: 0.62, torso: 0.2, sideOn: true }, keys: join(stepKeys(3000, 1.2), jumpKeys(6000)) }], { noise: NOISE, endMs: 8000, tracker: { view: 'side' } });
+check('camera at the side: no left or right at all, the jump still counts', same(moves(o), ['jump']), o.dets);
+
+section('Players do not go back to the middle: sideways moves are measured from where they last stood');
+function withSide(keys, side) { return keys.map(function (kf) { var p = {}; for (var x in kf[1]) { p[x] = kf[1][x]; } p.side = (p.side || 0) + side; return [kf[0], p]; }); }
+// step from `from` to `to` (torso lengths), body turned sideways-on while moving and for a while after, and STAY there
+function stepStay(t0, from, to, turn, turnedMs) {
+  return [[t0, { side: from }], [t0 + 150, { side: from + (to - from) * 0.3, turn: turn || 0 }], [t0 + 450, { side: to, turn: turn || 0 }], [t0 + 450 + (turnedMs || 0), { side: to, turn: turn || 0 }], [t0 + 750 + (turnedMs || 0), { side: to }]];
+}
+var MID = { x: 0.5, hipY: 0.62, torso: 0.16 };
+o = run([{ who: MID, keys: join(stepStay(3000, 0, 1.1), withSide(jumpKeys(6000), 1.1), stepStay(8000, 1.1, 0), stepStay(12000, 0, -1.1), withSide(duckKeys(15000), -1.1), stepStay(18000, -1.1, -2.2)) }],
+  { manual: 1, noise: NOISE, endMs: 21000, each: assignAt(300, 0, 0) });
+check('step left and stay; jump there; step right from there; right again; duck there; right again: every one seen',
+  same(moves(o), ['left', 'jump', 'right', 'right', 'duck', 'right']), o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }));
+o = run([{ who: MID, keys: join(stepStay(3000, 0, 1.1), stepStay(4600, 1.1, 0), stepStay(9000, 0, 1.1)) }], { manual: 1, noise: NOISE, endMs: 12000, each: assignAt(300, 0, 0) });
+check('step left, wait a second, come back: the coming back is not a "right"; a later step left counts again',
+  same(moves(o), ['left', 'left']), o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }));
+o = run([{ who: MID, keys: join(stepStay(3000, 0, 1.1), stepStay(8000, 1.1, 0)) }], { manual: 1, noise: NOISE, endMs: 11000, each: assignAt(300, 0, 0) });
+check('step left, and five seconds later step right: both count', same(moves(o), ['left', 'right']), o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }));
+
+section('The first real iPhone run (26 Dec), rebuilt: legs out of the picture, body turned while stepping');
+// What the details file showed: tagged with hips just visible, a jump, a long duck, a step with the shoulders turned
+// (they looked half as wide for two seconds), staying there, back, a duck, another step, a jump in the new place, a
+// last step. Before: the turned shoulders were read as "walked away", the standing pose was re-taken mid-step, and from
+// then on every frame was "moved" so nothing sideways and no jump could count.
+var BABA = { x: 0.5, hipY: 0.8, torso: 0.27, kneesHidden: true, turnHides: true };   // while he is turned only the shoulders are made out, and they look half as wide
+var babaKeys = join(jumpKeys(4000), duckKeys(7000, 2500),
+  stepStay(12000, 0, 1.1, 0.5, 2000), withSide(duckKeys(17000, 2000), 1.1), stepStay(21000, 1.1, 0, 0.3, 500),
+  stepStay(26000, 0, -1.0, 0.4, 1500), withSide(jumpKeys(31000), -1.0), stepStay(35000, -1.0, -2.0, 0.5, 2000));
+o = run([{ who: BABA, keys: babaKeys }], { manual: 1, noise: NOISE, endMs: 39000, each: assignAt(300, 0, 0), fps: 25 });
+check('jump, long duck, turned step left and stay, duck there, back, turned step right, jump there, right again',
+  same(moves(o), ['jump', 'duck', 'left', 'duck', 'right', 'right', 'jump', 'right']) && !o.events.some(function (e) { return e.type === 'rebased'; }),
+  { d: o.dets.map(function (d) { return d.move + '@' + Math.round(d.t); }), e: types(o) });
+
 section('A whole run from a real recipe: the called moves are cheered');
 var Recipe = require('../../../shared/recipe.js');
 // One player does every called move 0.7 s after the call-out starts (nothing on trick calls); the run clock is the TV's.
@@ -631,6 +676,39 @@ pr = playRun({ who: NEAR, pre: walkBack, k: FAR_K, lift: FAR_LIFT });
 check('tagged at the phone, GO, walks back 2 m, then plays: all cheered', allCheered(pr), pr);
 pr = playRun({ who: TOO_NEAR, pre: [[0, {}], [3000, {}], [5500, { scale: 0.45, up: 1.5 }]], k: 0.45, lift: 1.5 });
 check('tagged while too close to calibrate, walks back, then plays: all cheered', allCheered(pr), pr);
+
+section('Trace and replay: a run written to a details file plays back to the same verdicts');
+(function () {
+  var players = [{ id: 'g1', name: 'Grandpa', mode: 'play', kind: 'grownup' }];
+  var recipe3 = Recipe.build({ env: 'castle', minutes: 1, moves: ['jump', 'duck', 'dodge'], seed: 99, players: players });
+  var START = 6000, keys = [[0, {}]], r3 = rng(3), trace = D.createTrace(600000);
+  recipe3.events.forEach(function (ev) {
+    if (ev.type !== 'move' || ev.trick) { return; }
+    var t0 = START + ev.t + 700;
+    keys = keys.concat(ev.move === 'jump' ? jumpKeys(t0) : ev.move === 'duck' ? duckKeys(t0) : stepKeys(t0, ev.move === 'left' ? 1.2 : -1.2));
+  });
+  var tracker = D.createTracker({ aspect: 16 / 9, view: 'front' }), scorer = D.createScorer(recipe3), live = [], tagged = false;
+  tracker.startManual(1); trace.op(0, { op: 'manual', n: 1 });
+  for (var t = 0; t <= START + recipe3.durationMs + 500; t += 40) {
+    var poses = [figure(MID, at(keys, t), NOISE, r3)], res = tracker.update(t, poses), rt = t >= START ? t - START : null;
+    trace.frame(t, rt, poses);
+    if (!tagged && t >= 300 && res.tracks.length) { tagged = tracker.assign(res.tracks[0].id, 0); trace.op(t, { op: 'assign', slot: 0, x: res.tracks[0].cx, y: res.tracks[0].cy }); }
+    if (rt !== null) { D.feedScorer(scorer, res, rt); scorer.cheers(rt); scorer.advance(rt).forEach(function (v) { live.push(v.eventIndex + ':' + v.outcome); }); }
+  }
+  var details = JSON.parse(JSON.stringify({ players: players, recipe: { events: recipe3.events.map(function (e) { return { type: e.type, t: e.t, hitT: e.hitT, move: e.move || null, target: e.target, trick: !!e.trick }; }) },
+    trace: trace.dump(0, { view: 'front', aspect: 16 / 9, mode: 'manual', players: 1 }) }));
+  var back = D.replay(details);
+  check('replay of the trace gives the same verdict for every call-out', live.length >= 6 && same(back.verdicts.map(function (v) { return v.eventIndex + ':' + v.outcome; }), live) && live.every(function (x) { return /done$/.test(x); }),
+    { live: live, replay: back.verdicts.map(function (v) { return v.eventIndex + ':' + v.outcome; }) });
+  check('the trace is small: under 110 bytes a frame, whole numbers only', JSON.stringify(details.trace).length / details.trace.frames.length < 110 && details.trace.frames[10][2].every(function (n) { return n === Math.round(n); }),
+    JSON.stringify(details.trace).length / details.trace.frames.length);
+  var other = D.replay(details, { view: 'back' });
+  var sideways = recipe3.events.map(function (e, i) { return (e.type === 'move' && !e.trick && (e.move === 'left' || e.move === 'right')) ? i : -1; }).filter(function (i) { return i >= 0; });
+  check('the same trace replayed as "camera behind": the sideways call-outs flip to missed, the rest stay', sideways.length > 0 &&
+    other.verdicts.every(function (v) { return (sideways.indexOf(v.eventIndex) !== -1) === (v.outcome === 'missed'); }), other.verdicts.map(function (v) { return v.eventIndex + ':' + v.outcome; }));
+  var p = D.unpackPose(D.packPose(figure(MID, {}, 0, r3)));
+  check('landmarks survive packing to within a thousandth of the picture', Math.abs(p[11].x - (MID.x + 0.38 * MID.torso)) < 0.001 && p[1] === null && Math.abs(p[0].visibility - 0.95) < 0.06, p[11]);
+})();
 
 console.log('\n' + (checks - failures) + ' of ' + checks + ' checks passed');
 process.exit(failures ? 1 : 0);

@@ -267,3 +267,5 @@ body.turned.flip .cam { --it: env(safe-area-inset-left, 0px); --ir: env(safe-are
 .srow > span:first-child { white-space: nowrap; }
 .slive { color: #1E1B2E; font-weight: 600; }
 body.remote .stage canvas { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.rcard .savevideo { display: block; width: 100%; margin-top: 10px; background: #1E1B2E; }
+.rcard .recnote { margin: 10px 0 0; font-size: 13px; color: #B4232A; }

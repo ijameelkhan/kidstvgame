@@ -234,6 +234,8 @@ check('someone still to tap comes first', hint({ tagged: [true, false], freePeop
 check('nobody to tap and somebody calibrating: stand still wins over "can\'t see Omar yet"', hint({ peopleSeen: 1, tagged: [true, false], freePeople: 0, stillName: 'Aisha' }).text === 'Aisha, stand still for a second…');
 let nh = hint({ peopleSeen: 0, note: 'Step back so I can see you' });
 check('a tap that landed on nobody the camera can follow: "Step back so I can see you" (yellow), even with nobody detected', nh.text === 'Step back so I can see you' && nh.kind === 'warn', nh);
+check('everybody tagged but the shoulders are the wrong way round for a camera in front: ask whether the camera is behind them',
+  hint({ tagged: [true, true], behindName: 'Aisha' }).text === 'Is the camera behind Aisha? Set it in ⋯' && hint({ tagged: [true, false], freePeople: 1, behindName: 'Aisha' }).text === 'Tap Omar');
 check('countdown shows and can be stopped', hint({ countdown: 7 }).text === 'Starting in 7 · tap to stop' && hint({ countdown: 0 }).text === 'Tap Aisha');
 check('in the run: player gone', U.runHint({ state: 'playing', leftMs: 60000, lostName: 'Grandpa' }).text === 'Can’t see Grandpa');
 check('in the run: player moved, between call-outs', U.runHint({ state: 'playing', leftMs: 60000, stillName: 'Grandpa' }).text === 'Grandpa, stand still for a second…' &&
@@ -242,6 +244,19 @@ check('debug line', U.debugLine({ players: [{ name: 'Grandpa', state: 'ok' }], l
   'calibrated ✓ · last move seen: jump 2 s ago · window open (duck) · 15 fps');
 check('debug line, not scoring', U.debugLine({ players: [{ name: 'A', state: 'lost' }, { name: 'B', state: 'ok', moved: true }], scoring: 'no run clock from the TV' }) ===
   'A not in view · B moved, finding them again · no move seen yet · not scoring: no run clock from the TV');
+
+console.log('Avatar icons');
+const Content = require('../../../shared/content.js');
+check('every avatar id in shared/content.js has an icon here', (Content.AVATARS || []).length >= 5 && Content.AVATARS.every((a) => typeof U.AVATAR_ICONS[a.id] === 'string' && U.AVATAR_ICONS[a.id].length > 0), (Content.AVATARS || []).map((a) => a.id));
+check('the new ones: giant, princess, prince, doll, bear', ['giant', 'princess', 'prince', 'doll', 'bear'].every((id) => U.avatarId({ avatar: id, kind: 'kid' }) === id && U.avatarIcon({ avatar: id }).length > 0) &&
+  U.avatarIcon({ avatar: 'princess' }) === '👸' && U.avatarIcon({ avatar: 'prince' }) === '🤴' && U.avatarIcon({ avatar: 'bear' }) === '🐻');
+const appSrc = require('fs').readFileSync(require('path').join(__dirname, '../../app.js'), 'utf8');
+const appIcons = Function('return ' + (appSrc.match(/var AVATAR_ICONS = (\{[^}]*\});/) || [])[1])();
+check('the same icons as the remote (parent/app.js AVATAR_ICONS)', Object.keys(appIcons).length >= 10 && Object.keys(appIcons).every((id) => U.AVATAR_ICONS[id] === appIcons[id]), appIcons);
+check('an avatar id this page does not know: the runner for a kid, the grandparent for a grown-up', U.avatarId({ avatar: 'dragon', kind: 'kid' }) === 'kid' && U.avatarIcon({ avatar: 'dragon', kind: 'kid' }) === '🏃' &&
+  U.avatarIcon({ avatar: 'dragon', kind: 'grownup' }) === '👴');
+check('no avatar, a non-string avatar, an object-property name, or no player at all: still an icon', U.avatarIcon({ kind: 'kid' }) === '🏃' && U.avatarIcon({ avatar: 7 }) === '🏃' && U.avatarIcon({ avatar: 'constructor' }) === '🏃' &&
+  U.avatarIcon({ avatar: '__proto__' }) === '🏃' && U.avatarIcon(null) === '🏃' && U.avatarIcon(undefined) === '🏃');
 
 console.log('\n' + pass + ' of ' + (pass + fail) + ' checks passed');
 process.exit(fail ? 1 : 0);
