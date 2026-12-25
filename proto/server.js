@@ -44,6 +44,7 @@ const TYPES = {
   '.md': 'text/plain; charset=utf-8',
   '.mp3': 'audio/mpeg',
   '.png': 'image/png',
+  '.crt': 'application/x-x509-ca-cert',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',

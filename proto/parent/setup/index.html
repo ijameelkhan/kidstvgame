@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunPlay — set up this phone</title>
+<style>
+body{margin:0;padding:22px 18px 60px;font:17px/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif;background:#F4F1EA;color:#1E1B2E}
+h1{font-size:24px;margin:0 0 4px}p.sub{color:#4A4660;margin:0 0 18px}
+ol{padding:0;margin:0;list-style:none;counter-reset:s}
+li{counter-increment:s;background:#fff;border-radius:16px;padding:14px 16px 14px 54px;margin-bottom:12px;position:relative}
+li:before{content:counter(s);position:absolute;left:14px;top:14px;width:28px;height:28px;border-radius:50%;background:#6C4DF6;color:#fff;font-weight:700;text-align:center;line-height:28px}
+a.btn{display:inline-block;background:#6C4DF6;color:#fff;font-weight:700;padding:10px 20px;border-radius:22px;text-decoration:none;margin-top:8px}
+small{color:#6b6780;display:block;margin-top:6px}
+</style></head><body>
+<h1>Set up this iPhone</h1>
+<p class="sub">Once per phone, about two minutes. It lets the game open like an app, full screen, with no warning.</p>
+<ol>
+<li><b>Download the home certificate.</b><br><a class="btn" href="runplay-ca.crt">Download</a><small>Tap Allow. iPhone says "Profile Downloaded".</small></li>
+<li><b>Install it.</b> Open Settings. Tap "Profile Downloaded" near the top, then Install, and enter the phone's passcode.</li>
+<li><b>Trust it.</b> Settings → General → About → Certificate Trust Settings. Switch on "RunPlay home test (this Mac only)".</li>
+<li><b>Open the game.</b><br><a class="btn" id="go" href="#">Open RunPlay</a><small>It should open with no warning.</small></li>
+<li><b>Add it to the Home Screen.</b> Tap the Share button, then "Add to Home Screen". Open RunPlay from the new icon from now on.</li>
+</ol>
+<p class="sub">This certificate only vouches for this Mac's game server at home. The key that could sign anything else was destroyed when it was made. To remove it later: Settings → General → VPN &amp; Device Management.</p>
+<script>document.getElementById('go').href='https://'+location.hostname+'/parent/';</script>
+</body></html>
