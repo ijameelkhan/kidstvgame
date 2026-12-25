@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RunPlay — camera screen mockup</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 24px 64px; background: #F4F1EA; color: #1E1B2E; font: 16px/1.45 -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  .lead { max-width: 760px; margin: 0 0 28px; color: #4A4660; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(620px, 1fr)); gap: 36px 32px; }
+  figure { margin: 0; }
+  figcaption { margin-top: 12px; max-width: 640px; }
+  figcaption b { display: block; font-size: 17px; }
+  figcaption span { color: #4A4660; font-size: 14.5px; }
+  .num { display: inline-block; width: 26px; height: 26px; border-radius: 50%; background: #1E1B2E; color: #fff; text-align: center; line-height: 26px; font-size: 14px; margin-right: 8px; }
+
+  /* phone in landscape: 844 x 390 scaled to 620 wide */
+  .phone { width: 620px; height: 290px; background: #0c0c12; border-radius: 38px; padding: 9px; box-shadow: 0 14px 34px rgba(30,27,46,.28); position: relative; }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 30px; overflow: hidden; background: #2b3140; }
+  .island { position: absolute; left: 14px; top: 50%; width: 18px; height: 74px; margin-top: -37px; background: #000; border-radius: 10px; z-index: 9; }
+  .phone.portrait { width: 290px; height: 620px; }
+  .phone.portrait .island { left: 50%; top: 14px; width: 74px; height: 18px; margin: 0 0 0 -37px; }
+
+  /* pretend camera picture: a lounge */
+  .room { position: absolute; inset: 0; background:
+      linear-gradient(#d9d2c3 0 58%, #a58e6f 58% 100%); }
+  .room:before { content: ""; position: absolute; left: 6%; top: 12%; width: 22%; height: 30%; background: #bcd3de; border: 5px solid #f3efe6; }
+  .room:after { content: ""; position: absolute; right: 5%; top: 40%; width: 26%; height: 24%; background: #7a6a8c; border-radius: 14px 14px 4px 4px; }
+  .shade { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.28), rgba(0,0,0,0) 26%, rgba(0,0,0,0) 62%, rgba(0,0,0,.42)); }
+
+  /* people */
+  .p { position: absolute; bottom: 14%; width: 54px; height: 150px; }
+  .p i { position: absolute; left: 50%; display: block; }
+  .p .hd { top: 0; width: 30px; height: 30px; margin-left: -15px; border-radius: 50%; background: #c99873; }
+  .p .bd { top: 32px; width: 46px; height: 62px; margin-left: -23px; border-radius: 12px 12px 6px 6px; background: var(--shirt, #556); }
+  .p .lg { top: 92px; width: 38px; height: 58px; margin-left: -19px; border-radius: 4px; background: #3a3f55; }
+  .p.small { transform: scale(.78); transform-origin: bottom center; }
+  .p.dim { opacity: .55; filter: grayscale(.5); }
+  .p.sel .bd { box-shadow: 0 0 0 3px #fff; }
+  .cape { position: absolute; left: 50%; top: 30px; width: 60px; height: 84px; margin-left: -30px; background: var(--c); border: 3px solid #1E1B2E; border-radius: 10px 10px 26px 26px; opacity: .92; }
+  .ant { position: absolute; left: 50%; top: -20px; width: 4px; height: 20px; margin-left: -2px; background: #1E1B2E; }
+  .ant:after { content: ""; position: absolute; left: -5px; top: -10px; width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 3px solid #1E1B2E; }
+
+  /* name tag over a tagged player */
+  .tag { position: absolute; left: 50%; top: -44px; transform: translateX(-50%); white-space: nowrap; background: var(--c); color: #fff; font-weight: 700; font-size: 13px; padding: 3px 10px 3px 4px; border-radius: 16px; border: 2px solid #fff; display: flex; align-items: center; gap: 5px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .tag em { font-style: normal; width: 22px; height: 22px; border-radius: 50%; background: #fff; display: inline-block; text-align: center; line-height: 22px; font-size: 14px; }
+  .ring { position: absolute; left: 50%; top: -8px; width: 74px; height: 170px; margin-left: -37px; border: 2px dashed rgba(255,255,255,.85); border-radius: 18px; }
+
+  /* floating controls */
+  .fab { position: absolute; width: 40px; height: 40px; border-radius: 50%; background: rgba(15,15,25,.55); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; border: 1.5px solid rgba(255,255,255,.35); }
+  .tl { left: 44px; top: 12px; } .tr1 { right: 14px; top: 12px; } .tr2 { right: 62px; top: 12px; }
+  .hint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); background: rgba(15,15,25,.62); color: #fff; font-weight: 600; font-size: 14px; padding: 7px 14px; border-radius: 18px; white-space: nowrap; }
+  .hint.warn { background: #FFB400; color: #1E1B2E; }
+  .chips { position: absolute; left: 44px; bottom: 12px; display: flex; gap: 8px; }
+  .chip { display: flex; align-items: center; gap: 6px; background: rgba(15,15,25,.55); border: 1.5px solid rgba(255,255,255,.35); color: #fff; font-weight: 600; font-size: 13.5px; padding: 4px 12px 4px 4px; border-radius: 22px; }
+  .chip em { font-style: normal; width: 30px; height: 30px; border-radius: 50%; background: var(--c); display: inline-block; text-align: center; line-height: 30px; font-size: 17px; }
+  .chip.off { opacity: .6; }
+  .chip.next { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.35); opacity: 1; }
+  .chip.on { background: #fff; color: #1E1B2E; border-color: #fff; }
+  .chip small { font-size: 12px; font-weight: 700; opacity: .8; }
+  .go { position: absolute; right: 16px; bottom: 14px; width: 76px; height: 76px; border-radius: 50%; background: #23C55E; color: #fff; font-weight: 800; font-size: 24px; display: flex; align-items: center; justify-content: center; border: 4px solid #fff; box-shadow: 0 6px 16px rgba(0,0,0,.4); }
+  .go.off { background: rgba(120,120,130,.7); border-color: rgba(255,255,255,.5); box-shadow: none; }
+  .ctl { position: absolute; right: 16px; bottom: 14px; display: flex; gap: 10px; }
+  .ctl .fab { position: static; width: 52px; height: 52px; font-size: 20px; }
+  .ctl .stop { background: #E5484D; border-color: #fff; }
+  .rec { position: absolute; right: 112px; top: 22px; color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 5px; }
+  .rec:before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #E5484D; }
+
+  /* guide card, sheet, results */
+  .dark { position: absolute; inset: 0; background: rgba(10,10,20,.72); }
+  .card { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 400px; background: #fff; border-radius: 22px; padding: 18px 22px; text-align: center; }
+  .card .pic { font-size: 44px; line-height: 1; margin-bottom: 6px; }
+  .card h3 { margin: 0 0 4px; font-size: 19px; }
+  .card p { margin: 0 0 12px; color: #4A4660; font-size: 14px; }
+  .dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 12px; }
+  .dots i { width: 8px; height: 8px; border-radius: 50%; background: #d7d3e3; } .dots i.a { background: #6C4DF6; }
+  .btn { display: inline-block; background: #6C4DF6; color: #fff; font-weight: 700; padding: 9px 26px; border-radius: 22px; font-size: 15px; }
+  .btn.ghost { background: #EEEAFB; color: #4a35c9; margin-right: 8px; }
+  .sheet { position: absolute; right: 0; top: 0; bottom: 0; width: 250px; background: #fff; padding: 14px 16px; font-size: 13.5px; }
+  .sheet h3 { margin: 0 0 8px; font-size: 16px; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #eee; }
+  .sw { width: 36px; height: 21px; border-radius: 11px; background: #cfcbdc; position: relative; }
+  .sw:after { content: ""; position: absolute; left: 2px; top: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; }
+  .sw.on { background: #23C55E; } .sw.on:after { left: 17px; }
+  .seg { display: flex; background: #EEEAFB; border-radius: 9px; padding: 2px; font-size: 12px; font-weight: 600; }
+  .seg b { padding: 3px 8px; border-radius: 7px; font-weight: 600; } .seg b.a { background: #fff; }
+  .res { text-align: left; }
+  .res .r { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 15px; }
+  .res .r em { font-style: normal; width: 34px; height: 34px; border-radius: 50%; background: var(--c); text-align: center; line-height: 34px; font-size: 18px; }
+  .res .r span { margin-left: auto; font-weight: 700; }
+  .turn { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; background: rgba(10,10,20,.72); text-align: center; font-weight: 700; font-size: 19px; }
+  .turn div { font-size: 58px; margin-bottom: 10px; }
+  .wide { grid-column: 1 / -1; background: #fff; border-radius: 16px; padding: 18px 22px; max-width: 900px; }
+  .wide h2 { margin: 0 0 8px; font-size: 19px; }
+  .wide li { margin-bottom: 5px; }
+</style>
+</head>
+<body>
+<h1>Camera screen — proposed look</h1>
+<p class="lead">The camera fills the whole phone, held sideways. Every control floats in a corner. Only one short hint is ever on screen. Everything else lives behind the ⋯ button. Grey shapes stand in for the live camera picture.</p>
+
+<div class="grid">
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="dark"></div>
+    <div class="card">
+      <div class="pic">📱</div>
+      <h3>Prop your phone up</h3>
+      <p>Put it where it can see everyone, from head to knees.</p>
+      <div class="dots"><i class="a"></i><i></i><i></i></div>
+      <span class="btn">Next</span>
+    </div>
+  </div></div>
+  <figcaption><b><span class="num">1</span>One-time guide</b><span>Three cards, shown only the first time: prop the phone, tap each player, press GO. It can be reopened from ⋯.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="shade"></div>
+    <div class="p dim small" style="left:30%"><i class="hd"></i><i class="bd" style="--shirt:#c9533f"></i><i class="lg"></i><div class="ring"></div></div>
+    <div class="p dim" style="left:52%"><i class="hd"></i><i class="bd" style="--shirt:#3f6fc9"></i><i class="lg"></i><div class="ring"></div></div>
+    <div class="fab tl">‹</div><div class="fab tr2">🔄</div><div class="fab tr1">⋯</div>
+    <div class="hint">Tap Aisha</div>
+    <div class="chips">
+      <div class="chip off next" style="--c:#FF6B6B"><em>🦸</em>Aisha</div>
+      <div class="chip off" style="--c:#4D96FF"><em>🤖</em>Zayn</div>
+    </div>
+    <div class="go off">GO</div>
+  </div></div>
+  <figcaption><b><span class="num">2</span>Setup: nobody tagged yet</b><span>Top-left back, top-right flip camera and options. Player chips bottom-left. The hint asks for one player at a time; you tap that person in the picture. GO is grey.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="shade"></div>
+    <div class="p small" style="left:30%"><div class="cape" style="--c:#FF6B6B"></div><i class="hd"></i><i class="bd" style="--shirt:#c9533f"></i><i class="lg"></i><div class="tag" style="--c:#FF6B6B"><em>🦸</em>Aisha</div></div>
+    <div class="p" style="left:52%"><i class="hd"></i><div class="ant" style="--c:#4D96FF"></div><i class="bd" style="--shirt:#3f6fc9"></i><i class="lg"></i><div class="tag" style="--c:#4D96FF; top:-58px"><em>🤖</em>Zayn</div></div>
+    <div class="p dim" style="left:76%; transform:scale(.7); transform-origin:bottom center"><i class="hd"></i><i class="bd" style="--shirt:#777"></i><i class="lg"></i></div>
+    <div class="fab tl">‹</div><div class="fab tr2">🔄</div><div class="fab tr1">⋯</div>
+    <div class="chips">
+      <div class="chip on" style="--c:#FF6B6B"><em>🦸</em>Aisha ✓</div>
+      <div class="chip on" style="--c:#4D96FF"><em>🤖</em>Zayn ✓</div>
+    </div>
+    <div class="go">GO</div>
+  </div></div>
+  <figcaption><b><span class="num">3</span>Everyone tagged: GO lights up</b><span>Each player wears their name, avatar and costume. The person walking past on the right is untagged, so stays dim and is ignored. No hint is needed, so none shows.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="shade"></div>
+    <div class="p small" style="left:30%; transform:scale(1.15); transform-origin:bottom center; bottom:-12%"><div class="cape" style="--c:#FF6B6B"></div><i class="hd"></i><i class="bd" style="--shirt:#c9533f"></i><i class="lg"></i></div>
+    <div class="fab tl">‹</div><div class="fab tr2">🔄</div><div class="fab tr1">⋯</div>
+    <div class="hint warn">Aisha, step back a little</div>
+    <div class="chips">
+      <div class="chip on" style="--c:#FF6B6B"><em>🦸</em>Aisha ✓</div>
+      <div class="chip on" style="--c:#4D96FF"><em>🤖</em>Zayn ✓</div>
+    </div>
+    <div class="go">GO</div>
+  </div></div>
+  <figcaption><b><span class="num">4</span>The one warning that stays</b><span>If a player is too close for the camera to judge a jump, a yellow hint says so. I kept this because without it the scoring quietly goes wrong, as it did in your first test.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="shade"></div>
+    <div class="p small" style="left:30%; bottom:22%"><div class="cape" style="--c:#FF6B6B"></div><i class="hd"></i><i class="bd" style="--shirt:#c9533f"></i><i class="lg"></i><div class="tag" style="--c:#FF6B6B"><em>🦸</em>Aisha</div></div>
+    <div class="p" style="left:52%"><i class="hd"></i><div class="ant" style="--c:#4D96FF"></div><i class="bd" style="--shirt:#3f6fc9"></i><i class="lg"></i><div class="tag" style="--c:#4D96FF; top:-58px"><em>🤖</em>Zayn</div></div>
+    <div class="fab tl">‹</div><div class="fab tr1">⋯</div>
+    <div class="hint">1:42 left · JUMP!</div>
+    <div class="rec">REC</div>
+    <div class="chips">
+      <div class="chip on" style="--c:#FF6B6B"><em>🦸</em>Aisha <small>⭐ 6</small></div>
+      <div class="chip on" style="--c:#4D96FF"><em>🤖</em>Zayn <small>⭐ 5</small></div>
+    </div>
+    <div class="ctl"><div class="fab">⏸</div><div class="fab stop">⏹</div></div>
+  </div></div>
+  <figcaption><b><span class="num">5</span>During the run</b><span>Time left and the current move at the top, live stars on each chip, pause and stop where GO was. A small REC mark shows only if recording is on.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="dark"></div>
+    <div class="card res" style="width:360px">
+      <h3 style="text-align:center">Castle Run — done!</h3>
+      <div class="r" style="--c:#FF6B6B"><em>🦸</em>Aisha<span>⭐ 14 · 9 real jumps</span></div>
+      <div class="r" style="--c:#4D96FF"><em>🤖</em>Zayn<span>⭐ 12 · 7 real jumps</span></div>
+      <div style="text-align:center; margin-top:10px"><span class="btn ghost">Back to remote</span><span class="btn">Play again</span></div>
+    </div>
+  </div></div>
+  <figcaption><b><span class="num">6</span>Results</b><span>Stars from the TV beside what the camera actually saw. Play again keeps the tags, so it is one tap to GO.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone"><div class="screen"><div class="island"></div>
+    <div class="room"></div><div class="dark" style="background:rgba(10,10,20,.45)"></div>
+    <div class="sheet">
+      <h3>Options</h3>
+      <div class="row">Camera is <div class="seg"><b>In front</b><b class="a">Behind</b><b>Side</b></div></div>
+      <div class="row">Costumes <div class="sw on"></div></div>
+      <div class="row">Record video <div class="sw"></div></div>
+      <div class="row">Practice only (no score) <div class="sw"></div></div>
+      <div class="row">Start without tagging <span>›</span></div>
+      <div class="row">Show the guide again <span>›</span></div>
+      <div class="row" style="border:0; color:#8a86a0">Advanced <span>›</span></div>
+    </div>
+  </div></div>
+  <figcaption><b><span class="num">7</span>Behind the ⋯ button</b><span>Everything that used to crowd the screen. Settings are remembered, so most parents never open this.</span></figcaption>
+</figure>
+
+<figure>
+  <div class="phone portrait"><div class="screen"><div class="island"></div>
+    <div class="room"></div>
+    <div class="turn"><div>↻</div>Turn your phone sideways</div>
+  </div></div>
+  <figcaption><b><span class="num">8</span>If the phone is upright</b><span>A web page on iPhone cannot rotate the screen itself, so it asks. In the real App Store app this screen can open sideways on its own.</span></figcaption>
+</figure>
+
+<div class="wide">
+  <h2>Three things for you to decide</h2>
+  <ol>
+    <li><b>Tagging by hint.</b> The screen asks for one player at a time ("Tap Aisha"), and you tap that person. Tapping a chip first lets you pick a different order or fix a mistake.</li>
+    <li><b>Scoring is real by default</b> when you come from Send to TV. "Practice only" in Options turns it off. No yellow warning on the main screen.</li>
+    <li><b>Safari's address bar.</b> In Safari it still shows a thin bar in landscape. Added to the Home Screen, the page opens like an app with no bar, exactly as drawn here.</li>
+  </ol>
+</div>
+
+</div>
+</body>
+</html>
