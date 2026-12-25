@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RunPlay renderer demo</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1F2140; overflow: hidden; }
+  canvas { display: block; }
+  #label { position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%); padding: 4px 14px;
+           border-radius: 14px; background: rgba(31,33,64,0.85); color: #FFF8EC;
+           font: bold 15px "Trebuchet MS", Arial, sans-serif; white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="label"></div>
+<!-- optional: the idle screen shows a QR code when this exists (a 404 here is fine) -->
+<script src="../shared/qr.js"></script>
+<script src="render.js"></script>
+<script>
+/* Cycles through every screen / env / pose / obstacle / door kind with fake frames.
+   ?scene=<n>&freeze=1 holds one scene at a fixed time (stable screenshots); &u=0..1 picks the moment.
+   ?scene=<n> alone starts the cycle at n. ?label=0 hides the caption. ?noqr=1 hides the QR. Left/Right keys step. */
+(function () {
+  var COR = '#FF6B6B', SKY = '#4FB7FF', PUR = '#6C4DF6', MINT = '#2ED3A6', YEL = '#FFC93C';
+  var SCENE_MS = 3000;
+
+  function qs(name) {
+    var m = new RegExp('[?&]' + name + '=([^&]*)').exec(location.search);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+  if (qs('noqr') === '1') { window.RunPlayQR = undefined; }
+
+  function P(id, name, color, kind, x, extra) {
+    var p = { id: id, name: name, color: color, kind: kind, x: x, pose: 'run', poseT: 0, stars: 7, level: 2, highlight: false, mark: null };
+    if (extra) { for (var k in extra) { if (extra.hasOwnProperty(k)) { p[k] = extra[k]; } } }
+    return p;
+  }
+  function two(a, b) { return [P('p1', 'Aisha', COR, 'kid', -0.5, a), P('p2', 'Zayn', SKY, 'kid', 0.5, b)]; }
+  function three(a, b, c) {
+    return [P('p1', 'Aisha', COR, 'kid', -0.7, a), P('p2', 'Zayn', SKY, 'kid', 0, b),
+            P('p3', 'Grandpa', '#9D8AFB', 'grownup', 0.7, c)];
+  }
+  function hud(pr, lost) { return { progress: pr, label: 'LEVEL 2', hearts: 3 - (lost || 0), heartsLost: lost || 0 }; }
+  function ban(top, main, sub, muted, color) { return { top: top, main: main, sub: sub || '', muted: !!muted, color: color || PUR }; }
+
+  /* u = 0..1 progress through the scene, t = animation clock in ms */
+  function play(env, players, extra) {
+    return function (u, t) {
+      var f = { env: env, timeMs: t, scroll: t * 0.0074, paused: false, players: players(u),
+                obstacle: null, doors: null, banner: null, hud: hud(0.4) };
+      var e = extra(u);
+      for (var k in e) { if (e.hasOwnProperty(k)) { f[k] = e[k]; } }
+      RunPlayRender.drawPlay(f);
+    };
+  }
+  function zOf(u) { return Math.max(0, 1 - u * 1.25); }           // reaches 0 at 80% of the scene
+  function poseT(u) { return Math.max(0, Math.min(1, (u - 0.62) / 0.3)); }
+  function pz(u, pose) { return u > 0.62 && u < 0.92 ? { pose: pose, poseT: poseT(u) } : null; }
+  function pzH(u, pose) { var e = pz(u, pose) || {}; e.highlight = true; return e; }
+
+  var DOORS = {
+    count: [{ kind: 'count', n: 2, item: 'apple' }, { kind: 'count', n: 3, item: 'apple' }, { kind: 'count', n: 6, item: 'orange' }],
+    text: [{ kind: 'text', text: 'A' }, { kind: 'text', text: 'B' }, { kind: 'text', text: '12' }],
+    emoji: [{ kind: 'emoji', emoji: '\uD83D\uDC31', label: 'cat \u00B7 gato' }, { kind: 'emoji', emoji: '\uD83D\uDC36', label: 'dog \u00B7 perro' },
+            { kind: 'emoji', emoji: '\uD83D\uDC18', label: 'elephant \u00B7 elefante' }],
+    shape: [{ kind: 'shape', shape: 'star', color: YEL }, { kind: 'shape', shape: 'heart', color: COR }, { kind: 'shape', shape: 'triangle', color: MINT }],
+    shape2: [{ kind: 'shape', shape: 'circle', color: SKY }, { kind: 'shape', shape: 'square', color: PUR }, { kind: 'shape', shape: 'diamond', color: COR }],
+    color: [{ kind: 'color', color: MINT }, { kind: 'color', color: COR }],
+    fruit: [{ kind: 'count', n: 4, item: 'banana' }, { kind: 'count', n: 5, item: 'plum' }, { kind: 'count', n: 1, item: 'lemon' }]
+  };
+  function doorScene(env, items, banner, reveal) {
+    return play(env, function (u) {
+      var x = 0.5;
+      if (reveal !== null && u > 0.5) {
+        var target = items.length === 2 ? (reveal ? 0.5 : -0.5) : reveal - 1;
+        x = 0.5 + (target - 0.5) * Math.min(1, (u - 0.5) / 0.25);
+      }
+      return [P('p1', 'Aisha', COR, 'kid', -0.5), P('p2', 'Zayn', SKY, 'kid', x, { highlight: true, mark: (reveal !== null && u > 0.85) ? 'ok' : null })];
+    }, function (u) {
+      return { doors: { z: zOf(u), items: items, reveal: (reveal !== null && u > 0.4) ? reveal : null }, banner: banner };
+    });
+  }
+
+  var IDLE = { parentUrl: 'http://192.168.1.5:8080/parent/', phoneConnected: false, needsTap: true };
+  var RP = [{ name: 'Aisha', color: COR, kind: 'kid', stars: 14, oops: 0 }, { name: 'Zayn', color: SKY, kind: 'kid', stars: 12, oops: 1 },
+            { name: 'Grandpa', color: '#9D8AFB', kind: 'grownup', stars: 5, oops: 4 }];
+  var ZB = ban('PIP SAYS', 'ZAYN, DUCK!', '', false, SKY);
+
+  /* each scene: [label, draw(u, t), frozen u] */
+  var SCENES = [
+    ['idle - needs OK press', function () { RunPlayRender.drawIdle(IDLE); }, 0.5],
+    ['idle - phone connected, sound on', function () { RunPlayRender.drawIdle({ parentUrl: IDLE.parentUrl, phoneConnected: true, needsTap: false }); }, 0.5],
+    ['ready - school, 3 players, count 3', function (u, t) { RunPlayRender.drawReady({ title: 'School Run', env: 'school', players: RP, count: 3, timeMs: t }); }, 0.5],
+    ['ready - playground, 2 players, GO', function (u, t) { RunPlayRender.drawReady({ title: 'Playground Run', env: 'playground', players: RP.slice(0, 2), count: 'GO', timeMs: t }); }, 0.5],
+    ['ready - house, 1 player, count 1', function (u, t) { RunPlayRender.drawReady({ title: 'House Run', env: 'house', players: RP.slice(0, 1), count: 1, timeMs: t }); }, 0.5],
+    ['school - hurdle approaching, run pose', play('school', function (u) { return two(pz(u, 'jump'), pz(u, 'jump')); },
+      function (u) { return { obstacle: { kind: 'hurdle', z: zOf(u), x: null, muted: false }, banner: ban('PIP SAYS', 'JUMP!') }; }), 0.45],
+    ['school - jump pose over hurdle (z past 0.08)', play('school', function (u) { return two(pz(u, 'jump'), pz(u, 'jump')); },
+      function (u) { return { obstacle: { kind: 'hurdle', z: zOf(u), x: null, muted: false }, banner: ban('PIP SAYS', 'JUMP!') }; }), 0.77],
+    ['playground - bar in one lane, highlight', play('playground', function (u) { return two(null, pzH(u, 'duck')); },
+      function (u) { return { obstacle: { kind: 'bar', z: zOf(u), x: 0.5, muted: false }, banner: ZB }; }), 0.45],
+    ['playground - duck pose under the bar', play('playground', function (u) { return two(null, pzH(u, 'duck')); },
+      function (u) { return { obstacle: { kind: 'bar', z: zOf(u), x: 0.5, muted: false }, banner: ZB }; }), 0.77],
+    ['house - bar across corridor, 3 players + grown-up', play('house', function (u) { return three(pz(u, 'duck'), pz(u, 'duck'), pz(u, 'duck')); },
+      function (u) { return { obstacle: { kind: 'bar', z: zOf(u), x: null, muted: false }, banner: ban('PIP SAYS \u00B7 PIP DICE', 'DUCK!', '\u00A1AG\u00C1CHATE!') }; }), 0.5],
+    ['house - block-left, runners lean right', play('house', function (u) { return three(pz(u, 'right'), pz(u, 'right'), pz(u, 'right')); },
+      function (u) { return { obstacle: { kind: 'block-left', z: zOf(u), x: null, muted: false }, banner: ban('PIP SAYS', 'GO RIGHT!', '\u00A1A LA DERECHA!') }; }), 0.77],
+    ['school - block-right, runners lean left', play('school', function (u) { return two(pz(u, 'left'), pz(u, 'left')); },
+      function (u) { return { obstacle: { kind: 'block-right', z: zOf(u), x: null, muted: false }, banner: ban('PIP DICE', '\u00A1A LA IZQUIERDA!') }; }), 0.6],
+    ['house - trick call (muted), grown-up jumps anyway: oops', play('house', function (u) {
+        return three({ mark: u > 0.7 ? 'ok' : null }, { mark: u > 0.7 ? 'ok' : null },
+                     u > 0.86 ? { pose: 'oops', mark: 'oops' } : (pz(u, 'jump') || {}));
+      }, function (u) { return { obstacle: { kind: 'hurdle', z: zOf(u), x: null, muted: true }, banner: ban('', 'JUMP!', 'Pip didn\u2019t say\u2026', true), hud: hud(0.6, 1) }; }), 0.9],
+    ['house - trick call, muted hurdle approaching, grown-up mid-jump', play('house', function () {
+        return three(null, null, { pose: 'jump', poseT: 0.5 });
+      }, function () { return { obstacle: { kind: 'hurdle', z: 0.35, x: null, muted: true }, banner: ban('', 'JUMP!', 'Pip didn\u2019t say\u2026', true), hud: hud(0.6, 2) }; }), 0.5],
+    ['doors: count (school)', doorScene('school', DOORS.count, ban('PIP SAYS', 'ZAYN: 3 APPLES!', '', false, SKY), null), 0.5],
+    ['doors: count, reveal', doorScene('school', DOORS.count, ban('PIP SAYS', 'ZAYN: 3 APPLES!', '', false, SKY), 1), 0.72],
+    ['doors: count, other fruit', doorScene('playground', DOORS.fruit, ban('PIP SAYS', 'ZAYN: 4 BANANAS!', '', false, SKY), null), 0.6],
+    ['doors: text (school)', doorScene('school', DOORS.text, ban('PIP DICE', 'ZAYN: \u00A1LA LETRA B!', '', false, SKY), null), 0.5],
+    ['doors: text, reveal', doorScene('school', DOORS.text, ban('PIP DICE', 'ZAYN: \u00A1LA LETRA B!', '', false, SKY), 1), 0.72],
+    ['doors: emoji + label (playground)', doorScene('playground', DOORS.emoji, ban('PIP SAYS \u00B7 PIP DICE', 'ZAYN: THE DOG!', '\u00A1EL PERRO!', false, SKY), null), 0.5],
+    ['doors: emoji, reveal', doorScene('playground', DOORS.emoji, ban('PIP SAYS \u00B7 PIP DICE', 'ZAYN: THE DOG!', '\u00A1EL PERRO!', false, SKY), 1), 0.72],
+    ['doors: shape (house)', doorScene('house', DOORS.shape, ban('PIP SAYS', 'ZAYN: THE HEART!', '', false, SKY), null), 0.5],
+    ['doors: shape, reveal', doorScene('house', DOORS.shape2, ban('PIP SAYS', 'ZAYN: THE CIRCLE!', '', false, SKY), 0), 0.72],
+    ['doors: color, two doors', doorScene('house', DOORS.color, ban('PIP SAYS', 'ZAYN: GREEN!', '', false, SKY), null), 0.5],
+    ['doors: color, reveal, at z = 0', doorScene('house', DOORS.color, ban('PIP SAYS', 'ZAYN: GREEN!', '', false, SKY), 0), 0.9],
+    ['poses: cheer / oops / tick marks', play('playground', function () {
+        return three({ pose: 'cheer', mark: 'ok' }, { pose: 'oops', mark: 'oops' }, { pose: 'cheer', mark: 'ok' });
+      }, function () { return { hud: hud(0.95, 1) }; }), 0.5],
+    ['longest banner (34 chars) + sub', play('school', function () { return two(null, null); },
+      function () { return { banner: ban('PIP SAYS \u00B7 PIP DICE', 'GRANDPA: RUN TO THE STRAWBERRY NOW', '\u00A1CORRE A LA PUERTA CON LA FRESA!', false, '#9D8AFB') }; }), 0.5],
+    ['single player, lane block', play('playground', function (u) { return [P('p1', 'Aisha', COR, 'kid', 0, pz(u, 'left'))]; },
+      function (u) { return { obstacle: { kind: 'block-right', z: zOf(u), x: 0, muted: false }, banner: ban('PIP SAYS', 'AISHA, GO LEFT!', '', false, COR) }; }), 0.4],
+    ['paused overlay', function (u, t) {
+        RunPlayRender.drawPlay({ env: 'school', timeMs: t, scroll: 40, paused: true, players: two(null, null), obstacle: { kind: 'hurdle', z: 0.5, x: null, muted: false },
+          doors: null, banner: ban('PIP SAYS', 'JUMP!'), hud: hud(0.5) });
+      }, 0.5],
+    ['results - 3 players', function () { RunPlayRender.drawResults({ title: 'School Run', players: RP }); }, 0.5],
+    ['results - 1 player', function () { RunPlayRender.drawResults({ title: 'Playground Run', players: RP.slice(0, 1) }); }, 0.5]
+  ];
+
+  var canvas = document.getElementById('c');
+  var labelEl = document.getElementById('label');
+  RunPlayRender.init(canvas);
+  if (qs('label') === '0') { labelEl.style.display = 'none'; }
+
+  var start = parseInt(qs('scene'), 10);
+  if (isNaN(start)) { start = 0; }
+  start = ((start % SCENES.length) + SCENES.length) % SCENES.length;
+  var freeze = qs('freeze') === '1';
+
+  function show(i, u, t) {
+    labelEl.textContent = i + ' / ' + (SCENES.length - 1) + '  ' + SCENES[i][0];
+    SCENES[i][1](u, t);
+  }
+
+  if (freeze) {
+    var fu = qs('u') === null ? SCENES[start][2] : parseFloat(qs('u'));
+    var draw = function () { show(start, fu, 12345); };
+    draw();
+    window.addEventListener('resize', draw);
+    return;
+  }
+
+  var t0 = Date.now(), offset = start;
+  document.addEventListener('keydown', function (e) {
+    if (e.keyCode !== 39 && e.keyCode !== 37) { return; }
+    var cur = Math.floor((Date.now() - t0) / SCENE_MS) + offset;
+    offset = cur + (e.keyCode === 39 ? 1 : SCENES.length - 1);
+    t0 = Date.now();
+  });
+  function loop() {
+    var el = Date.now() - t0;
+    var i = (Math.floor(el / SCENE_MS) + offset) % SCENES.length;
+    show(i, (el % SCENE_MS) / SCENE_MS, el + 12345);
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

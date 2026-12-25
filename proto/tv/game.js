@@ -330,7 +330,7 @@
       hud: {
         progress: clamp(tMs / duration, 0, 1),
         label: 'LEVEL ' + Math.round(averageLevel(recipe)),
-        hearts: MAX_HEARTS,
+        hearts: MAX_HEARTS - (st ? clamp(st.heartsLost, 0, MAX_HEARTS) : 0),
         heartsLost: st ? clamp(st.heartsLost, 0, MAX_HEARTS) : 0
       }
     };

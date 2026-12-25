@@ -1,0 +1,1310 @@
+/* RunPlay prototype renderer — global RunPlayRender.
+   Canvas 2D only, classic script, ES5-style syntax for old Samsung TV browsers.
+   Logical stage 1920x1080, letterboxed. Static scenery is cached per environment
+   in one offscreen canvas; only scrolling pieces, runners and HUD are drawn per frame. */
+(function (root) {
+  'use strict';
+
+  var W = 1920, H = 1080;
+  var INK = '#1F2140', PUR = '#6C4DF6', YEL = '#FFC93C', COR = '#FF6B6B';
+  var MINT = '#2ED3A6', SKY = '#4FB7FF', CREAM = '#FFF8EC';
+  var GREY1 = '#E4E3EC', GREY2 = '#C9C8D6', GREY3 = '#8A8CA3';
+  var FONT = '"Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+
+  /* ---- perspective -------------------------------------------------------
+     z: 1 = far end of the corridor, 0 = at the runners' feet (linear world depth).
+     World x / y are "pixels at z = 0", measured from the vanishing point. */
+  var VX = 960, VY = 400;      // vanishing point
+  var K = 4.5;                 // depth strength: scale = 1 / (1 + z*K)
+  var GROUND = 530;            // floor, world y  -> runners' feet at screen y 930
+  var CEIL = -340;             // ceiling, world y
+  var WALLX = 850;             // side walls, world x
+  var LANE = 600;              // world x of lane +1
+  var FEET = VY + GROUND;
+  var ZNEAR = -0.12;           // behind the camera (off-screen)
+  var SCROLL_TO_Z = 0.03;      // one unit of frame.scroll moves the world this much z
+
+  function pscale(z) {
+    var d = 1 + z * K;
+    if (d < 0.25) { d = 0.25; }
+    return 1 / d;
+  }
+  function PX(wx, z) { return VX + wx * pscale(z); }
+  function PY(wy, z) { return VY + wy * pscale(z); }
+
+  /* ---- canvas state ------------------------------------------------------ */
+  var canvas = null, ctx = null;
+  var cw = 0, ch = 0, scale = 1, ox = 0, oy = 0, contW = 0, contH = 0;
+  var bgCanvas = null, bgKey = '';
+  var last = null;             // last draw call, replayed on resize
+  var widthCache = {}, widthCount = 0;
+  var shadeCache = {};
+
+  function resize() {
+    if (!canvas) { return; }
+    var w = root.innerWidth || 1920, h = root.innerHeight || 1080;
+    var ratio = root.devicePixelRatio || 1;
+    if (w * ratio > 1920) { ratio = 1920 / w; }       // never render more than 1920 wide
+    cw = Math.max(16, Math.round(w * ratio));
+    ch = Math.max(9, Math.round(h * ratio));
+    canvas.width = cw;
+    canvas.height = ch;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    var s = Math.min(cw / W, ch / H);
+    contW = Math.max(1, Math.round(W * s));
+    scale = contW / W;
+    contH = Math.max(1, Math.round(H * scale));
+    ox = Math.floor((cw - contW) / 2);
+    oy = Math.floor((ch - contH) / 2);
+    bgKey = '';
+    if (last) { last.fn(last.arg); }
+  }
+
+  function init(c) {
+    canvas = c;
+    ctx = c.getContext('2d', { alpha: false }) || c.getContext('2d');
+    root.addEventListener('resize', resize);
+    resize();
+  }
+
+  /* Paint the cached static background, then switch to logical coordinates. */
+  function begin(key, painter) {
+    if (bgKey !== key || !bgCanvas) {
+      if (!bgCanvas) { bgCanvas = document.createElement('canvas'); }
+      bgCanvas.width = contW;
+      bgCanvas.height = contH;
+      var g = bgCanvas.getContext('2d');
+      g.setTransform(scale, 0, 0, scale, 0, 0);
+      g.lineJoin = 'round';
+      g.lineCap = 'round';
+      painter(g);
+      bgKey = key;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(bgCanvas, ox, oy);
+    ctx.setTransform(scale, 0, 0, scale, ox, oy);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+  }
+
+  /* Letterbox bars (also hides anything that spilled past the stage). */
+  function end() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = INK;
+    if (ox > 0) { ctx.fillRect(0, 0, ox, ch); ctx.fillRect(ox + contW, 0, cw - ox - contW, ch); }
+    if (oy > 0) { ctx.fillRect(0, 0, cw, oy); ctx.fillRect(0, oy + contH, cw, ch - oy - contH); }
+  }
+
+  /* ---- small drawing helpers --------------------------------------------- */
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  function font(size) { return 'bold ' + Math.round(size) + 'px ' + FONT; }
+
+  /* Text width at a given size (measured once at 100px and cached). */
+  function tw(g, text, size) {
+    var w = widthCache[text];
+    if (w === undefined) {
+      if (widthCount > 400) { widthCache = {}; widthCount = 0; }
+      g.font = font(100);
+      w = g.measureText(text).width;
+      widthCache[text] = w;
+      widthCount++;
+    }
+    return w * size / 100;
+  }
+  function fitSize(g, text, maxSize, maxW) {
+    var w = tw(g, text, 100);
+    if (w <= 0) { return maxSize; }
+    return Math.min(maxSize, maxW / w * 100);
+  }
+  function text(g, str, x, y, size, fill, align) {
+    g.font = font(size);
+    g.textAlign = align || 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = fill;
+    g.fillText(str, x, y + size * 0.04);
+  }
+  function outlineText(g, str, x, y, size, fill, lw) {
+    g.font = font(size);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.strokeStyle = INK;
+    g.lineWidth = lw;
+    g.strokeText(str, x, y + size * 0.04);
+    g.fillStyle = fill;
+    g.fillText(str, x, y + size * 0.04);
+  }
+
+  function rr(g, x, y, w, h, r) {
+    if (r > w / 2) { r = w / 2; }
+    if (r > h / 2) { r = h / 2; }
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.arcTo(x + w, y, x + w, y + r, r);
+    g.lineTo(x + w, y + h - r);
+    g.arcTo(x + w, y + h, x + w - r, y + h, r);
+    g.lineTo(x + r, y + h);
+    g.arcTo(x, y + h, x, y + h - r, r);
+    g.lineTo(x, y + r);
+    g.arcTo(x, y, x + r, y, r);
+    g.closePath();
+  }
+  function box(g, x, y, w, h, r, fill, lw, stroke) {
+    rr(g, x, y, w, h, r);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = stroke || INK; g.lineWidth = lw; g.stroke(); }
+  }
+  /* Cream card with a flat offset "shadow". */
+  function panel(g, x, y, w, h, r, fill, lw, drop) {
+    rr(g, x, y + drop, w, h, r);
+    g.fillStyle = 'rgba(31,33,64,0.28)';
+    g.fill();
+    box(g, x, y, w, h, r, fill, lw);
+  }
+  function circle(g, x, y, r, fill, lw, stroke) {
+    g.beginPath();
+    g.arc(x, y, r, 0, 6.2832);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = stroke || INK; g.lineWidth = lw; g.stroke(); }
+  }
+  function oval(g, x, y, rx, ry, fill, lw) {
+    g.save();
+    g.translate(x, y);
+    g.scale(1, ry / rx);
+    g.beginPath();
+    g.arc(0, 0, rx, 0, 6.2832);
+    g.restore();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = INK; g.lineWidth = lw; g.stroke(); }
+  }
+  function poly(g, pts, fill, lw, stroke) {
+    g.beginPath();
+    g.moveTo(pts[0], pts[1]);
+    for (var i = 2; i < pts.length; i += 2) { g.lineTo(pts[i], pts[i + 1]); }
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (lw) { g.strokeStyle = stroke || INK; g.lineWidth = lw; g.stroke(); }
+  }
+  function seg(g, x1, y1, x2, y2, stroke, lw) {
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.strokeStyle = stroke;
+    g.lineWidth = lw;
+    g.stroke();
+  }
+  function starPath(g, cx, cy, R) {
+    g.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var a = -1.5708 + i * 0.62832;
+      var r = (i % 2) ? R * 0.5 : R;
+      var x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      if (i) { g.lineTo(x, y); } else { g.moveTo(x, y); }
+    }
+    g.closePath();
+  }
+  function star(g, cx, cy, R, fill, lw) {
+    starPath(g, cx, cy, R);
+    g.fillStyle = fill;
+    g.fill();
+    if (lw) { g.strokeStyle = INK; g.lineWidth = lw; g.stroke(); }
+  }
+  function heartPath(g, cx, cy, s) {
+    g.beginPath();
+    g.moveTo(cx, cy + s * 0.9);
+    g.bezierCurveTo(cx - s * 1.5, cy - s * 0.1, cx - s * 0.9, cy - s * 1.15, cx, cy - s * 0.45);
+    g.bezierCurveTo(cx + s * 0.9, cy - s * 1.15, cx + s * 1.5, cy - s * 0.1, cx, cy + s * 0.9);
+    g.closePath();
+  }
+  function tick(g, x, y, r) {
+    circle(g, x, y, r, MINT, 6);
+    g.beginPath();
+    g.moveTo(x - r * 0.45, y);
+    g.lineTo(x - r * 0.1, y + r * 0.36);
+    g.lineTo(x + r * 0.48, y - r * 0.34);
+    g.strokeStyle = '#fff';
+    g.lineWidth = r * 0.3;
+    g.stroke();
+  }
+  /* Pip, the star host. */
+  function pip(g, cx, cy, R, muted) {
+    star(g, cx, cy, R, muted ? GREY2 : YEL, Math.max(4, R * 0.11));
+    var e = R * 0.09;
+    if (muted) {
+      seg(g, cx - R * 0.27, cy - R * 0.02, cx - R * 0.1, cy - R * 0.02, INK, e);
+      seg(g, cx + R * 0.1, cy - R * 0.02, cx + R * 0.27, cy - R * 0.02, INK, e);
+      seg(g, cx - R * 0.1, cy + R * 0.24, cx + R * 0.1, cy + R * 0.24, INK, e);
+    } else {
+      circle(g, cx - R * 0.19, cy - R * 0.04, e, INK, 0);
+      circle(g, cx + R * 0.19, cy - R * 0.04, e, INK, 0);
+      g.beginPath();
+      g.arc(cx, cy + R * 0.1, R * 0.2, 0.35, 2.79);
+      g.strokeStyle = INK;
+      g.lineWidth = e * 0.9;
+      g.stroke();
+    }
+  }
+
+  /* Darken (amt < 0) or lighten (amt > 0) a #RRGGBB colour. */
+  function shade(hex, amt) {
+    var key = hex + amt;
+    var out = shadeCache[key];
+    if (out) { return out; }
+    out = hex;
+    if (typeof hex === 'string' && hex.length === 7 && hex.charAt(0) === '#') {
+      var n = parseInt(hex.slice(1), 16);
+      if (!isNaN(n)) {
+        var c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        for (var i = 0; i < 3; i++) {
+          c[i] = Math.round(amt < 0 ? c[i] * (1 + amt) : c[i] + (255 - c[i]) * amt);
+        }
+        out = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+      }
+    }
+    shadeCache[key] = out;
+    return out;
+  }
+
+  /* ---- environments ------------------------------------------------------ */
+  function wallQuad(g, side, z0, z1, y0, y1, fill, lw) {
+    var s0 = pscale(z0), s1 = pscale(z1), x = side * WALLX;
+    poly(g, [VX + x * s0, VY + y0 * s0, VX + x * s1, VY + y0 * s1,
+             VX + x * s1, VY + y1 * s1, VX + x * s0, VY + y1 * s0], fill, lw);
+  }
+  function floorQuad(g, x0, x1, z0, z1, fill, lw) {
+    var s0 = pscale(z0), s1 = pscale(z1);
+    poly(g, [VX + x0 * s0, VY + GROUND * s0, VX + x1 * s0, VY + GROUND * s0,
+             VX + x1 * s1, VY + GROUND * s1, VX + x0 * s1, VY + GROUND * s1], fill, lw);
+  }
+  /* Calls fn(k, zNear, zFar) for every slab of depth `period` between ZNEAR and zFar,
+     nearest last. k is the slab's absolute index, so colours stay attached as it moves. */
+  function slabs(sz, period, zFar, fn) {
+    var k0 = Math.floor((ZNEAR + sz) / period);
+    var k1 = Math.floor((zFar + sz) / period);
+    for (var k = k1; k >= k0; k--) {
+      var a = k * period - sz, b = a + period;
+      if (a < ZNEAR) { a = ZNEAR; }
+      if (b > zFar) { b = zFar; }
+      if (b - a > 0.0005) { fn(k, a, b); }
+    }
+  }
+  function mod(n, m) { return ((n % m) + m) % m; }
+
+  /* Room shell shared by the school corridor and the house hallway. */
+  function roomShell(g, c) {
+    g.fillStyle = c.wall;
+    g.fillRect(0, 0, W, H);
+    var bx0 = PX(-WALLX, 1), bx1 = PX(WALLX, 1), by0 = PY(CEIL, 1), by1 = PY(GROUND, 1);
+    poly(g, [PX(-WALLX, ZNEAR), PY(CEIL, ZNEAR), PX(WALLX, ZNEAR), PY(CEIL, ZNEAR), bx1, by0, bx0, by0], c.ceil);
+    poly(g, [PX(-WALLX, ZNEAR), PY(GROUND, ZNEAR), PX(WALLX, ZNEAR), PY(GROUND, ZNEAR), bx1, by1, bx0, by1], c.floor);
+    g.fillStyle = c.back;
+    g.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
+    g.strokeStyle = INK;
+    g.lineWidth = 4;
+    g.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+  }
+  function roomEdges(g) {
+    for (var sd = -1; sd <= 1; sd += 2) {
+      seg(g, PX(sd * WALLX, 1), PY(GROUND, 1), PX(sd * WALLX, ZNEAR), PY(GROUND, ZNEAR), INK, 6);
+      seg(g, PX(sd * WALLX, 1), PY(CEIL, 1), PX(sd * WALLX, ZNEAR), PY(CEIL, ZNEAR), INK, 5);
+    }
+  }
+
+  var LOCKER_COLS = [SKY, MINT, YEL];
+  var HOUSE_DOORS = [COR, PUR, SKY, YEL];
+
+  var ENVS = {
+    school: {
+      zFar: 1,
+      paintStatic: function (g) {
+        roomShell(g, { wall: '#FFEFD0', ceil: '#FFFDF6', floor: '#E9E2FF', back: '#FFE0A6' });
+        var sd, i;
+        // ceiling lights
+        var L = [[-0.1, 0.02], [0.14, 0.26], [0.42, 0.6], [0.78, 0.95]];
+        for (i = 0; i < L.length; i++) {
+          var s0 = pscale(L[i][0]), s1 = pscale(L[i][1]);
+          poly(g, [VX - 130 * s0, VY + CEIL * s0, VX + 130 * s0, VY + CEIL * s0,
+                   VX + 130 * s1, VY + CEIL * s1, VX - 130 * s1, VY + CEIL * s1], '#FFF0A0', 3);
+        }
+        for (sd = -1; sd <= 1; sd += 2) {
+          wallQuad(g, sd, ZNEAR, 1, -262, -228, COR, 0);          // stripe above the lockers
+          wallQuad(g, sd, ZNEAR, 1, -228, 496, '#9ADFCB', 0);     // locker zone base
+          wallQuad(g, sd, ZNEAR, 1, 496, GROUND, '#3A3D6B', 0);   // kick board
+        }
+        // far double door
+        var dx0 = PX(-270, 1), dx1 = PX(270, 1), dy0 = PY(-60, 1), dy1 = PY(GROUND, 1);
+        box(g, dx0, dy0, dx1 - dx0, dy1 - dy0, 6, PUR, 4);
+        seg(g, VX, dy0, VX, dy1, INK, 3);
+        box(g, dx0 + 10, dy0 + 10, 26, 32, 4, '#CDEBFF', 3);
+        box(g, dx1 - 36, dy0 + 10, 26, 32, 4, '#CDEBFF', 3);
+      },
+      paintScroll: function (g, sz) {
+        slabs(sz, 0.14, 1, function (k, a, b) {
+          if (mod(k, 2)) { floorQuad(g, -WALLX, WALLX, a, b, '#D9CEFF', 0); }
+        });
+        seg(g, PX(-300, 1), PY(GROUND, 1), PX(-300, ZNEAR), PY(GROUND, ZNEAR), '#fff', 8);
+        seg(g, PX(300, 1), PY(GROUND, 1), PX(300, ZNEAR), PY(GROUND, ZNEAR), '#fff', 8);
+        slabs(sz, 0.14, 1, function (k, a, b) {
+          var sa = pscale(a), col = LOCKER_COLS[mod(k, 3)];
+          var lw = Math.max(1.5, 5 * sa);
+          var hz = a + (b - a) * 0.22, hs = pscale(hz);
+          for (var sd = -1; sd <= 1; sd += 2) {
+            wallQuad(g, sd, a, b, -228, 496, col, lw);
+            if (sa > 0.3) {
+              seg(g, VX + sd * WALLX * hs, VY + 130 * hs, VX + sd * WALLX * hs, VY + 190 * hs, INK, Math.max(2, 9 * hs));
+            }
+          }
+        });
+        roomEdges(g);
+      }
+    },
+
+    house: {
+      zFar: 1,
+      paintStatic: function (g) {
+        roomShell(g, { wall: '#BFEBD9', ceil: '#FFFDF6', floor: '#EDBE84', back: '#FFE9B8' });
+        for (var sd = -1; sd <= 1; sd += 2) {
+          wallQuad(g, sd, ZNEAR, 1, CEIL, -290, '#FFD9A0', 0);    // picture rail
+          wallQuad(g, sd, ZNEAR, 1, 470, GROUND, '#FFFDF6', 0);   // skirting board
+        }
+        // far window
+        var wx0 = PX(-300, 1), wx1 = PX(300, 1), wy0 = PY(-200, 1), wy1 = PY(180, 1);
+        box(g, wx0, wy0, wx1 - wx0, wy1 - wy0, 6, '#CDEBFF', 4);
+        seg(g, VX, wy0, VX, wy1, INK, 3);
+        seg(g, wx0, (wy0 + wy1) / 2, wx1, (wy0 + wy1) / 2, INK, 3);
+      },
+      paintScroll: function (g, sz) {
+        slabs(sz, 0.1, 1, function (k, a, b) {
+          if (mod(k, 2)) { floorQuad(g, -WALLX, WALLX, a, b, '#E0A96A', 0); }
+        });
+        // hallway rug
+        floorQuad(g, -470, 470, ZNEAR, 1, '#B9A8FF', 5);
+        slabs(sz, 0.2, 1, function (k, a, b) {
+          var m = (b - a) * 0.3;
+          if (b - a > 0.05) { floorQuad(g, -400, 400, a + m, b - m, '#CFC2FF', 0); }
+        });
+        slabs(sz, 0.3, 1, function (k, a, b) {
+          var full = k * 0.3 - sz;            // un-clipped near edge of this slab
+          var sa = pscale(a), lw = Math.max(1.5, 5 * sa), sd, z0, z1;
+          for (sd = -1; sd <= 1; sd += 2) {
+            // a room door ...
+            z0 = Math.max(a, full + 0.02); z1 = Math.min(b, full + 0.15);
+            if (z1 > z0) {
+              wallQuad(g, sd, z0, z1, -250, 470, '#FFFDF6', lw);
+              if (z1 - z0 > 0.03) {
+                wallQuad(g, sd, z0 + 0.012, z1 - 0.012, -220, 470, HOUSE_DOORS[mod(k + (sd > 0 ? 2 : 0), 4)], lw * 0.8);
+                var kz = z0 + 0.03, ks = pscale(kz);
+                circle(g, VX + sd * WALLX * ks, VY + 150 * ks, Math.max(2, 13 * ks), YEL, Math.max(1, 4 * ks));
+              }
+            }
+            // ... then a picture
+            z0 = Math.max(a, full + 0.19); z1 = Math.min(b, full + 0.27);
+            if (z1 - z0 > 0.02) {
+              wallQuad(g, sd, z0, z1, -190, -20, YEL, lw);
+              wallQuad(g, sd, z0 + 0.012, z1 - 0.012, -160, -50, mod(k, 2) ? '#CDEBFF' : '#FFD3D3', lw * 0.6);
+            }
+          }
+        });
+        roomEdges(g);
+      }
+    },
+
+    playground: {
+      zFar: 2.6,
+      paintStatic: function (g) {
+        g.fillStyle = '#BFE8FF';
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = '#D6F1FF';
+        g.fillRect(0, 250, W, 160);
+        circle(g, 250, 190, 78, YEL, 7);
+        var clouds = [[1640, 170, 1], [640, 250, 0.7], [1220, 290, 0.55]];
+        for (var i = 0; i < clouds.length; i++) {
+          var c = clouds[i], k = c[2];
+          g.beginPath();
+          g.arc(c[0] - 70 * k, c[1] + 10 * k, 44 * k, 1.5708, 4.7124);
+          g.arc(c[0] - 20 * k, c[1] - 34 * k, 60 * k, 3.4, 5.9);
+          g.arc(c[0] + 62 * k, c[1] + 4 * k, 50 * k, 4.7124, 1.5708);
+          g.closePath();
+          g.fillStyle = '#fff';
+          g.fill();
+          g.strokeStyle = INK;
+          g.lineWidth = 7 * k + 2;
+          g.stroke();
+        }
+        // far hills
+        var hills = [[260, 190], [760, 150], [1250, 170], [1720, 210]];
+        for (i = 0; i < hills.length; i++) { circle(g, hills[i][0], VY + 60, hills[i][1], '#5FCB8A', 6); }
+        g.fillStyle = '#8EE0A0';
+        g.fillRect(0, VY, W, H - VY);
+        seg(g, 0, VY, W, VY, INK, 5);
+        poly(g, [VX, VY, PX(WALLX, ZNEAR), PY(GROUND, ZNEAR), PX(-WALLX, ZNEAR), PY(GROUND, ZNEAR)], '#FFE39A');
+      },
+      paintScroll: function (g, sz) {
+        slabs(sz, 0.2, 2.6, function (k, a, b) {
+          if (mod(k, 2)) {
+            floorQuad(g, -5200, 5200, a, b, '#7BD692', 0);
+            floorQuad(g, -WALLX, WALLX, a, b, '#FFD772', 0);
+          }
+        });
+        seg(g, VX, VY, PX(-WALLX, ZNEAR), PY(GROUND, ZNEAR), INK, 6);
+        seg(g, VX, VY, PX(WALLX, ZNEAR), PY(GROUND, ZNEAR), INK, 6);
+        // side props, far to near
+        var period = 0.34;
+        var k0 = Math.floor((0.03 + sz) / period), k1 = Math.floor((1.9 + sz) / period);
+        for (var k = k1; k >= k0; k--) {
+          for (var sd = -1; sd <= 1; sd += 2) {
+            var z = k * period - sz + (sd > 0 ? 0.17 : 0);
+            if (z < 0.03 || z > 1.9) { continue; }
+            var s = pscale(z);
+            var kind = mod(k * 2 + (sd > 0 ? 1 : 0), 5);
+            var wx = sd * (1180 + (mod(k, 2) ? 330 : 0));
+            g.save();
+            g.translate(VX + wx * s, VY + GROUND * s);
+            g.scale(s * sd, s);
+            if (z > 1.7) { g.globalAlpha = (1.9 - z) / 0.2; }
+            prop(g, kind);
+            g.restore();
+          }
+        }
+      }
+    }
+  };
+
+  /* Playground props, origin at the ground, drawn at scale 1 (x mirrored on the left). */
+  function prop(g, kind) {
+    if (kind === 0 || kind === 3) {            // tree
+      box(g, -24, -230, 48, 230, 12, '#B9793F', 8);
+      circle(g, -70, -300, 100, kind ? '#3FBF7F' : '#5FCB8A', 8);
+      circle(g, 70, -310, 110, kind ? '#3FBF7F' : '#5FCB8A', 8);
+      circle(g, 0, -400, 120, kind ? '#3FBF7F' : '#5FCB8A', 8);
+    } else if (kind === 1) {                   // slide
+      seg(g, -120, 0, -120, -400, INK, 30);
+      seg(g, -120, 0, -120, -400, SKY, 16);
+      seg(g, 0, 0, 0, -400, INK, 30);
+      seg(g, 0, 0, 0, -400, SKY, 16);
+      for (var y = -80; y > -400; y -= 90) { seg(g, -120, y, 0, y, INK, 12); }
+      poly(g, [-150, -400, 30, -400, -60, -520], YEL, 8);
+      poly(g, [0, -330, 60, -330, 330, -20, 250, 0], COR, 8);
+    } else if (kind === 2) {                   // swing set
+      seg(g, -200, 0, -120, -470, INK, 30); seg(g, -200, 0, -120, -470, PUR, 16);
+      seg(g, 200, 0, 120, -470, INK, 30); seg(g, 200, 0, 120, -470, PUR, 16);
+      seg(g, -150, -470, 150, -470, INK, 34); seg(g, -150, -470, 150, -470, PUR, 20);
+      seg(g, -60, -460, -60, -150, INK, 8);
+      seg(g, 60, -460, 60, -150, INK, 8);
+      box(g, -80, -160, 160, 34, 12, YEL, 8);
+    } else {                                   // bush with flowers
+      circle(g, -90, -70, 80, '#3FBF7F', 8);
+      circle(g, 90, -70, 80, '#3FBF7F', 8);
+      circle(g, 0, -110, 110, '#3FBF7F', 8);
+      circle(g, -60, -110, 20, COR, 6);
+      circle(g, 50, -150, 20, '#fff', 6);
+      circle(g, 80, -60, 20, YEL, 6);
+    }
+  }
+
+  function envOf(name) { return ENVS[name] || ENVS.school; }
+
+  /* ---- runners ----------------------------------------------------------- */
+  var SKINS = ['#C98B5E', '#D9A06C', '#F0C39E', '#8D5B3E'];
+  var HAIRS = ['#3A2230', '#4A3020', '#2B2B3A', '#B5651D'];
+  var PANTS = '#3A3D6B';
+
+  function look(p, idx) {
+    var grown = p.kind === 'grownup';
+    return {
+      grown: grown,
+      color: p.color || PUR,
+      skin: grown ? '#EDBE98' : SKINS[idx % SKINS.length],
+      hair: grown ? '#D5D7E0' : HAIRS[idx % HAIRS.length],
+      style: idx % 3,
+      sc: grown ? 0.94 : 0.82,
+      up: grown ? 46 : 0                   // extra leg length
+    };
+  }
+
+  function limb(g, x1, y1, x2, y2, col) {
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.strokeStyle = INK;
+    g.lineWidth = 46;
+    g.stroke();
+    g.strokeStyle = col;
+    g.lineWidth = 30;
+    g.stroke();
+  }
+
+  /* Draws one runner from behind. Returns nothing; the name tag is drawn un-rotated above. */
+  function drawRunner(g, p, idx, cx, ground, timeMs, tagOnly) {
+    var lk = look(p, idx);
+    var pose = p.pose || 'run';
+    var t = clamp(p.poseT === undefined || p.poseT === null ? 0.5 : p.poseT, 0, 1);
+    var arc = Math.sin(Math.PI * t);
+    var hold = Math.min(1, arc * 1.8);
+    var ph = timeMs * 0.0165 + idx * 2.1;
+    var sw = Math.sin(ph);
+    var dy = -Math.abs(sw) * 8, dx = 0, rot = 0, sqx = 1, sqy = 1;
+    var liftL = Math.max(0, sw), liftR = Math.max(0, -sw);
+    var hlx = -108, hly = -190 + sw * 46, hrx = 108, hry = -190 - sw * 46;
+
+    if (pose === 'jump') {
+      dy = -arc * 190; liftL = 0.75 * hold; liftR = 0.55 * hold;
+      hlx = -118; hrx = 118; hly = hry = -190 - 150 * hold;
+    } else if (pose === 'duck') {
+      sqy = 1 - (lk.grown ? 0.46 : 0.42) * hold; sqx = 1 + 0.14 * hold; dy = 0;
+      liftL = liftR = 0;
+      hlx = -122; hrx = 122; hly = hry = -200;
+    } else if (pose === 'left' || pose === 'right') {
+      var dir = pose === 'left' ? -1 : 1;
+      dx = dir * 60 * hold; rot = dir * 0.18 * hold;
+      hly = -190 - dir * 70 * hold; hry = -190 + dir * 70 * hold;
+    } else if (pose === 'oops') {
+      rot = Math.sin(timeMs * 0.018) * 0.13; dy = 0; liftL = liftR = 0;
+      hlx = -126; hrx = 126;
+      hly = -300 + Math.sin(timeMs * 0.03) * 45; hry = -300 - Math.sin(timeMs * 0.03) * 45;
+    } else if (pose === 'cheer') {
+      dy = -Math.abs(Math.sin(timeMs * 0.008 + idx)) * 36; liftL = liftR = 0;
+      hlx = -120; hrx = 120;
+      hly = -345 + Math.sin(timeMs * 0.02) * 12; hry = -345 - Math.sin(timeMs * 0.02) * 12;
+    }
+
+    var up = lk.up, sc = lk.sc;
+    var headTop = (412 + up + (lk.grown ? 16 : 30)) * sc * sqy;
+    var tagY = ground + dy - headTop - 44;
+
+    if (!tagOnly) {
+      // ground ring + shadow
+      if (p.highlight) {
+        oval(g, cx, ground + 2, 150, 36, null, 0);
+        g.globalAlpha = 0.35; g.fillStyle = lk.color; g.fill(); g.globalAlpha = 1;
+        if (g.setLineDash) { g.setLineDash([26, 16]); }
+        g.strokeStyle = '#fff'; g.lineWidth = 8; g.stroke();
+        if (g.setLineDash) { g.setLineDash([]); }
+      }
+      var sh = 1 + dy / 420;
+      oval(g, cx + dx, ground + 4, 100 * sc * sh, 20 * sc * sh, 'rgba(31,33,64,0.22)', 0);
+
+      g.save();
+      g.translate(cx + dx, ground + dy);
+      if (rot) { g.rotate(rot); }
+      g.scale(sc * sqx, sc * sqy);
+
+      // arms (behind the body)
+      var body = lk.color;
+      limb(g, -62, -262 - up, hlx, hly - up, body);
+      limb(g, 62, -262 - up, hrx, hry - up, body);
+      if (lk.grown) {                         // elbow patches
+        oval(g, (-62 + hlx) / 2, (-262 + hly) / 2 - up, 11, 15, '#8B6B4A', 4);
+        oval(g, (62 + hrx) / 2, (-262 + hry) / 2 - up, 11, 15, '#8B6B4A', 4);
+      }
+      circle(g, hlx - 3, hly - up + 14, 17, lk.skin, 7);
+      circle(g, hrx + 3, hry - up + 14, 17, lk.skin, 7);
+
+      // legs + shoes
+      var legs = [[-46, liftL], [6, liftR]];
+      for (var i = 0; i < 2; i++) {
+        var lx = legs[i][0], lift = legs[i][1];
+        var bottom = -18 - lift * (70 + up * 0.5);
+        box(g, lx, -152 - up, 40, bottom + 152 + up, 14, lk.grown ? '#8B6B4A' : PANTS, 7);
+        if (lk.grown) {                       // fluffy slippers
+          oval(g, lx + 20, bottom + 4, 34, 20, COR, 7);
+          circle(g, lx + 20, bottom - 4, 11, '#fff', 5);
+        } else if (lift > 0.45) {             // sole of the lifted shoe
+          oval(g, lx + 20, bottom + 8, 27, 21, YEL, 7);
+        } else {
+          box(g, lx - 8, bottom - 14, 56, 32, 15, '#fff', 7);
+        }
+      }
+
+      // torso
+      box(g, -72, -300 - up, 144, 172, 58, body, 8);
+      if (lk.grown) {                         // cardigan hem + argyle diamonds
+        g.save();
+        rr(g, -72, -300 - up, 144, 172, 58);
+        g.clip();
+        g.fillStyle = shade(body, -0.28);
+        g.fillRect(-80, -168 - up, 160, 44);
+        g.restore();
+        box(g, -72, -300 - up, 144, 172, 58, null, 8);
+        for (var d = -1; d <= 1; d++) {
+          poly(g, [d * 40, -244 - up, d * 40 + 16, -220 - up, d * 40, -196 - up, d * 40 - 16, -220 - up], '#fff', 4);
+        }
+      } else {                                // hood
+        g.beginPath();
+        g.moveTo(-50, -294);
+        g.quadraticCurveTo(0, -218, 50, -294);
+        g.closePath();
+        g.fillStyle = shade(body, -0.14);
+        g.fill();
+        g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+      }
+
+      // head
+      var hy = -350 - up;
+      circle(g, -62, hy + 4, 13, lk.skin, 6);
+      circle(g, 62, hy + 4, 13, lk.skin, 6);
+      circle(g, 0, hy, 62, lk.skin, 8);
+      if (lk.grown) {
+        // grey hair around a shiny bald patch, three brave hairs on top
+        circle(g, 0, hy, 62, lk.hair, 8);
+        seg(g, -12, hy - 60, -20, hy - 88, INK, 6);
+        seg(g, 0, hy - 62, 0, hy - 94, INK, 6);
+        seg(g, 12, hy - 60, 22, hy - 86, INK, 6);
+        oval(g, 0, hy - 34, 27, 18, lk.skin, 6);
+        seg(g, -82, hy - 4, -66, hy - 8, INK, 7);      // glasses arms
+        seg(g, 82, hy - 4, 66, hy - 8, INK, 7);
+      } else {
+        if (lk.style === 0) {                 // two buns
+          circle(g, -46, hy - 54, 25, lk.hair, 7);
+          circle(g, 46, hy - 54, 25, lk.hair, 7);
+        } else if (lk.style === 1) {          // spiky tuft
+          poly(g, [-24, hy - 54, -10, hy - 86, 2, hy - 60, 16, hy - 84, 28, hy - 52], lk.hair, 7);
+        }
+        g.beginPath();
+        g.arc(0, hy, 62, 3.1416, 0);
+        g.lineTo(62, hy + 30);
+        g.quadraticCurveTo(0, hy + 62, -62, hy + 30);
+        g.closePath();
+        g.fillStyle = lk.hair; g.fill();
+        g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+        if (lk.style === 0) {
+          oval(g, -40, hy - 40, 12, 8, YEL, 5);
+          oval(g, 40, hy - 40, 12, 8, YEL, 5);
+        } else if (lk.style === 2) {          // ponytail
+          box(g, -20, hy + 36, 40, 70, 20, lk.hair, 7);
+          box(g, -24, hy + 34, 48, 18, 9, YEL, 5);
+        }
+      }
+      g.restore();
+      return;
+    }
+
+    // name tag (+ mark)
+    var name = String(p.name || '');
+    var size = 40;
+    var nw = tw(g, name, size);
+    var w = nw + 56, h = 58, tx = cx + dx;
+    poly(g, [tx - 16, tagY + h / 2 - 4, tx, tagY + h / 2 + 18, tx + 16, tagY + h / 2 - 4], lk.color, 6);
+    box(g, tx - w / 2, tagY - h / 2, w, h, h / 2, lk.color, 6);
+    g.fillStyle = lk.color;
+    g.fillRect(tx - 12, tagY + h / 2 - 9, 24, 7);
+    text(g, name, tx, tagY, size, '#fff');
+    if (pose === 'oops' || p.mark === 'oops') {
+      var bw = 170, bx = tx + w / 2 + 12;
+      if (bx + bw > W - 10) { bx = tx - w / 2 - 12 - bw; }
+      box(g, bx, tagY - 66, bw, 64, 32, '#fff', 6);
+      text(g, 'Oops!', bx + bw / 2, tagY - 34, 40, COR);
+    } else if (p.mark === 'ok') {
+      tick(g, tx + w / 2 + 34, tagY, 26);
+    }
+  }
+
+  function drawRunners(g, players, ground, timeMs, tags) {
+    for (var i = 0; i < players.length; i++) {
+      drawRunner(g, players[i], i, VX + (players[i].x || 0) * LANE, ground, timeMs, tags);
+    }
+  }
+
+  /* ---- obstacles --------------------------------------------------------- */
+  function farAlpha(z) { return clamp((1.03 - z) / 0.1, 0, 1); }
+
+  function stripedBar(g, x0, y0, w, h, a, b, m) {
+    box(g, x0, y0, w, h, h / 2, m ? GREY1 : a, 0);
+    var n = Math.max(2, Math.round(w / 110)), step = w / n;
+    g.save();
+    rr(g, x0, y0, w, h, h / 2);
+    g.clip();
+    g.fillStyle = m ? GREY2 : b;
+    for (var i = 0; i < n; i += 2) { g.fillRect(x0 + i * step, y0, step, h); }
+    g.restore();
+    box(g, x0, y0, w, h, h / 2, null, 8, m ? GREY3 : INK);
+  }
+
+  function drawObstacle(g, ob, players) {
+    var z = ob.z, s = pscale(z), m = !!ob.muted;
+    var line = m ? GREY3 : INK;
+    var lane = (ob.x !== null && ob.x !== undefined);
+    var cx = lane ? ob.x * LANE : 0;
+    var half = lane ? 270 : WALLX - 30;
+    var i;
+    g.save();
+    g.globalAlpha = farAlpha(z);
+    g.translate(VX, VY + GROUND * s);
+    g.scale(s, s);
+    if (ob.kind === 'hurdle') {
+      box(g, cx - half - 18, -150, 36, 150, 12, m ? GREY1 : '#fff', 8, line);
+      box(g, cx + half - 18, -150, 36, 150, 12, m ? GREY1 : '#fff', 8, line);
+      stripedBar(g, cx - half - 30, -150, half * 2 + 60, 52, '#fff', COR, m);
+    } else if (ob.kind === 'bar') {
+      box(g, cx - half - 20, -420, 40, 420, 14, m ? GREY2 : PUR, 8, line);
+      box(g, cx + half - 20, -420, 40, 420, 14, m ? GREY2 : PUR, 8, line);
+      stripedBar(g, cx - half - 34, -360, half * 2 + 68, 70, YEL, INK, m);
+      // bunting under the bar
+      var n = Math.max(3, Math.round(half / 90)), step = half * 2 / n;
+      for (i = 0; i < n; i++) {
+        var fx = cx - half + step * (i + 0.5);
+        poly(g, [fx - 30, -290, fx + 30, -290, fx, -236], m ? GREY1 : (i % 2 ? MINT : COR), 6, line);
+      }
+    } else {
+      // block-left sits on the left of each runner (arrow points right), block-right mirrors it
+      var side = ob.kind === 'block-left' ? -1 : 1;
+      var xs = [];
+      if (lane) { xs.push(cx); }
+      else if (players && players.length) { for (i = 0; i < players.length; i++) { xs.push((players[i].x || 0) * LANE); } }
+      else { xs.push(0); }
+      for (i = 0; i < xs.length; i++) {
+        var bx = xs[i] + side * 215;
+        var wood = m ? GREY1 : '#F4A259', wood2 = m ? GREY2 : '#D98236';
+        box(g, bx - 86, -160, 172, 160, 18, wood, 8, line);
+        box(g, bx - 78, -310, 156, 150, 18, wood, 8, line);
+        seg(g, bx - 58, -135, bx + 58, -25, wood2, 14);
+        seg(g, bx + 58, -135, bx - 58, -25, wood2, 14);
+        // arrow sign on top, pointing to the free side
+        circle(g, bx, -396, 72, m ? GREY2 : MINT, 8, line);
+        var a = -side;
+        g.beginPath();
+        g.moveTo(bx - a * 36, -396);
+        g.lineTo(bx + a * 28, -396);
+        g.moveTo(bx + a * 4, -426);
+        g.lineTo(bx + a * 34, -396);
+        g.lineTo(bx + a * 4, -366);
+        g.strokeStyle = '#fff';
+        g.lineWidth = 18;
+        g.stroke();
+      }
+    }
+    g.restore();
+  }
+
+  /* ---- doors ------------------------------------------------------------- */
+  var DOOR_COLS3 = [COR, YEL, SKY], DOOR_COLS2 = [COR, SKY];
+  var FRUIT = {
+    apple: '#F0453F', orange: '#FF9A3C', lemon: '#FFD93C', lime: '#8BD44A', pear: '#B6D94C',
+    plum: '#8E5BD9', grape: '#8E5BD9', grapes: '#8E5BD9', cherry: '#D9264F', peach: '#FFB088',
+    strawberry: '#F0453F', blueberry: '#4F6BE0', watermelon: '#3FBF7F', melon: '#9BE08A',
+    mango: '#FFB33C', kiwi: '#9A7B4F', banana: '#FFD93C', pineapple: '#FFC93C'
+  };
+  var ROWS = { 1: [1], 2: [2], 3: [2, 1], 4: [2, 2], 5: [3, 2], 6: [3, 3], 7: [4, 3], 8: [4, 4], 9: [3, 3, 3], 10: [4, 3, 3] };
+
+  function fruit(g, item, x, y, r) {
+    var col = FRUIT[item] || FRUIT.apple;
+    if (item === 'banana') {
+      g.beginPath();
+      g.arc(x, y - r * 0.3, r * 1.1, 0.3, 2.84);
+      g.arc(x, y - r * 1.2, r * 1.35, 2.25, 0.89, true);
+      g.closePath();
+      g.fillStyle = col; g.fill();
+      g.strokeStyle = INK; g.lineWidth = Math.max(4, r * 0.14); g.stroke();
+      return;
+    }
+    circle(g, x, y + r * 0.08, r * 0.9, col, Math.max(4, r * 0.14));
+    seg(g, x, y - r * 0.8, x + r * 0.12, y - r * 1.12, INK, Math.max(4, r * 0.13));
+    oval(g, x + r * 0.42, y - r * 0.98, r * 0.3, r * 0.17, '#3FBF7F', Math.max(3, r * 0.1));
+    g.beginPath();
+    g.arc(x, y + r * 0.08, r * 0.6, 3.5, 4.3);
+    g.strokeStyle = 'rgba(255,255,255,0.7)';
+    g.lineWidth = r * 0.14;
+    g.stroke();
+  }
+
+  function shapeIcon(g, kind, col, x, y, r) {
+    var lw = 10;
+    if (kind === 'square') { box(g, x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7, 14, col, lw); }
+    else if (kind === 'triangle') { poly(g, [x, y - r, x + r, y + r * 0.8, x - r, y + r * 0.8], col, lw); }
+    else if (kind === 'star') { star(g, x, y + r * 0.05, r * 1.1, col, lw); }
+    else if (kind === 'heart') { heartPath(g, x, y + r * 0.1, r * 0.95); g.fillStyle = col; g.fill(); g.strokeStyle = INK; g.lineWidth = lw; g.stroke(); }
+    else if (kind === 'diamond') { poly(g, [x, y - r * 1.05, x + r * 0.8, y, x, y + r * 1.05, x - r * 0.8, y], col, lw); }
+    else { circle(g, x, y, r * 0.95, col, lw); }
+  }
+
+  /* Door sign content, centred on (0, cy) inside a bw x bh box. */
+  function doorContent(g, d, cy, bw, bh) {
+    var i, j;
+    if (d.kind === 'count') {
+      var n = clamp(Math.round(d.n || 1), 1, 10);
+      var rows = ROWS[n], maxc = 0;
+      for (i = 0; i < rows.length; i++) { if (rows[i] > maxc) { maxc = rows[i]; } }
+      var r = Math.min(bw / (maxc * 2.3), bh / (rows.length * 2.45));
+      if (r > 62) { r = 62; }
+      var y0 = cy - (rows.length - 1) * r * 1.22 + r * 0.12;
+      for (i = 0; i < rows.length; i++) {
+        var x0 = -(rows[i] - 1) * r * 1.15;
+        for (j = 0; j < rows[i]; j++) { fruit(g, d.item, x0 + j * r * 2.3, y0 + i * r * 2.44, r); }
+      }
+    } else if (d.kind === 'text') {
+      var str = String(d.text === undefined ? '' : d.text);
+      outlineText(g, str, 0, cy, Math.min(bh * 1.02, fitSize(g, str, 400, bw * 0.92)), PUR, 0.1);
+      text(g, str, 0, cy, Math.min(bh * 1.02, fitSize(g, str, 400, bw * 0.92)), INK);
+    } else if (d.kind === 'emoji') {
+      var label = String(d.label || '');
+      var cut = label.indexOf(' \u00B7 ');
+      if (cut > 0) {
+        // two languages: one per line so both stay big
+        var l1 = label.slice(0, cut), l2 = label.slice(cut + 3);
+        var ls = Math.min(fitSize(g, l1, bh * 0.27, bw), fitSize(g, l2, bh * 0.27, bw));
+        text(g, String(d.emoji || ''), 0, cy - bh * 0.25, bh * 0.42, INK);
+        text(g, l1, 0, cy + bh * 0.13, ls, INK);
+        text(g, l2, 0, cy + bh * 0.13 + ls * 1.05, ls, '#4B3BC9');
+      } else if (label) {
+        text(g, String(d.emoji || ''), 0, cy - bh * 0.16, bh * 0.56, INK);
+        text(g, label, 0, cy + bh * 0.33, fitSize(g, label, bh * 0.3, bw), INK);
+      } else {
+        text(g, String(d.emoji || ''), 0, cy, bh * 0.8, INK);
+      }
+    } else if (d.kind === 'shape') {
+      shapeIcon(g, d.shape, d.color || PUR, 0, cy, bh * 0.44);
+    } else if (d.kind === 'color') {
+      // paint splat
+      var c = d.color || PUR, R = bh * 0.36;
+      g.beginPath();
+      for (i = 0; i < 16; i++) {
+        var a = i * 0.3927, rad = R * (i % 2 ? 0.92 : 1.22);
+        var px = Math.cos(a) * rad * 1.15, py = cy + Math.sin(a) * rad;
+        var qa = a - 0.196, qr = R * 1.12;
+        if (i) { g.quadraticCurveTo(Math.cos(qa) * qr * 1.15, cy + Math.sin(qa) * qr, px, py); }
+        else { g.moveTo(px, py); }
+      }
+      g.closePath();
+      g.fillStyle = c; g.fill();
+      g.strokeStyle = INK; g.lineWidth = 10; g.stroke();
+      oval(g, -R * 0.4, cy - R * 0.35, R * 0.26, R * 0.15, 'rgba(255,255,255,0.6)', 0);
+    }
+  }
+
+  function archPath(g, x, y, w, h, rt) {
+    g.beginPath();
+    g.moveTo(x, y + h);
+    g.lineTo(x, y + rt);
+    g.arcTo(x, y, x + rt, y, rt);
+    g.lineTo(x + w - rt, y);
+    g.arcTo(x + w, y, x + w, y + rt, rt);
+    g.lineTo(x + w, y + h);
+    g.closePath();
+  }
+
+  var DOOR_W = 470, DOOR_H = 720;
+
+  function drawDoors(g, doors, timeMs) {
+    var items = doors.items || [];
+    var n = items.length;
+    if (!n) { return; }
+    var z = doors.z, s = pscale(z);
+    var reveal = (doors.reveal === null || doors.reveal === undefined) ? -1 : doors.reveal;
+    var cols = n === 2 ? DOOR_COLS2 : DOOR_COLS3;
+    var pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.011);
+    g.save();
+    g.globalAlpha = farAlpha(z);
+    g.translate(VX, VY + GROUND * s);
+    g.scale(s, s);
+    for (var i = 0; i < n; i++) {
+      var dx = n === 1 ? 0 : (n === 2 ? (i ? 0.5 : -0.5) : (i - (n - 1) / 2)) * LANE;
+      var right = reveal === i, dim = reveal >= 0 && !right;
+      var col = cols[i % cols.length];
+      g.save();
+      g.translate(dx, 0);
+      if (right) {
+        // pulsing glow ring behind the right door
+        g.globalAlpha = farAlpha(z) * (0.45 + 0.4 * pulse);
+        archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
+        g.strokeStyle = YEL;
+        g.lineWidth = 70 + 40 * pulse;
+        g.stroke();
+        g.globalAlpha = farAlpha(z);
+      }
+      archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
+      g.fillStyle = col; g.fill();
+      g.strokeStyle = INK; g.lineWidth = 10; g.stroke();
+      // doorway (open, lighter) and the sign panel above it
+      box(g, -DOOR_W / 2 + 40, -440, DOOR_W - 80, 440, 0, right ? '#FFF6C9' : 'rgba(255,248,236,0.72)', 8);
+      archPath(g, -DOOR_W / 2 + 30, -DOOR_H + 30, DOOR_W - 60, 280, 122);
+      g.fillStyle = CREAM; g.fill();
+      g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+      doorContent(g, items[i], -DOOR_H + 30 + 146, DOOR_W - 110, 232);
+      if (dim) {
+        archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
+        g.fillStyle = 'rgba(31,33,64,0.55)';
+        g.fill();
+      } else if (right) {
+        archPath(g, -DOOR_W / 2, -DOOR_H, DOOR_W, DOOR_H, 150);
+        g.strokeStyle = YEL;
+        g.lineWidth = 16;
+        g.stroke();
+        tick(g, DOOR_W / 2 - 10, -DOOR_H + 150, 54 + 6 * pulse);
+      }
+      g.restore();
+    }
+    g.restore();
+  }
+
+  /* ---- HUD + banner ------------------------------------------------------ */
+  function drawHud(g, hud, players) {
+    var i;
+    if (hud) {
+      // progress chip, top-left
+      panel(g, 30, 28, 330, 112, 34, CREAM, 6, 8);
+      text(g, String(hud.label || ''), 56, 66, fitSize(g, String(hud.label || ''), 36, 280), PUR, 'left');
+      box(g, 54, 92, 282, 30, 15, '#E7DFCF', 5);
+      var pr = clamp(hud.progress || 0, 0, 1);
+      if (pr > 0.01) { box(g, 54, 92, Math.max(30, 282 * pr), 30, 15, MINT, 5); }
+      // hearts chip, top-right: remaining hearts filled, lost ones crossed out
+      var have = Math.max(0, hud.hearts || 0), lost = Math.max(0, hud.heartsLost || 0);
+      var total = have + lost;
+      if (total > 0) {
+        var wchip = total * 78 + 44;
+        var x0 = W - 30 - wchip;
+        panel(g, x0, 28, wchip, 100, 50, CREAM, 6, 8);
+        for (i = 0; i < total; i++) {
+          var hx = x0 + 22 + 39 + i * 78, hy = 80;
+          heartPath(g, hx, hy, 28);
+          g.fillStyle = i < have ? COR : '#E7DFCF';
+          g.fill();
+          g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+          if (i >= have) {
+            g.beginPath();
+            g.moveTo(hx - 20, hy - 22); g.lineTo(hx + 20, hy + 18);
+            g.moveTo(hx + 20, hy - 22); g.lineTo(hx - 20, hy + 18);
+            g.strokeStyle = INK; g.lineWidth = 20; g.stroke();
+            g.strokeStyle = COR; g.lineWidth = 10; g.stroke();
+          }
+        }
+      }
+    }
+    // score pills along the bottom
+    var n = players.length;
+    var slots = n === 1 ? [30] : (n === 2 ? [30, 1470] : [30, 750, 1470]);
+    for (i = 0; i < n && i < 3; i++) {
+      var p = players[i], x = slots[i], y = 976, cy = y + 43;
+      panel(g, x, y, 420, 86, 43, CREAM, 6, 7);
+      circle(g, x + 46, cy, 30, p.color || PUR, 5);
+      var nm = String(p.name || '');
+      text(g, nm.charAt(0).toUpperCase(), x + 46, cy, 34, '#fff');
+      text(g, nm, x + 88, cy, fitSize(g, nm, 40, 150), INK, 'left');
+      star(g, x + 268, cy, 24, YEL, 5);
+      text(g, String(p.stars || 0), x + 298, cy, 42, INK, 'left');
+      for (var d = 0; d < 3; d++) {
+        circle(g, x + 356 + d * 22, cy, 8, d < (p.level || 0) ? PUR : '#E7DFCF', 4);
+      }
+    }
+  }
+
+  function drawBanner(g, b) {
+    var main = String(b.main || ''), sub = String(b.sub || ''), top = String(b.top || '');
+    var muted = !!b.muted;
+    var col = muted ? GREY3 : (b.color || PUR);
+    var maxW = 1070;
+    var ms = fitSize(g, main, sub ? 100 : 124, maxW);
+    var ss = sub ? Math.min(ms * 0.62, fitSize(g, sub, 62, maxW)) : 0;
+    var wText = Math.max(tw(g, main, ms), sub ? tw(g, sub, ss) : 0, 300);
+    var w = wText + 130, h = 40 + ms * 1.06 + (sub ? ss * 1.2 : 0) + 30;
+    var x = VX - w / 2, y = 38;
+    rr(g, x, y + 10, w, h, 46);
+    g.fillStyle = 'rgba(31,33,64,0.28)';
+    g.fill();
+    box(g, x, y, w, h, 46, col, 0);                       // coloured lip along the bottom
+    box(g, x, y, w, h - 14, 46, muted ? GREY1 : CREAM, 0);
+    box(g, x, y, w, h, 46, null, 8);
+    text(g, main, VX, y + 40 + ms * 0.5, ms, muted ? GREY3 : INK);
+    if (sub) { text(g, sub, VX, y + 40 + ms * 1.06 + ss * 0.5, ss, muted ? GREY3 : '#4B3BC9'); }
+    if (top) {
+      var tsz = 30, tww = tw(g, top, tsz) + 56;
+      box(g, VX - tww / 2, y - 24, tww, 50, 25, col, 6);
+      text(g, top, VX, y + 1, tsz, '#fff');
+    }
+    pip(g, x + w - 14, y + 16, 54, muted);
+  }
+
+  function drawPaused(g) {
+    g.fillStyle = 'rgba(31,33,64,0.6)';
+    g.fillRect(0, 0, W, H);
+    panel(g, VX - 420, 400, 840, 260, 60, CREAM, 10, 14);
+    box(g, VX - 330, 470, 44, 120, 14, PUR, 8);
+    box(g, VX - 260, 470, 44, 120, 14, PUR, 8);
+    text(g, 'PAUSED', VX + 70, 530, 130, INK);
+  }
+
+  /* ---- screens ----------------------------------------------------------- */
+  function drawPlay(frame) {
+    if (!ctx) { return; }
+    last = { fn: drawPlay, arg: frame };
+    var env = envOf(frame.env), g = ctx;
+    var players = frame.players || [];
+    var t = frame.timeMs || 0;
+    begin('env:' + frame.env, env.paintStatic);
+    env.paintScroll(g, (frame.scroll || 0) * SCROLL_TO_Z);
+
+    // Doors stay behind the runners all the way to z = 0 (runners stand in the doorway).
+    if (frame.doors) { drawDoors(g, frame.doors, t); }
+    var ob = frame.obstacle;
+    // Hurdles and bars pass in front once they reach the runners; side blocks stand
+    // beside them, so they stay behind and never hide a runner.
+    var front = ob && ob.z <= 0.08 && (ob.kind === 'hurdle' || ob.kind === 'bar');
+    if (ob && !front) { drawObstacle(g, ob, players); }
+    drawRunners(g, players, FEET, t, false);
+    if (front) { drawObstacle(g, ob, players); }
+    drawRunners(g, players, FEET, t, true);        // name tags stay on top
+
+    drawHud(g, frame.hud, players);
+    if (frame.banner) { drawBanner(g, frame.banner); }
+    if (frame.paused) { drawPaused(g); }
+    end();
+  }
+
+  function laneX(i, n) {
+    if (n === 2) { return i ? 0.5 : -0.5; }
+    if (n >= 3) { return (i - 1) * 0.7; }
+    return 0;
+  }
+
+  function drawReady(o) {
+    if (!ctx) { return; }
+    last = { fn: drawReady, arg: o };
+    var env = envOf(o.env), g = ctx, i;
+    var src = o.players || [], players = [];
+    var t = o.timeMs || 0;
+    begin('env:' + o.env, env.paintStatic);
+    env.paintScroll(g, 0);
+    for (i = 0; i < src.length && i < 3; i++) {
+      players.push({ name: src[i].name, color: src[i].color, kind: src[i].kind,
+                     x: laneX(i, Math.min(3, src.length)), pose: 'cheer', poseT: 0.5 });
+    }
+    drawRunners(g, players, 1010, t, false);
+    drawRunners(g, players, 1010, t, true);
+
+    var title = String(o.title || '');
+    var ts = fitSize(g, title, 110, 1300);
+    var w = Math.max(tw(g, title, ts) + 140, 620);
+    panel(g, VX - w / 2, 44, w, 150, 50, CREAM, 8, 12);
+    text(g, title, VX, 126, ts, INK);
+    box(g, VX - 170, 18, 340, 54, 27, PUR, 6);
+    text(g, 'GET READY!', VX, 45, 32, '#fff');
+
+    var go = o.count === 'GO';
+    var label = go ? 'GO!' : String(o.count === undefined || o.count === null ? '' : o.count);
+    circle(g, VX, 372, 112, 'rgba(31,33,64,0.28)', 0);
+    circle(g, VX, 360, 112, go ? MINT : YEL, 12);
+    circle(g, VX, 360, 90, null, 6, '#fff');
+    text(g, label, VX, 360, go ? 96 : 150, go ? '#fff' : INK);
+    end();
+  }
+
+  function paintIdleBg(g) {
+    g.fillStyle = PUR;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#7C60F8';
+    g.beginPath(); g.arc(1700, 140, 330, 0, 6.2832); g.fill();
+    g.beginPath(); g.arc(180, 1010, 280, 0, 6.2832); g.fill();
+    var dots = [[1380, 90, 12, YEL], [1560, 330, 9, '#fff'], [760, 110, 9, MINT], [90, 420, 11, COR],
+                [1850, 560, 10, MINT], [1020, 60, 7, '#fff']];
+    for (var i = 0; i < dots.length; i++) { circle(g, dots[i][0], dots[i][1], dots[i][2], dots[i][3], 0); }
+    pip(g, 150, 150, 86, false);
+    g.font = font(120);
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#fff';
+    g.fillText('Run', 260, 156);
+    g.fillStyle = YEL;
+    g.fillText('Play', 260 + g.measureText('Run').width, 156);
+  }
+
+  /* QR for the phone URL, cached per URL + stage scale. Each module is a whole number
+     of device pixels so edges stay crisp. Returns null if RunPlayQR is missing or fails. */
+  var qrCanvas = null, qrKey = '', qrOk = false;
+  function getQr(url, boxPx) {
+    if (!url || typeof RunPlayQR === 'undefined' || !RunPlayQR || !RunPlayQR.draw) { return null; }
+    var key = url + '|' + boxPx;
+    if (qrKey === key) { return qrOk ? qrCanvas : null; }
+    qrKey = key;
+    qrOk = false;
+    try {
+      var total = 0;
+      if (RunPlayQR.matrix) { total = RunPlayQR.matrix(url).length + 8; }   // + quiet zone
+      var px = boxPx;
+      if (total > 8) { px = Math.max(1, Math.floor(boxPx / total)) * total; }
+      if (!qrCanvas) { qrCanvas = document.createElement('canvas'); }
+      qrCanvas.width = px;
+      qrCanvas.height = px;
+      var q = qrCanvas.getContext('2d');
+      q.fillStyle = '#fff';
+      q.fillRect(0, 0, px, px);
+      RunPlayQR.draw(q, url, 0, 0, px);
+      qrOk = true;
+    } catch (e) {
+      qrOk = false;
+    }
+    return qrOk ? qrCanvas : null;
+  }
+
+  function statusPill(g, connected, x, y, centred) {
+    var st = connected ? 'Phone connected' : 'Waiting for phone\u2026';
+    var sw = tw(g, st, 50) + 130;
+    if (centred) { x -= sw / 2; }
+    box(g, x, y, sw, 84, 42, connected ? MINT : '#4B3BC9', 6);
+    circle(g, x + 46, y + 42, 14, connected ? '#fff' : YEL, 5);
+    text(g, st, x + sw / 2 + 26, y + 42, 50, '#fff');
+  }
+
+  function drawIdle(o) {
+    if (!ctx) { return; }
+    last = { fn: drawIdle, arg: o };
+    o = o || {};
+    var g = ctx;
+    var url = String(o.parentUrl || '');
+    var QR = 460;
+    var qr = getQr(url, Math.floor(QR * scale));
+    begin('idle', paintIdleBg);
+
+    if (qr) {
+      // QR layout: scan on the right, typed address as the fallback underneath
+      text(g, 'Scan with your', 110, 340, 112, '#fff', 'left');
+      text(g, 'phone camera', 110, 462, 112, YEL, 'left');
+      statusPill(g, !!o.phoneConnected, 110, 548, false);
+      var cx0 = 1300, cy0 = 60;
+      panel(g, cx0, cy0, QR + 60, QR + 60, 44, '#fff', 10, 14);
+      // blit 1:1 in device pixels, centred in the card
+      var dx = Math.round(ox + (cx0 + 30 + QR / 2) * scale - qr.width / 2);
+      var dy = Math.round(oy + (cy0 + 30 + QR / 2) * scale - qr.height / 2);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.imageSmoothingEnabled = false;
+      g.drawImage(qr, dx, dy);
+      g.imageSmoothingEnabled = true;
+      g.setTransform(scale, 0, 0, scale, ox, oy);
+
+      panel(g, 50, 668, W - 100, 170, 56, CREAM, 10, 14);
+      text(g, 'or type:', 100, 753, 60, GREY3, 'left');
+      var lw = tw(g, 'or type:', 60) + 40;
+      text(g, url, 100 + lw + (W - 200 - lw) / 2, 753, fitSize(g, url, 130, W - 200 - lw), INK);
+    } else {
+      text(g, 'On your phone, open:', VX, 350, 84, '#fff');
+      panel(g, 50, 430, W - 100, 250, 60, CREAM, 10, 14);
+      if (url) { text(g, url, VX, 555, fitSize(g, url, 190, W - 220), INK); }
+      else { text(g, 'Finding this TV\u2019s address\u2026', VX, 555, 90, GREY3); }
+      statusPill(g, !!o.phoneConnected, VX, 730, true);
+    }
+
+    if (o.needsTap) {
+      var msg = 'Press OK on the remote to turn sound on';
+      var ms = fitSize(g, msg, 64, 1300);
+      var w = tw(g, msg, ms) + 250;
+      panel(g, VX - w / 2, 876, w, 130, 65, YEL, 8, 12);
+      circle(g, VX - w / 2 + 82, 941, 46, '#fff', 7);
+      text(g, 'OK', VX - w / 2 + 82, 941, 38, INK);
+      text(g, msg, VX + 60, 941, ms, INK);
+    }
+    end();
+  }
+
+  function paintResultsBg(g) {
+    g.fillStyle = CREAM;
+    g.fillRect(0, 0, W, H);
+    circle(g, VX, -260, 640, '#FFEFB0', 0);
+    var cols = [COR, SKY, MINT, YEL, PUR], seed = 7;
+    for (var i = 0; i < 46; i++) {
+      seed = (seed * 9301 + 49297) % 233280;
+      var x = seed / 233280 * W;
+      seed = (seed * 9301 + 49297) % 233280;
+      var y = seed / 233280 * H;
+      g.save();
+      g.translate(x, y);
+      g.rotate(i * 0.7);
+      box(g, -16, -7, 32, 14, 7, cols[i % 5], 4);
+      g.restore();
+    }
+  }
+
+  /* Small front-facing face for the results cards. */
+  function face(g, p, idx, cx, cy, r) {
+    var lk = look(p, idx), k = r / 100;
+    circle(g, cx, cy, r, '#fff', 8);
+    g.save();
+    g.translate(cx, cy);
+    g.scale(k, k);
+    circle(g, -62, 8, 14, lk.skin, 6);
+    circle(g, 62, 8, 14, lk.skin, 6);
+    if (!lk.grown && lk.style === 0) { circle(g, -48, -52, 24, lk.hair, 6); circle(g, 48, -52, 24, lk.hair, 6); }
+    circle(g, 0, 4, 62, lk.skin, 7);
+    g.beginPath();
+    if (lk.grown) {
+      g.arc(0, 4, 62, 3.3, 3.9); g.lineTo(-38, -30); g.closePath();
+      g.moveTo(38, -30); g.arc(0, 4, 62, 5.52, 6.12); g.closePath();
+    } else {
+      g.arc(0, 4, 62, 3.25, 6.17);
+      g.quadraticCurveTo(0, -52, -61, -3);
+      g.closePath();
+    }
+    g.fillStyle = lk.hair; g.fill();
+    g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+    circle(g, -22, 8, 8, INK, 0);
+    circle(g, 22, 8, 8, INK, 0);
+    if (lk.grown) {
+      circle(g, -22, 8, 19, null, 5);
+      circle(g, 22, 8, 19, null, 5);
+      seg(g, -3, 8, 3, 8, INK, 5);
+      seg(g, -22, 38, 22, 38, lk.hair, 14);     // moustache
+    } else {
+      g.beginPath();
+      g.arc(0, 22, 20, 0.3, 2.84);
+      g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+    }
+    g.restore();
+  }
+
+  function drawResults(o) {
+    if (!ctx) { return; }
+    last = { fn: drawResults, arg: o };
+    o = o || {};
+    var g = ctx, players = o.players || [];
+    begin('results', paintResultsBg);
+    text(g, 'Great run!', VX + 7, 128, 150, INK);
+    text(g, 'Great run!', VX, 120, 150, PUR);
+    var title = String(o.title || '');
+    if (title) { text(g, title, VX, 228, fitSize(g, title, 56, 1400), INK); }
+
+    var n = Math.min(3, players.length);
+    var cwid = 520, gap = 50;
+    var x0 = VX - (n * cwid + (n - 1) * gap) / 2;
+    for (var i = 0; i < n; i++) {
+      var p = players[i], x = x0 + i * (cwid + gap), y = 290, col = p.color || PUR;
+      panel(g, x, y, cwid, 590, 50, '#fff', 8, 14);
+      g.save();
+      rr(g, x, y, cwid, 590, 50);
+      g.clip();
+      g.fillStyle = col;
+      g.fillRect(x, y, cwid, 170);
+      g.restore();
+      seg(g, x, y + 170, x + cwid, y + 170, INK, 8);
+      box(g, x, y, cwid, 590, 50, null, 8);
+      face(g, p, i, x + 96, y + 86, 62);
+      var nm = String(p.name || '');
+      outlineText(g, nm, x + 320, y + 84, fitSize(g, nm, 84, 310), '#fff', 10);
+
+      star(g, x + 150, y + 310, 92, YEL, 10);
+      text(g, String(p.stars || 0), x + 365, y + 300, 170, INK);
+      text(g, (p.stars === 1) ? 'star' : 'stars', x + 365, y + 400, 44, GREY3);
+
+      var oops = p.oops || 0;
+      var msg = oops ? (oops + ' oops') : 'No oops!';
+      box(g, x + 70, y + 468, cwid - 140, 80, 40, oops ? '#FFE1E1' : '#D5F7EC', 6);
+      text(g, msg, x + cwid / 2, y + 508, 46, oops ? '#D93B3B' : '#11876A');
+    }
+    text(g, 'Play again? Send a new run from the phone.', VX, 975, 50, INK);
+    end();
+  }
+
+  var api = {
+    init: init,
+    drawIdle: drawIdle,
+    drawReady: drawReady,
+    drawPlay: drawPlay,
+    drawResults: drawResults,
+    // extras (not in the contract, safe to ignore)
+    resize: resize,
+    perspectiveScale: pscale,
+    SCROLL_TO_Z: SCROLL_TO_Z
+  };
+  root.RunPlayRender = api;
+})(typeof window !== 'undefined' ? window : this);

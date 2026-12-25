@@ -361,7 +361,7 @@ test('hearts never go below 0', function () {
   assert.ok(st.oops.p1 + st.oops.p2 + st.oops.p3 > 3);
   Object.keys(st.stars).forEach(function (k) { assert.ok(st.stars[k] >= 0); });
   assert.strictEqual(G.computeFrame(r, 59000, st).hud.heartsLost, 3);
-  assert.strictEqual(G.computeFrame(r, 59000, st).hud.hearts, 3);
+  assert.strictEqual(G.computeFrame(r, 59000, st).hud.hearts, 0);
 });
 
 // ---------------------------------------------------------------- status + misc
