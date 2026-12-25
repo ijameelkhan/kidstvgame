@@ -248,6 +248,7 @@
     }
     pendingImport = data;
   }
+  var cameFromImport = String(window.location.hash || '').indexOf(Handoff.PREFIX) === 0;   // read by the Mac sync below
   try { takeImport(); } catch (e) { importNote = 'The family could not be brought over from the other page.'; }
 
   function initialState() {
@@ -274,7 +275,225 @@
   function persist() {
     save(KEY_FAMILY, state.family);
     save(KEY_SETTINGS, state.run);
+    macTouch();
   }
+
+  // ---------- the family lives on the Mac (GET/PUT /api/family) ----------
+  // Saved data belongs to one browser: a second phone, or this phone's Home Screen app, would start
+  // empty. So the Mac keeps the family and the run settings, with a rev number that goes up on every
+  // save, and each phone follows it. What is stored in this browser stays as the copy to carry on from
+  // when the Mac cannot be reached: nothing here ever waits for the Mac, and "Send to TV" never does.
+  // The Mac's answer is treated as untrusted: it goes through the same strict check as an "#import="
+  // link (Handoff.decode) and then the same cleaning as stored data (cleanFamily / cleanRun).
+  var KEY_MAC = 'runplay.macSync';   // localStorage: { rev: the Mac's rev this phone last matched, dirty: a change not yet on the Mac }
+  var MAC_EVERY_MS = 20000;          // how often a visible page looks for the other phone's changes
+  var MAC_WAIT_MS = 8000;            // give up on one request after this long (a sleeping Mac)
+  var mac = { rev: null, dirty: false, busy: false, again: false, failed: false, ask: null, deferred: false,
+    timer: null, lastTry: 0, toast: null, toastTimer: null };
+  (function () {
+    var kept = load(KEY_MAC);
+    if (kept && typeof kept === 'object' && macRev(kept.rev) > 0) { mac.rev = kept.rev; }
+    mac.dirty = !!kept && typeof kept === 'object' && kept.dirty === true;
+  }());
+
+  function macRev(x) { return (typeof x === 'number' && isFinite(x) && x >= 0 && Math.floor(x) === x && x < 9007199254740991) ? x : -1; }
+  function macKeep() { save(KEY_MAC, { rev: mac.rev, dirty: mac.dirty }); }
+  function macNames(family) { return family.map(function (p) { return p.name; }).join(', ') || 'nobody yet'; }
+  function macStarter() { return cleanFamily(null); }
+  function macUntouched() { return !state.family.length || sameFamily(state.family, macStarter()); }
+  // What goes to the Mac, as text: the family through the usual cleaning, and the run settings.
+  function macSnapshotOf(family, run) {
+    return JSON.stringify({
+      family: family.map(cleanPlayer).filter(Boolean),
+      settings: { playerIds: run.playerIds.slice(), env: run.env, lang: run.lang, minutes: run.minutes,
+        moves: run.moves.slice(), record: run.record === true, camera: run.camera === true }
+    });
+  }
+  function macSnapshot() { return macSnapshotOf(state.family, state.run); }
+  // The Mac's answer -> { family, run }, or null when there is nothing usable in it.
+  function macRead(data) {
+    try {
+      if (!data || typeof data !== 'object' || !Array.isArray(data.family)) { return null; }
+      var empty = data.family.length === 0;            // a family with nobody in it is allowed; the settings are still checked
+      var packed = Handoff.encode({ family: empty ? [{ name: 'x' }] : data.family, lastSettings: data.settings || {} });
+      var got = Handoff.decode(Handoff.PREFIX + packed);   // the same strict check as the "#import=" link
+      if (!got.ok) { return null; }
+      var family = empty ? [] : cleanFamily(got.family);   // the same cleaning as stored data
+      if (!empty && !family.length) { return null; }
+      return { family: family, run: cleanRun(got.lastSettings, family) };
+    } catch (e) { return null; }
+  }
+  // One request to the Mac -> { status, data }. Rejects when it cannot be reached or takes too long.
+  function macFetch(method, body) {
+    var opt = { method: method, cache: 'no-store' };
+    var ctl = null;
+    if (body !== undefined) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = body; }
+    try { if (typeof AbortController === 'function') { ctl = new AbortController(); opt.signal = ctl.signal; } } catch (e) { ctl = null; }
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        reject(new Error('The Mac did not answer'));
+        if (ctl) { try { ctl.abort(); } catch (e) { /* already over */ } }
+      }, MAC_WAIT_MS);
+      fetch('/api/family', opt).then(function (res) {
+        return res.json().then(function (data) { return { status: res.status, data: data }; },
+          function () { return { status: res.status, data: null }; });
+      }).then(function (out) { clearTimeout(timer); resolve(out); }, function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+  // Send this phone's family on top of rev `baseRev`. If another phone saved first (409) and
+  // `again` is set, send it once more on top of theirs: the change just made on this phone wins.
+  function macPush(baseRev, again) {
+    var snap = macSnapshot();
+    var body = JSON.parse(snap);
+    body.baseRev = baseRev;
+    return macFetch('PUT', JSON.stringify(body)).then(function (out) {
+      var rev = out.data ? macRev(out.data.rev) : -1;
+      if (out.status === 200 && out.data && out.data.ok === true && rev > 0) {
+        mac.rev = rev;
+        mac.dirty = macSnapshot() !== snap;            // something else changed while this was on its way
+        macKeep();
+        if (mac.dirty) { mac.again = true; }
+        return null;
+      }
+      if (out.status === 409 && again && rev >= 0) { return macPush(rev, false); }
+      throw new Error('The Mac answered ' + out.status);
+    });
+  }
+  // Take the Mac's copy. Never under the family editor or while a run is being sent: then it waits.
+  function macAdopt(remote, rev, tell) {
+    if (state.editing || state.sending) { mac.deferred = true; return false; }
+    var changed = macSnapshotOf(remote.family, remote.run) !== macSnapshot();
+    state.family = remote.family;
+    state.run = remote.run;
+    save(KEY_FAMILY, state.family);
+    save(KEY_SETTINGS, state.run);
+    mac.rev = rev;
+    mac.dirty = false;
+    macKeep();
+    if (changed) {
+      if (tell) { macToast('Updated from the other phone'); }
+      if (state.tab !== 'now') { render(); }           // the Now playing screen is left exactly as it is
+    }
+    return true;
+  }
+  // Look at what the Mac has and settle who follows whom.
+  function macPull() {
+    return macFetch('GET').then(function (out) {
+      var rev = out.data ? macRev(out.data.rev) : -1;
+      if (out.status !== 200 || !out.data || out.data.ok !== true || rev < 0) { throw new Error('The Mac answered ' + out.status); }
+      var remote = rev > 0 ? macRead(out.data) : null;
+      if (!remote) { return macPush(rev, false); }     // nothing (usable) on the Mac yet: this phone's family goes up
+      if (mac.rev === null) {                          // this browser has never matched the Mac
+        if (sameFamily(remote.family, state.family)) {
+          // same people: a phone that has just changed something, or was just handed its settings by
+          // the other page, keeps its own settings; otherwise the Mac's are taken
+          if (!cameFromImport && !mac.dirty) { macAdopt(remote, rev, false); return null; }
+          if (macSnapshotOf(remote.family, remote.run) === macSnapshot()) { mac.rev = rev; mac.dirty = false; macKeep(); return null; }
+          return macPush(rev, false);
+        }
+        if (macUntouched()) { macAdopt(remote, rev, false); return null; }                 // nothing of the owner's to lose here
+        if (sameFamily(remote.family, macStarter())) { return macPush(rev, false); }       // nothing of anyone's to lose there
+        if (state.editing || state.sending) { mac.deferred = true; return null; }
+        mac.ask = { remote: remote, rev: rev };        // two different real families: the owner chooses, once
+        if (macOnListScreen()) { render(); }
+        return null;
+      }
+      if (rev === mac.rev || mac.dirty) { return null; }   // nothing new; or a change made meanwhile goes up next
+      macAdopt(remote, rev, true);                         // the other phone saved something
+      return null;
+    });
+  }
+  function macRun(job) {
+    mac.busy = true;
+    mac.lastTry = Date.now();
+    var p;
+    try { p = job(); } catch (e) { p = Promise.reject(e); }
+    p.then(function () { mac.failed = false; }, function () { mac.failed = true; }).then(function () {
+      mac.busy = false;
+      macPaint();
+      if (mac.again) { mac.again = false; macSync(); }
+    });
+  }
+  function macSync() {
+    if (mac.ask) { return; }
+    if (mac.busy) { mac.again = true; return; }
+    macRun(function () { return (mac.rev !== null && mac.dirty) ? macPush(mac.rev, true) : macPull(); });
+  }
+  // Every saved change on this phone: remember it is not on the Mac yet, and send it shortly.
+  function macTouch() {
+    mac.dirty = true;
+    macKeep();
+    if (mac.timer) { clearTimeout(mac.timer); }
+    mac.timer = setTimeout(function () { mac.timer = null; macSync(); }, 400);
+    macPaint();
+  }
+  function macWake() {
+    if (document.hidden || state.editing || Date.now() - mac.lastTry < 1500) { return; }
+    macSync();
+  }
+  function macOnListScreen() { return !!els.main && !state.editing && state.tab !== 'now'; }
+  function macAfterRender() {
+    if (mac.deferred && !state.editing && !state.sending) {
+      mac.deferred = false;
+      setTimeout(macSync, 0);
+    }
+  }
+  function macAnswer(useMac) {
+    var a = mac.ask;
+    if (!a || mac.busy || state.sending) { return; }
+    mac.ask = null;
+    if (useMac) {
+      macAdopt(a.remote, a.rev, false);
+      render();
+      macSync();
+    } else {
+      mac.dirty = true;
+      macKeep();
+      render();
+      macRun(function () { return macPush(a.rev, true); });
+    }
+  }
+  function macAskCard() {
+    if (!mac.ask) { return null; }
+    return h('div', { 'class': 'card importcard', 'data-box': 'mac-ask' }, [
+      h('b', { text: 'Use the family saved on the Mac?' }),
+      h('p', { text: 'On the Mac: ' + macNames(mac.ask.remote.family) + '. On this phone: ' + macNames(state.family) +
+        '. Every phone then shares the one you choose.' }),
+      h('div', { 'class': 'row2' }, [
+        btn('btn small', { 'data-act': 'mac-use', onclick: function () { macAnswer(true); } }, 'Use the Mac’s'),
+        btn('btn ghost small', { 'data-act': 'mac-keep', onclick: function () { macAnswer(false); } }, 'Keep this phone’s')
+      ])
+    ]);
+  }
+  function macStatusText() {
+    if (mac.ask) { return 'Not saved yet — choose a family at the top'; }
+    if (mac.rev !== null && !mac.dirty && !mac.failed) { return 'Saved on the Mac · shared with other phones'; }
+    if (!mac.failed && (mac.busy || mac.timer)) { return 'Saving on the Mac…'; }
+    return 'Not saved yet — will retry';
+  }
+  function macStatus() {
+    return h('p', { 'class': 'note macstatus', 'data-box': 'mac-status', role: 'status', text: macStatusText() });
+  }
+  // Redraw only the status line (a save can finish while anything is on screen).
+  function macPaint() {
+    var el = document.querySelector('[data-box="mac-status"]');
+    if (el) { el.textContent = macStatusText(); }
+  }
+  function macToast(text) {
+    if (mac.toastTimer) { clearTimeout(mac.toastTimer); }
+    if (mac.toast && mac.toast.parentNode) { mac.toast.parentNode.removeChild(mac.toast); }
+    mac.toast = h('div', { 'class': 'mactoast', 'data-box': 'mac-toast', role: 'status', text: text });
+    document.body.appendChild(mac.toast);
+    mac.toastTimer = setTimeout(function () {
+      if (mac.toast && mac.toast.parentNode) { mac.toast.parentNode.removeChild(mac.toast); }
+      mac.toast = null;
+    }, 6000);
+  }
+  setTimeout(macSync, 0);                                   // on load
+  setInterval(function () { if (!document.hidden && !state.editing) { macSync(); } }, MAC_EVERY_MS);
+  document.addEventListener('visibilitychange', macWake);   // back from another app or the lock screen
+  window.addEventListener('pageshow', macWake);
+  window.addEventListener('focus', macWake);
 
   // ---------- tiny DOM helper ----------
   function h(tag, attrs, kids) {
@@ -562,11 +781,14 @@
     else if (state.tab === 'family') { renderFamily(); }
     else if (state.tab === 'now') { renderNow(); }
     else { renderRun(); }
+    macAfterRender();
   }
 
   // ---------- Family ----------
   function renderFamily() {
     var m = els.main;
+    var askCard = macAskCard();
+    if (askCard) { m.appendChild(askCard); }
     m.appendChild(h('h2', { 'class': 'title', text: 'Family' }));
     m.appendChild(h('p', { 'class': 'sub', text: 'Everyone who might run. Tap a runner to change their lessons and level.' }));
     state.family.forEach(function (p) {
@@ -595,6 +817,7 @@
       m.appendChild(h('p', { 'class': 'note', text: 'That is the most this prototype stores (' + MAX_FAMILY + '). Remove someone to add another.' }));
     }
     m.appendChild(h('p', { 'class': 'note', text: 'Up to ' + MAX_RUNNERS + ' runners play at once — pick them on the Run tab.' }));
+    m.appendChild(macStatus());
   }
 
   function openEditor(id) {
@@ -812,6 +1035,8 @@
     var r = state.run;
     var players = selectedPlayers();
     var camOk = cameraReady();
+    var askCard = macAskCard();
+    if (askCard) { m.appendChild(askCard); }
     if (pendingImport) {
       m.appendChild(h('div', { 'class': 'card importcard', 'data-box': 'import' }, [
         h('b', { text: 'Bring your family over from the other page?' }),

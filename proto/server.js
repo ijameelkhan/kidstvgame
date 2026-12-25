@@ -14,7 +14,6 @@ const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
 const ROOT = __dirname;
 const CACHE_DIR = path.join(ROOT, '.cache');
-const MAX_BODY = 1024 * 1024;
 const MAX_SAY_CHARS = 200;
 const SAY_RATE = '165';
 const VOICES = { en: 'Samantha', es: 'Paulina' };
@@ -27,6 +26,11 @@ const REC_DIR = path.join(ROOT, 'recordings');
 const REC_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 const REC_FILE_RE = /^([A-Za-z0-9_-]{6,64})\.json$/;
 const MAX_LOG_BODY = 20 * 1024 * 1024;
+// The family and run settings every phone shares. Lives in .cache, which is gitignored: names never reach git.
+const FAMILY_FILE = process.env.RUNPLAY_FAMILY_FILE || path.join(CACHE_DIR, 'family.json'); // env: tests only
+const MAX_FAMILY_BODY = 16 * 1024;
+const MAX_FAMILY_SETTINGS = 4 * 1024;
+const MAX_FAMILY_PEOPLE = 12;
 
 const STATIC_ROOTS = {
   tv: path.join(ROOT, 'tv'),
@@ -149,12 +153,14 @@ async function sendFile(req, res, file, type, cacheControl, extraHeaders) {
   stream.pipe(res);
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limit, limitName) {
+  const MAX_BODY = limit || 1024 * 1024; // per-call limit; the default is the 1 MB every other route uses
+  const tooLarge = 'Body too large (limit ' + (limitName || '1 MB') + ')';
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length']);
     if (declared > MAX_BODY) {
       req.resume();
-      return reject(httpError(413, 'Body too large (limit 1 MB)'));
+      return reject(httpError(413, tooLarge));
     }
     const chunks = [];
     let total = 0;
@@ -165,7 +171,7 @@ function readJsonBody(req) {
       if (total > MAX_BODY) {
         done = true;
         chunks.length = 0;
-        reject(httpError(413, 'Body too large (limit 1 MB)'));
+        reject(httpError(413, tooLarge));
         return;
       }
       chunks.push(c);
@@ -536,6 +542,199 @@ async function serveRecording(req, res, rawPath) {
   return sendFile(req, res, file, 'application/json; charset=utf-8', 'no-store');
 }
 
+// ---------- the shared family (GET/PUT/POST /api/family) ----------
+// The Mac is the one home for the family and the run settings, so either parent's phone (or the
+// Home Screen app, which has its own storage) picks up where the other left off.
+//   GET  -> { ok, family: [...]|null, settings: {...}|null, rev, savedAt }      (rev 0 = nothing saved)
+//   PUT/POST { family, settings, baseRev } -> 200 { ok, rev, savedAt, count } when baseRev is the current rev,
+//        else 409 { ok: false, conflict: true, error, family, settings, rev, savedAt } with the current copy.
+// No auth in this prototype (home Wi-Fi only). Everything is checked strictly on the way in AND
+// again on the way out; names are never logged.
+
+const FAM_ID_RE = /^[A-Za-z0-9_-]{1,24}$/;
+const FAM_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const FAM_WORD_RE = /^[A-Za-z0-9_-]{1,24}$/;
+const FAM_NAME_MAX = 40;
+const FAM_LIST_MAX = 24;
+const FAM_PLAYER_FIELDS = ['id', 'name', 'color', 'kind', 'mode', 'level', 'lessons', 'avatar'];
+const FAM_SETTINGS_FIELDS = ['playerIds', 'env', 'lang', 'minutes', 'moves', 'record', 'camera'];
+
+function isPlainObject(x) {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
+}
+function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+function famWords(list, what) {
+  if (!Array.isArray(list) || list.length > FAM_LIST_MAX) throw httpError(400, what + ' must be a short list');
+  for (const w of list) {
+    if (typeof w !== 'string' || !FAM_WORD_RE.test(w)) throw httpError(400, what + ' has an entry that is not valid');
+  }
+  return list.slice();
+}
+
+// One family member: only the known fields, only the expected types. Throws a 400 otherwise.
+function famPlayer(p, i) {
+  const at = 'family[' + i + ']';
+  if (!isPlainObject(p)) throw httpError(400, at + ' must be an object');
+  for (const k of Object.keys(p)) {
+    if (FAM_PLAYER_FIELDS.indexOf(k) === -1) throw httpError(400, at + ' has a field that is not known');
+  }
+  if (typeof p.id !== 'string' || !FAM_ID_RE.test(p.id)) throw httpError(400, at + '.id is not valid');
+  if (typeof p.name !== 'string') throw httpError(400, at + '.name must be text');
+  // control characters and angle brackets are dropped, then the name is clamped
+  const name = Array.from(p.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, '').trim()).slice(0, FAM_NAME_MAX).join('').trim();
+  if (!name) throw httpError(400, at + '.name is empty');
+  const out = { id: p.id, name };
+  if (own(p, 'color')) {
+    if (typeof p.color !== 'string' || !FAM_COLOR_RE.test(p.color)) throw httpError(400, at + '.color is not valid');
+    out.color = p.color;
+  }
+  if (own(p, 'kind')) {
+    if (p.kind !== 'kid' && p.kind !== 'grownup') throw httpError(400, at + '.kind is not valid');
+    out.kind = p.kind;
+  }
+  if (own(p, 'mode')) {
+    if (p.mode !== 'play' && p.mode !== 'funny') throw httpError(400, at + '.mode is not valid');
+    out.mode = p.mode;
+  }
+  if (own(p, 'level')) {
+    if (p.level !== 1 && p.level !== 2 && p.level !== 3) throw httpError(400, at + '.level is not valid');
+    out.level = p.level;
+  }
+  if (own(p, 'lessons')) out.lessons = famWords(p.lessons, at + '.lessons');
+  if (own(p, 'avatar')) {
+    if (typeof p.avatar !== 'string' || !FAM_WORD_RE.test(p.avatar)) throw httpError(400, at + '.avatar is not valid');
+    out.avatar = p.avatar;
+  }
+  return out;
+}
+
+function famSettings(x) {
+  if (x === undefined || x === null) return null;
+  if (!isPlainObject(x)) throw httpError(400, 'settings must be an object or null');
+  if (Buffer.byteLength(JSON.stringify(x)) > MAX_FAMILY_SETTINGS) throw httpError(400, 'settings is too large (limit 4 KB)');
+  for (const k of Object.keys(x)) {
+    if (FAM_SETTINGS_FIELDS.indexOf(k) === -1) throw httpError(400, 'settings has a field that is not known');
+  }
+  const out = {};
+  if (own(x, 'playerIds')) {
+    if (!Array.isArray(x.playerIds) || x.playerIds.length > MAX_FAMILY_PEOPLE) throw httpError(400, 'settings.playerIds is not valid');
+    for (const id of x.playerIds) {
+      if (typeof id !== 'string' || !FAM_ID_RE.test(id)) throw httpError(400, 'settings.playerIds is not valid');
+    }
+    out.playerIds = x.playerIds.slice();
+  }
+  if (own(x, 'env')) {
+    if (typeof x.env !== 'string' || !FAM_WORD_RE.test(x.env)) throw httpError(400, 'settings.env is not valid');
+    out.env = x.env;
+  }
+  if (own(x, 'lang')) {
+    if (typeof x.lang !== 'string' || !FAM_WORD_RE.test(x.lang)) throw httpError(400, 'settings.lang is not valid');
+    out.lang = x.lang;
+  }
+  if (own(x, 'minutes')) {
+    if (x.minutes !== 1 && x.minutes !== 2 && x.minutes !== 3) throw httpError(400, 'settings.minutes is not valid');
+    out.minutes = x.minutes;
+  }
+  if (own(x, 'moves')) out.moves = famWords(x.moves, 'settings.moves');
+  if (own(x, 'record')) {
+    if (typeof x.record !== 'boolean') throw httpError(400, 'settings.record is not valid');
+    out.record = x.record;
+  }
+  if (own(x, 'camera')) {
+    if (typeof x.camera !== 'boolean') throw httpError(400, 'settings.camera is not valid');
+    out.camera = x.camera;
+  }
+  return out;
+}
+
+// -> { family, settings } rebuilt from scratch (nothing of the caller's object is kept). Throws a 400.
+function validateFamilyDoc(body) {
+  if (!isPlainObject(body)) throw httpError(400, 'Body must be a JSON object');
+  for (const k of Object.keys(body)) {
+    if (k !== 'family' && k !== 'settings' && k !== 'baseRev') throw httpError(400, 'Body has a field that is not known');
+  }
+  if (!Array.isArray(body.family)) throw httpError(400, '"family" must be a list');
+  if (body.family.length > MAX_FAMILY_PEOPLE) throw httpError(400, '"family" is too long (limit 12)');
+  const family = body.family.map(famPlayer);
+  const seen = new Set();
+  for (const p of family) {
+    if (seen.has(p.id)) throw httpError(400, 'two family members share an id');
+    seen.add(p.id);
+  }
+  return { family, settings: famSettings(body.settings) };
+}
+
+// What is on disk right now, checked again: { family, settings, rev, savedAt }, or family null when
+// nothing usable is saved (no file, a damaged file, or a file edited into something invalid).
+async function readFamilyDoc() {
+  const none = { family: null, settings: null, rev: 0, savedAt: 0 };
+  let raw;
+  try {
+    const st = await fsp.lstat(FAMILY_FILE);
+    if (!st.isFile() || st.size > MAX_FAMILY_BODY * 2) return none;
+    raw = await fsp.readFile(FAMILY_FILE, 'utf8');
+  } catch (e) {
+    return none;
+  }
+  try {
+    const doc = JSON.parse(raw);
+    const clean = validateFamilyDoc({ family: doc.family, settings: doc.settings });
+    if (!Number.isSafeInteger(doc.rev) || doc.rev < 1) return none;
+    return { family: clean.family, settings: clean.settings, rev: doc.rev, savedAt: Number(doc.savedAt) > 0 ? Number(doc.savedAt) : 0 };
+  } catch (e) {
+    return none;
+  }
+}
+
+async function handleFamilyGet(res) {
+  const doc = await readFamilyDoc();
+  sendJson(res, 200, { ok: true, family: doc.family, settings: doc.settings, rev: doc.rev, savedAt: doc.savedAt });
+}
+
+let familyWrite = Promise.resolve(); // check-then-write runs one request at a time, so two phones cannot both win
+
+async function handleFamilyPut(req, res) {
+  const body = await readJsonBody(req, MAX_FAMILY_BODY, '16 KB');
+  const clean = validateFamilyDoc(body);
+  const baseRev = body.baseRev;
+  if (!Number.isSafeInteger(baseRev) || baseRev < 0) throw httpError(400, '"baseRev" must be a whole number (0 when nothing is saved yet)');
+  const job = familyWrite.then(async () => {
+    const cur = await readFamilyDoc();
+    if (baseRev !== cur.rev) return { conflict: cur };
+    // A first save (or a save over a lost file) starts from the clock, so a rev is never handed out twice.
+    const rev = cur.rev > 0 ? cur.rev + 1 : Date.now();
+    const savedAt = Date.now();
+    const text = JSON.stringify({ v: 1, rev, savedAt, family: clean.family, settings: clean.settings });
+    const dir = path.dirname(FAMILY_FILE);
+    await fsp.mkdir(dir, { recursive: true });
+    const tmp = path.join(dir, `.family.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+    try {
+      await fsp.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
+      await fsp.rename(tmp, FAMILY_FILE); // atomic: readers never see a half-written file
+    } catch (e) {
+      fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+    return { rev, savedAt, bytes: Buffer.byteLength(text) };
+  });
+  familyWrite = job.catch(() => {});
+  let out;
+  try {
+    out = await job;
+  } catch (e) {
+    console.error('[family] could not save:', e && e.code ? e.code : 'write failed');
+    throw httpError(500, 'Could not save the family on the Mac');
+  }
+  if (out.conflict) {
+    const cur = out.conflict;
+    return sendJson(res, 409, { ok: false, conflict: true, error: 'Another phone saved first',
+      family: cur.family, settings: cur.settings, rev: cur.rev, savedAt: cur.savedAt });
+  }
+  console.log(`[family] saved rev ${out.rev} (${clean.family.length} people, ${out.bytes} bytes)`); // no names
+  sendJson(res, 200, { ok: true, rev: out.rev, savedAt: out.savedAt, count: clean.family.length });
+}
+
 // ---------- router ----------
 
 async function route(req, res) {
@@ -577,6 +776,11 @@ async function route(req, res) {
       if (req.method === 'POST') return handleRecordingUpload(req, res, url);
       if (!isGet) return sendError(res, 405, 'Use GET or POST');
       return handleRecordingList(res);
+    }
+    if (pathname === '/api/family') {
+      if (req.method === 'PUT' || req.method === 'POST') return handleFamilyPut(req, res);
+      if (!isGet) return sendError(res, 405, 'Use GET, PUT or POST');
+      return handleFamilyGet(res);
     }
     return sendError(res, 404, 'Unknown API endpoint');
   }
