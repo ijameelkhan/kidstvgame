@@ -79,7 +79,8 @@
       g.setTransform(scale, 0, 0, scale, 0, 0);
       g.lineJoin = 'round';
       g.lineCap = 'round';
-      painter(g);
+      if (typeof painter === 'function') { painter(g); }
+      else { painter.drawStatic(g, HELP); }               // an environment
       bgKey = key;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -330,10 +331,21 @@
   var LOCKER_COLS = [SKY, MINT, YEL];
   var HOUSE_DOORS = [COR, PUR, SKY, YEL];
 
-  var ENVS = {
-    school: {
-      zFar: 1,
-      paintStatic: function (g) {
+  /* ---- environment plug-ins ------------------------------------------------
+     An environment is { id, drawStatic(ctx, h), drawScroll(ctx, frame, h) }.
+     See tv/envs/README.md. The three built-in ones below use the same API. */
+  var ENVS = {};
+
+  function registerEnv(def) {
+    if (!def || typeof def.id !== 'string' || !def.id || typeof def.drawStatic !== 'function') { return false; }
+    ENVS[def.id] = def;
+    if (bgKey === 'env:' + def.id) { bgKey = ''; }      // repaint if it replaces the one on screen
+    return true;
+  }
+
+  registerEnv({
+      id: 'school',
+      drawStatic: function (g, h) {
         roomShell(g, { wall: '#FFEFD0', ceil: '#FFFDF6', floor: '#E9E2FF', back: '#FFE0A6' });
         var sd, i;
         // ceiling lights
@@ -355,7 +367,8 @@
         box(g, dx0 + 10, dy0 + 10, 26, 32, 4, '#CDEBFF', 3);
         box(g, dx1 - 36, dy0 + 10, 26, 32, 4, '#CDEBFF', 3);
       },
-      paintScroll: function (g, sz) {
+      drawScroll: function (g, frame, h) {
+        var sz = h.zOf(frame.scroll);
         slabs(sz, 0.14, 1, function (k, a, b) {
           if (mod(k, 2)) { floorQuad(g, -WALLX, WALLX, a, b, '#D9CEFF', 0); }
         });
@@ -374,11 +387,11 @@
         });
         roomEdges(g);
       }
-    },
+  });
 
-    house: {
-      zFar: 1,
-      paintStatic: function (g) {
+  registerEnv({
+      id: 'house',
+      drawStatic: function (g, h) {
         roomShell(g, { wall: '#BFEBD9', ceil: '#FFFDF6', floor: '#EDBE84', back: '#FFE9B8' });
         for (var sd = -1; sd <= 1; sd += 2) {
           wallQuad(g, sd, ZNEAR, 1, CEIL, -290, '#FFD9A0', 0);    // picture rail
@@ -390,7 +403,8 @@
         seg(g, VX, wy0, VX, wy1, INK, 3);
         seg(g, wx0, (wy0 + wy1) / 2, wx1, (wy0 + wy1) / 2, INK, 3);
       },
-      paintScroll: function (g, sz) {
+      drawScroll: function (g, frame, h) {
+        var sz = h.zOf(frame.scroll);
         slabs(sz, 0.1, 1, function (k, a, b) {
           if (mod(k, 2)) { floorQuad(g, -WALLX, WALLX, a, b, '#E0A96A', 0); }
         });
@@ -424,11 +438,11 @@
         });
         roomEdges(g);
       }
-    },
+  });
 
-    playground: {
-      zFar: 2.6,
-      paintStatic: function (g) {
+  registerEnv({
+      id: 'playground',
+      drawStatic: function (g, h) {
         g.fillStyle = '#BFE8FF';
         g.fillRect(0, 0, W, H);
         g.fillStyle = '#D6F1FF';
@@ -456,7 +470,8 @@
         seg(g, 0, VY, W, VY, INK, 5);
         poly(g, [VX, VY, PX(WALLX, ZNEAR), PY(GROUND, ZNEAR), PX(-WALLX, ZNEAR), PY(GROUND, ZNEAR)], '#FFE39A');
       },
-      paintScroll: function (g, sz) {
+      drawScroll: function (g, frame, h) {
+        var sz = h.zOf(frame.scroll);
         slabs(sz, 0.2, 2.6, function (k, a, b) {
           if (mod(k, 2)) {
             floorQuad(g, -5200, 5200, a, b, '#7BD692', 0);
@@ -484,8 +499,7 @@
           }
         }
       }
-    }
-  };
+  });
 
   /* Playground props, origin at the ground, drawn at scale 1 (x mirrored on the left). */
   function prop(g, kind) {
@@ -519,7 +533,95 @@
     }
   }
 
-  function envOf(name) { return ENVS[name] || ENVS.school; }
+  /* Unknown or broken environments fall back to the school. */
+  function envOf(name) {
+    var e = ENVS[name];
+    return (e && !e.broken) ? e : ENVS.school;
+  }
+
+  /* Helpers handed to every environment as `h`. */
+  var HELP = {
+    W: W, H: H, VX: VX, VY: VY, GROUND: GROUND, CEIL: CEIL, WALLX: WALLX, LANE: LANE, FEET: FEET, ZNEAR: ZNEAR,
+    INK: INK, PUR: PUR, YEL: YEL, COR: COR, MINT: MINT, SKY: SKY, CREAM: CREAM, FONT: FONT,
+    pt: { x: 0, y: 0, s: 1 },
+    scale: pscale,
+    x: PX,
+    y: PY,
+    project: function (wx, wy, z) {
+      var s = pscale(z), pt = HELP.pt;
+      pt.x = VX + wx * s; pt.y = VY + wy * s; pt.s = s;
+      return pt;
+    },
+    zOf: function (scroll) { return (scroll || 0) * SCROLL_TO_Z; },
+    lw: function (base, z) { return Math.max(1.5, base * pscale(z)); },
+    fade: function (z, zFar) { return clamp((zFar - z) / 0.15, 0, 1); },
+    mod: mod, clamp: clamp, shade: shade,
+    forEachSlab: function (scroll, spacing, fn, zFar) {
+      slabs((scroll || 0) * SCROLL_TO_Z, spacing, zFar || 1, fn);
+    },
+    forEachProp: function (scroll, spacing, fn, zFar, zMin) {
+      var sz = (scroll || 0) * SCROLL_TO_Z;
+      var far = zFar || 1, near = (zMin === undefined || zMin === null) ? 0.03 : zMin;
+      var k0 = Math.floor((near + sz) / spacing) - 1, k1 = Math.floor((far + sz) / spacing);
+      for (var k = k1; k >= k0; k--) {
+        for (var side = -1; side <= 1; side += 2) {
+          var z = k * spacing - sz + (side > 0 ? spacing / 2 : 0);
+          if (z >= near && z <= far) { fn(k, z, side); }
+        }
+      }
+    },
+    beginProp: function (g, wx, z, flip) {
+      var s = pscale(z);
+      g.save();
+      g.translate(VX + wx * s, VY + GROUND * s);
+      g.scale(flip ? -s : s, s);
+    },
+    endProp: function (g) { g.restore(); },
+    wallQuad: wallQuad,
+    floorQuad: floorQuad,
+    ceilQuad: function (g, x0, x1, z0, z1, fill, lw) {
+      var s0 = pscale(z0), s1 = pscale(z1);
+      quad(g, VX + x0 * s0, VY + CEIL * s0, VX + x1 * s0, VY + CEIL * s0,
+           VX + x1 * s1, VY + CEIL * s1, VX + x0 * s1, VY + CEIL * s1, fill, lw);
+    },
+    room: roomShell,
+    roomEdges: roomEdges,
+    floorBands: function (g, scroll, spacing, fill, x0, x1, zFar) {
+      var a = (x0 === undefined || x0 === null) ? -WALLX : x0, b = (x1 === undefined || x1 === null) ? WALLX : x1;
+      slabs((scroll || 0) * SCROLL_TO_Z, spacing, zFar || 1, function (k, zn, zf) {
+        if (mod(k, 2)) { floorQuad(g, a, b, zn, zf, fill, 0); }
+      });
+    },
+    laneLines: function (g, color, lw, zFar) {
+      var zf = zFar || 1;
+      seg(g, PX(-300, zf), PY(GROUND, zf), PX(-300, ZNEAR), PY(GROUND, ZNEAR), color || '#fff', lw || 8);
+      seg(g, PX(300, zf), PY(GROUND, zf), PX(300, ZNEAR), PY(GROUND, ZNEAR), color || '#fff', lw || 8);
+    },
+    rr: rr, box: box, circle: circle, oval: oval, poly: poly, quad: quad, seg: seg, star: star, text: text
+  };
+
+  /* Paints the cached static layer and the scrolling layer of an environment.
+     A plug-in that throws is switched off and the school is drawn instead. */
+  function paintEnv(g, name, frame) {
+    var env = envOf(name);
+    try {
+      begin('env:' + env.id, env);
+      if (env.drawScroll) { env.drawScroll(g, frame, HELP); }
+    } catch (e) {
+      if (env.id === 'school') { throw e; }
+      env.broken = true;
+      api.envError = env.id + ': ' + (e && e.message ? e.message : e);
+      for (var i = 0; i < 12; i++) { g.restore(); }       // unwind anything it left saved
+      env = ENVS.school;
+      begin('env:school', env);
+      env.drawScroll(g, frame, HELP);
+    }
+    // leave the context as the rest of the frame expects it
+    g.setTransform(scale, 0, 0, scale, ox, oy);
+    g.globalAlpha = 1;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+  }
 
   /* ---- runners ----------------------------------------------------------- */
   var SKINS = ['#C98B5E', '#D9A06C', '#F0C39E', '#8D5B3E'];
@@ -1116,11 +1218,10 @@
   function drawPlay(frame) {
     if (!ctx) { return; }
     last = { fn: drawPlay, arg: frame };
-    var env = envOf(frame.env), g = ctx;
+    var g = ctx;
     var players = frame.players || [];
     var t = frame.timeMs || 0;
-    begin('env:' + frame.env, env.paintStatic);
-    env.paintScroll(g, (frame.scroll || 0) * SCROLL_TO_Z);
+    paintEnv(g, frame.env, frame);
 
     var ob = frame.obstacle, doors = frame.doors;
     if (trackPassing(frame, t)) {
@@ -1157,15 +1258,16 @@
     return 0;
   }
 
+  var readyFrame = { env: '', timeMs: 0, scroll: 0 };
   function drawReady(o) {
     if (!ctx) { return; }
     last = { fn: drawReady, arg: o };
     trail.live = false;
-    var env = envOf(o.env), g = ctx, i;
+    var g = ctx, i;
     var src = o.players || [], players = [];
     var t = o.timeMs || 0;
-    begin('env:' + o.env, env.paintStatic);
-    env.paintScroll(g, 0);
+    readyFrame.env = o.env; readyFrame.timeMs = t;
+    paintEnv(g, o.env, readyFrame);
     for (i = 0; i < src.length && i < 3; i++) {
       players.push({ name: src[i].name, color: src[i].color, kind: src[i].kind,
                      x: laneX(i, Math.min(3, src.length)), pose: 'cheer', poseT: 0.5 });
@@ -1401,6 +1503,9 @@
     drawReady: drawReady,
     drawPlay: drawPlay,
     drawResults: drawResults,
+    registerEnv: registerEnv,
+    envIds: function () { var out = []; for (var k in ENVS) { if (ENVS.hasOwnProperty(k)) { out.push(k); } } return out; },
+    envError: '',
     // extras (not in the contract, safe to ignore)
     resize: resize,
     _lastPlay: { front: false, z: null },

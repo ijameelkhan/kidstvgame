@@ -18,8 +18,20 @@
 <script src="../shared/qr.js"></script>
 <script src="render.js"></script>
 <script>
+/* Extra environment files to load for checking (paths relative to this page).
+   A new environment can then be seen alone with  render-demo.html?env=<id>&scene=N&freeze=1 */
+var ENV_FILES = [
+  'envs/_template.js',
+  'envs/space.js', 'envs/jungle.js', 'envs/sea.js', 'envs/candy.js', 'envs/castle.js', 'envs/snow.js', 'envs/pirate.js'
+];
+(function () {
+  for (var i = 0; i < ENV_FILES.length; i++) { document.write('<script src="' + ENV_FILES[i] + '"><\/script>'); }
+})();
+</script>
+<script>
 /* Cycles through every screen / env / pose / obstacle / door kind with fake frames.
    ?scene=<n>&freeze=1 holds one scene at a fixed time (stable screenshots); &u=0..1 picks the moment.
+   ?env=<id> forces that environment in every play / ready scene (unknown ids fall back to school).
    ?scene=<n> alone starts the cycle at n. ?label=0 hides the caption. ?noqr=1 hides the QR. Left/Right keys step. */
 (function () {
   var COR = '#FF6B6B', SKY = '#4FB7FF', PUR = '#6C4DF6', MINT = '#2ED3A6', YEL = '#FFC93C';
@@ -31,6 +43,7 @@
     return m ? decodeURIComponent(m[1]) : null;
   }
   if (qs('noqr') === '1') { window.RunPlayQR = undefined; }
+  var FORCE_ENV = qs('env');
 
   function P(id, name, color, kind, x, extra) {
     var p = { id: id, name: name, color: color, kind: kind, x: x, pose: 'run', poseT: 0, stars: 7, level: 2, highlight: false, mark: null };
@@ -48,7 +61,7 @@
   /* u = 0..1 progress through the scene, t = animation clock in ms */
   function play(env, players, extra) {
     return function (u, t) {
-      var f = { env: env, timeMs: t, scroll: t * 0.0074, paused: false, players: players(u),
+      var f = { env: FORCE_ENV || env, timeMs: t, scroll: t * 0.0074, paused: false, players: players(u),
                 obstacle: null, doors: null, banner: null, hud: hud(0.4) };
       var e = extra(u);
       for (var k in e) { if (e.hasOwnProperty(k)) { f[k] = e[k]; } }
@@ -96,9 +109,9 @@
   var SCENES = [
     ['idle - needs OK press', function () { RunPlayRender.drawIdle(IDLE); }, 0.5],
     ['idle - phone connected, sound on', function () { RunPlayRender.drawIdle({ parentUrl: IDLE.parentUrl, phoneConnected: true, needsTap: false }); }, 0.5],
-    ['ready - school, 3 players, count 3', function (u, t) { RunPlayRender.drawReady({ title: 'School Run', env: 'school', players: RP, count: 3, timeMs: t }); }, 0.5],
-    ['ready - playground, 2 players, GO', function (u, t) { RunPlayRender.drawReady({ title: 'Playground Run', env: 'playground', players: RP.slice(0, 2), count: 'GO', timeMs: t }); }, 0.5],
-    ['ready - house, 1 player, count 1', function (u, t) { RunPlayRender.drawReady({ title: 'House Run', env: 'house', players: RP.slice(0, 1), count: 1, timeMs: t }); }, 0.5],
+    ['ready - school, 3 players, count 3', function (u, t) { RunPlayRender.drawReady({ title: 'School Run', env: FORCE_ENV || 'school', players: RP, count: 3, timeMs: t }); }, 0.5],
+    ['ready - playground, 2 players, GO', function (u, t) { RunPlayRender.drawReady({ title: 'Playground Run', env: FORCE_ENV || 'playground', players: RP.slice(0, 2), count: 'GO', timeMs: t }); }, 0.5],
+    ['ready - house, 1 player, count 1', function (u, t) { RunPlayRender.drawReady({ title: 'House Run', env: FORCE_ENV || 'house', players: RP.slice(0, 1), count: 1, timeMs: t }); }, 0.5],
     ['school - hurdle approaching, run pose', play('school', function (u) { return two(pz(u, 'jump'), pz(u, 'jump')); },
       function (u) { return { obstacle: { kind: 'hurdle', z: zOf(u), x: null, muted: false }, banner: ban('PIP SAYS', 'JUMP!') }; }), 0.45],
     ['school - jump pose over hurdle (z past 0.08)', play('school', function (u) { return two(pz(u, 'jump'), pz(u, 'jump')); },
@@ -139,7 +152,7 @@
     ['single player, lane block', play('playground', function (u) { return [P('p1', 'Aisha', COR, 'kid', 0, pz(u, 'left'))]; },
       function (u) { return { obstacle: { kind: 'block-right', z: zOf(u), x: 0, muted: false }, banner: ban('PIP SAYS', 'AISHA, GO LEFT!', '', false, COR) }; }), 0.4],
     ['paused overlay', function (u, t) {
-        RunPlayRender.drawPlay({ env: 'school', timeMs: t, scroll: 40, paused: true, players: two(null, null), obstacle: { kind: 'hurdle', z: 0.5, x: null, muted: false },
+        RunPlayRender.drawPlay({ env: FORCE_ENV || 'school', timeMs: t, scroll: 40, paused: true, players: two(null, null), obstacle: { kind: 'hurdle', z: 0.5, x: null, muted: false },
           doors: null, banner: ban('PIP SAYS', 'JUMP!'), hud: hud(0.5) });
       }, 0.5],
     ['results - 3 players', function () { RunPlayRender.drawResults({ title: 'School Run', players: RP }); }, 0.5],

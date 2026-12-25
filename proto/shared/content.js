@@ -15,7 +15,14 @@ var RunPlayContent = (function () {
   var ENVS = [
     { id: 'school', title: { en: 'School', es: 'Escuela' }, runTitle: 'School Run' },
     { id: 'playground', title: { en: 'Playground', es: 'Parque' }, runTitle: 'Playground Run' },
-    { id: 'house', title: { en: 'House', es: 'Casa' }, runTitle: 'House Run' }
+    { id: 'house', title: { en: 'House', es: 'Casa' }, runTitle: 'House Run' },
+    { id: 'space', title: { en: 'Space station', es: 'Estación espacial' }, runTitle: 'Space Run' },
+    { id: 'jungle', title: { en: 'Dinosaur jungle', es: 'Selva de dinosaurios' }, runTitle: 'Dino Run' },
+    { id: 'sea', title: { en: 'Under the sea', es: 'Bajo el mar' }, runTitle: 'Sea Run' },
+    { id: 'candy', title: { en: 'Candy land', es: 'Tierra de dulces' }, runTitle: 'Candy Run' },
+    { id: 'castle', title: { en: 'Castle', es: 'Castillo' }, runTitle: 'Castle Run' },
+    { id: 'snow', title: { en: 'Snow world', es: 'Mundo de nieve' }, runTitle: 'Snow Run' },
+    { id: 'pirate', title: { en: 'Pirate beach', es: 'Playa pirata' }, runTitle: 'Pirate Run' }
   ];
 
   var LEVELS = [
