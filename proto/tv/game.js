@@ -45,12 +45,14 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g10';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g11';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
   var DECODE_PARALLEL = 2;     // clips decoded at once during the loading bar
   var DECODE_CAP_MS = 5000;    // a decode that takes longer counts as failed (the clip plays through <audio>)
+  var MUSIC_VOLUME = 0.5;      // default music volume setting (0..1)
+  var MUSIC_GAIN_MAX = 0.25;   // gain at volume 1; the default 0.5 gives 0.125, about 18 dB under the voice
   var AUDIO_POOL = 1;          // fallback <audio> elements: ONE - this TV stalls when two load or play at once
   var ARM_AHEAD_MS = 1500;     // set src + load() this long before a clip is due
   var QUIET_MS = 150;          // never arm this close to a call-out, a pose start or a hitT
@@ -593,6 +595,115 @@
     return true;
   }
 
+  // ---------------------------------------------------------------- background music (pure part)
+  // An original 16-bar loop in C major at 130 bpm, made here from scratch: a bouncing triangle bass,
+  // a plucky sine lead, a soft kick, a soft off-beat shaker and a light back-beat. It is rendered ONCE
+  // into a mono Float32Array (22.05 kHz) in small time slices, then played as one looping buffer,
+  // so it costs nothing per frame.
+  var MUSIC_SR = 22050;
+  var MUSIC_BPM = 130;
+  var MUSIC_BARS = 16;
+  // chords, one per bar (root as a MIDI note in the bass octave, and its fifth): C G Am F | C G F G
+  var MUSIC_ROOTS = [36, 43, 45, 41, 36, 43, 41, 43];
+  // lead: eight eighth-notes per bar, MIDI note or 0 for a rest. Bars 1-8, then a variation for 9-16.
+  var MUSIC_LEAD = [
+    [76, 0, 79, 0, 76, 72, 0, 0], [74, 0, 79, 0, 74, 71, 0, 0], [72, 0, 76, 0, 72, 69, 0, 0], [69, 72, 0, 77, 0, 76, 74, 0],
+    [76, 0, 79, 0, 84, 0, 79, 0], [74, 0, 79, 0, 83, 0, 79, 0], [81, 0, 77, 0, 81, 79, 77, 0], [79, 0, 74, 0, 79, 0, 0, 0],
+    [0, 0, 72, 76, 79, 76, 72, 0], [0, 0, 71, 74, 79, 74, 71, 0], [0, 0, 69, 72, 76, 72, 69, 0], [77, 0, 81, 0, 84, 0, 81, 0],
+    [76, 0, 79, 0, 84, 0, 79, 0], [74, 0, 79, 0, 83, 0, 79, 0], [81, 0, 77, 0, 81, 79, 77, 0], [79, 0, 83, 0, 86, 0, 0, 0]
+  ];
+
+  function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  // The whole loop as a list of notes: { kind, at (sample), len (samples), hz, amp }.
+  function musicPlan(sr) {
+    sr = sr || MUSIC_SR;
+    var eighth = 60 / MUSIC_BPM / 2 * sr;          // samples per eighth note
+    var total = Math.round(eighth * 8 * MUSIC_BARS);
+    var notes = [];
+    function add(kind, bar, step, lenS, hz, amp) {
+      notes.push({ kind: kind, at: Math.round((bar * 8 + step) * eighth), len: Math.round(lenS * sr), hz: hz, amp: amp });
+    }
+    for (var bar = 0; bar < MUSIC_BARS; bar++) {
+      var root = MUSIC_ROOTS[bar % 8];
+      for (var s = 0; s < 8; s++) {
+        // bass: root, octave, root, octave, fifth, octave, root, octave
+        var bn = s === 4 ? root + 7 : (s % 2 ? root + 12 : root);
+        add('bass', bar, s, 0.21, midiHz(bn), 0.24);
+        if (MUSIC_LEAD[bar][s]) { add('lead', bar, s, 0.34, midiHz(MUSIC_LEAD[bar][s]), 0.17); }
+        if (s === 0 || s === 4) { add('kick', bar, s, 0.14, 0, 0.3); }
+        if (s === 2 || s === 6) { add('snap', bar, s, 0.07, 0, 0.07); }
+        if (s % 2 === 1) { add('shake', bar, s, 0.035, 0, bar >= 8 ? 0.045 : 0.03); }
+      }
+    }
+    return { sr: sr, length: total, notes: notes, bpm: MUSIC_BPM, bars: MUSIC_BARS };
+  }
+
+  // A render job: step it until done. Returns null where typed arrays are missing.
+  function createMusicJob(sr) {
+    if (typeof Float32Array === 'undefined') { return null; }
+    var plan = musicPlan(sr);
+    return { sr: plan.sr, data: new Float32Array(plan.length), notes: plan.notes, next: 0, done: false, ms: 0, steps: 0, seed: 12345 };
+  }
+
+  function musicNote(job, n) {
+    var d = job.data, L = d.length, sr = job.sr;
+    var at = n.at, len = n.len, amp = n.amp, i, t, e, ph, v, seed, prev, r;
+    if (n.kind === 'bass') {                       // triangle with a quick pluck envelope
+      var inc = n.hz / sr; ph = 0;
+      for (i = 0; i < len; i++) {
+        e = (i < 110 ? i / 110 : 1) * Math.exp(-i / (sr * 0.085)) ;
+        v = 4 * Math.abs(ph - Math.floor(ph + 0.5)) - 1;
+        d[(at + i) % L] += v * e * amp;
+        ph += inc;
+      }
+    } else if (n.kind === 'lead') {                // sine with a soft second partial: a round pluck
+      var w = 2 * Math.PI * n.hz / sr;
+      for (i = 0; i < len; i++) {
+        e = (i < 90 ? i / 90 : 1) * Math.exp(-i / (sr * 0.11));
+        d[(at + i) % L] += (Math.sin(w * i) + 0.28 * Math.sin(2 * w * i)) * e * amp;
+      }
+    } else if (n.kind === 'kick') {                // soft thump: a sine falling from 115 to 48 Hz
+      ph = 0;
+      for (i = 0; i < len; i++) {
+        t = i / sr;
+        ph += 2 * Math.PI * (48 + 67 * Math.exp(-t / 0.03)) / sr;
+        d[(at + i) % L] += Math.sin(ph) * Math.exp(-t / 0.05) * amp;
+      }
+    } else {                                       // shaker / snap: a short puff of brightened noise
+      seed = job.seed; prev = 0;
+      var tau = n.kind === 'snap' ? sr * 0.02 : sr * 0.009;
+      for (i = 0; i < len; i++) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        r = seed / 0x40000000 - 1;
+        d[(at + i) % L] += (r - prev) * 0.6 * Math.exp(-i / tau) * amp;
+        prev = r;
+      }
+      job.seed = seed;
+    }
+  }
+
+  // Renders notes for at most budgetMs (clock = a function returning ms). Returns true when finished.
+  function musicJobStep(job, budgetMs, clock) {
+    if (!job || job.done) { return true; }
+    var t0 = clock ? clock() : 0;
+    var notes = job.notes;
+    job.steps++;
+    while (job.next < notes.length) {
+      musicNote(job, notes[job.next++]);
+      if (clock && (job.next & 3) === 0 && clock() - t0 >= budgetMs) { break; }
+    }
+    if (clock) { job.ms += clock() - t0; }
+    if (job.next >= notes.length) { job.done = true; }
+    return job.done;
+  }
+
+  // What the music gain should be: 0 when off, a third while a voice is talking.
+  function musicLevel(volume, talking) {
+    var v = clamp(typeof volume === 'number' && volume === volume ? volume : MUSIC_VOLUME, 0, 1) * MUSIC_GAIN_MAX;
+    return talking ? v / 3 : v;
+  }
+
   // The `audio` field of a status message.
   function audioReport(a, nowMs, warming) {
     var w = a.warm || {};
@@ -615,7 +726,8 @@
       armedInTime: a.armedInTime || 0,          // clips that were loaded before their moment
       fallbacks: a.fallbacks || 0,              // clips that had to be loaded at their moment
       path: a.path || 'element',                // 'webaudio' (decoded buffers on an AudioContext) or 'element'
-      ctxState: a.ctxState || 'none'
+      ctxState: a.ctxState || 'none',
+      music: a.musicInfo || null                // { on, volume, ready, playing, renderMs, error }
     };
   }
 
@@ -787,6 +899,10 @@
     describeError: describeError,
     shouldUseFresh: shouldUseFresh,
     audioReport: audioReport,
+    musicPlan: musicPlan,
+    createMusicJob: createMusicJob,
+    musicJobStep: musicJobStep,
+    musicLevel: musicLevel,
     pushLatency: pushLatency,
     medianLatency: medianLatency,
     isQuietMoment: isQuietMoment,
@@ -892,6 +1008,7 @@
       var q = renderQuality();
       audio.path = waUsable() ? 'webaudio' : 'element';
       audio.ctxState = audio.wa.ctx ? String(audio.wa.ctx.state) : 'none';
+      audio.musicInfo = musicInfo();
       extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
     } catch (e) { extra = null; }
     if (extra && app.recId) {
@@ -1036,7 +1153,9 @@
       app.phoneConnected = parents > 0;
       if (grew && (app.state === 'ready' || app.state === 'playing' || app.state === 'paused')) { sendRunInfo(); }
     } else if (msg.type === 'run') {
-      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true, msg.camera === true); }
+      if (isValidRecipe(msg.recipe)) { startRun(msg.recipe, msg.record === true, msg.camera === true, msg.music !== false); }
+    } else if (msg.type === 'music') {
+      onMusicMessage(msg);
     } else if (msg.type === 'cheer') {
       onCheer(msg.playerId, msg.move);
     } else if (msg.type === 'prepare') {
@@ -1106,6 +1225,8 @@
     mode: 'shared', started: 0, ended: 0, failed: 0, callouts: 0,
     lastError: '', lastSrc: '', unlockTries: 0,
     praiseAt: 0, praises: 0,
+    mu: { pref: { on: true, volume: MUSIC_VOLUME }, job: null, buffer: null, src: null, gain: null, level: 0, ducked: false, renderMs: 0, failed: false, error: '' },
+    musicInfo: null,
     lat: [], latency: LATENCY_START_MS, armedInTime: 0, fallbacks: 0,
     warm: { total: 0, ok: 0, failed: 0, ms: 0 }, warmStart: 0,
     runBase: { callouts: 0, started: 0, failed: 0 }
@@ -1365,6 +1486,136 @@
       W.decoding++;
       waDecode(W.queue.shift());
     }
+  }
+
+  // ---------------------------------------------------------------- background music (wiring)
+  // Only with Web Audio: one looping buffer source through its own gain node. The voice path is not
+  // touched. Quiet under Pip, a third of that while a voice is scheduled or talking.
+  function musicWanted() {
+    var M = audio.mu;
+    return M.pref.on && app.musicRun !== false && !M.failed && !!audio.wa.ctx;
+  }
+
+  function musicInfo() {
+    var M = audio.mu;
+    return { on: M.pref.on && app.musicRun !== false, volume: M.pref.volume, ready: !!M.buffer, playing: !!M.src, renderMs: Math.round(M.renderMs), error: M.error };
+  }
+
+  function musicSavePref() {
+    try { window.localStorage.setItem('runplay.music', JSON.stringify(audio.mu.pref)); } catch (e) { /* no storage: this page only */ }
+  }
+
+  function musicLoadPref() {
+    try {
+      var raw = window.localStorage.getItem('runplay.music');
+      var p = raw ? JSON.parse(raw) : null;
+      if (p && typeof p === 'object') {
+        if (typeof p.on === 'boolean') { audio.mu.pref.on = p.on; }
+        if (typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1) { audio.mu.pref.volume = p.volume; }
+      }
+    } catch (e) { /* defaults */ }
+  }
+
+  function musicTalking() {
+    if (audio.wa.sources.length) { return true; }
+    for (var n = 0; n < audio.slots.length; n++) {
+      var s = audio.slots[n];
+      if (s.clip && s.clip.kind === 'say' && (s.state === 'called' || s.state === 'playing')) { return true; }
+    }
+    return false;
+  }
+
+  function musicSetGain(level, tau) {
+    var M = audio.mu, ctx = audio.wa.ctx;
+    if (!M.gain || !ctx) { return; }
+    M.level = level;
+    var p = M.gain.gain;
+    try {
+      if (typeof p.setTargetAtTime === 'function') {
+        if (typeof p.cancelScheduledValues === 'function') { p.cancelScheduledValues(ctx.currentTime); }
+        p.setTargetAtTime(level, ctx.currentTime, tau);
+      } else { p.value = level; }
+    } catch (e) { try { p.value = level; } catch (e2) { /* ignore */ } }
+  }
+
+  function musicStart() {
+    var M = audio.mu, ctx = audio.wa.ctx;
+    try {
+      var g = ctx.createGain();
+      g.gain.value = 0;
+      g.connect(ctx.destination);
+      var src = ctx.createBufferSource();
+      src.buffer = M.buffer;
+      src.loop = true;
+      src.connect(g);
+      src.start(ctx.currentTime);
+      M.src = src; M.gain = g;
+      M.ducked = musicTalking();
+      musicSetGain(musicLevel(M.pref.volume, M.ducked), 0.25);     // fades in over about half a second
+      recNote('music', { action: 'start', volume: M.pref.volume, renderMs: Math.round(M.renderMs) });
+    } catch (e) {
+      M.failed = true; M.error = describeError(e); M.src = null; M.gain = null;
+      recNote('music', { action: 'error', error: M.error });
+    }
+  }
+
+  // Fades out and stops. The rendered loop is kept for the next run.
+  function musicStop(why) {
+    var M = audio.mu, ctx = audio.wa.ctx;
+    if (!M.src) { return; }
+    var src = M.src, g = M.gain;
+    musicSetGain(0, 0.09);
+    M.src = null; M.gain = null;
+    try { src.stop(ctx.currentTime + 0.45); } catch (e) { try { src.stop(); } catch (e2) { /* ignore */ } }
+    setTimeout(function () { try { src.disconnect(); g.disconnect(); } catch (e3) { /* ignore */ } }, 700);
+    recNote('music', { action: 'stop', why: why || '' });
+  }
+
+  // Once per frame while a run is on screen. budgetMs: time this frame may spend rendering the loop.
+  function musicFrame(budgetMs) {
+    var M = audio.mu;
+    if (!musicWanted()) { if (M.src) { musicStop('off'); } return; }
+    if (!M.buffer) {
+      if (!M.job) { M.job = createMusicJob(MUSIC_SR); if (!M.job) { M.failed = true; M.error = 'no typed arrays'; return; } }
+      if (budgetMs > 0 && musicJobStep(M.job, budgetMs, perfNow)) {
+        try {
+          var ctx = audio.wa.ctx;
+          var buf = ctx.createBuffer(1, M.job.data.length, M.job.sr);
+          if (typeof buf.copyToChannel === 'function') { buf.copyToChannel(M.job.data, 0); }
+          else { buf.getChannelData(0).set(M.job.data); }
+          M.buffer = buf;
+          M.renderMs = M.job.ms;
+          recNote('music', { action: 'rendered', ms: Math.round(M.job.ms), steps: M.job.steps, seconds: Math.round(M.job.data.length / M.job.sr * 10) / 10 });
+        } catch (e) {
+          M.failed = true; M.error = describeError(e);
+          recNote('music', { action: 'error', error: M.error });
+        }
+        M.job = null;
+      }
+      return;
+    }
+    if (!M.src) {
+      if (app.state === 'playing' && waRunning() && !audio.paused) { musicStart(); }
+      return;
+    }
+    var talking = musicTalking();
+    if (talking !== M.ducked) {
+      M.ducked = talking;
+      musicSetGain(musicLevel(M.pref.volume, talking), 0.05);     // about 150 ms to get there
+    }
+  }
+
+  // { type: 'music', on, volume } from the Mac or the phone.
+  function onMusicMessage(msg) {
+    var M = audio.mu;
+    if (typeof msg.on === 'boolean') { M.pref.on = msg.on; if (msg.on) { app.musicRun = true; M.failed = false; M.error = ''; } }
+    if (typeof msg.volume === 'number' && msg.volume >= 0 && msg.volume <= 1) { M.pref.volume = msg.volume; }
+    musicSavePref();
+    if (M.src) {
+      if (!musicWanted()) { musicStop('off'); }
+      else { musicSetGain(musicLevel(M.pref.volume, M.ducked), 0.05); }
+    }
+    statusSoon();
   }
 
   // ---------------------------------------------------------------- <audio> element (the fallback path)
@@ -1712,6 +1963,7 @@
       releaseSlot(s, true);
     }
     for (var c = 0; c < audio.plan.length; c++) { audio.plan[c].done = true; }
+    musicStop('run end');
     waStopAll();
     if (audio.wa.pausedByUs) { audio.wa.pausedByUs = false; waResumeCtx(); }
     audio.wa.buffers = {};                       // decoded clips are only kept for their run
@@ -2071,9 +2323,11 @@
     return true;
   }
 
-  function startRun(recipe, record, camera) {
+  function startRun(recipe, record, camera, music) {
     app.prep = null;
     app.camera = camera === true;
+    app.musicRun = music !== false;
+    app.lastMusic = app.musicRun;
     app.lastCamera = app.camera;
     audio.praiseAt = 0;
     stopAudio();
@@ -2148,7 +2402,7 @@
   // ---------------------------------------------------------------- input
   function onEnter() {
     if (app.state === 'idle') {
-      if (app.recipe) { startRun(app.recipe, app.lastRecord, app.lastCamera); }
+      if (app.recipe) { startRun(app.recipe, app.lastRecord, app.lastCamera, app.lastMusic); }
       else { startDemo(); }
     } else if (app.state === 'results') {
       goIdle();
@@ -2244,7 +2498,7 @@
       } else {
         app.readyMs += dt;
       }
-      try { planAudio(); } catch (ePlan) { noteError(ePlan); }
+      try { planAudio(); musicFrame(app.loading ? 6 : 3); } catch (ePlan) { noteError(ePlan); }
       var step = app.readyMs < 0 ? 0 : Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
         app.tMs = 0;
@@ -2275,7 +2529,7 @@
         app.saidIndex = latest;                  // the banner goes up now; the voice is handled by planAudio()
         recNote('callout', { i: latest, t: evs[latest].t, tMs: Math.round(app.tMs * 10) / 10, clips: (evs[latest].say || []).length });
       }
-      try { planAudio(); } catch (e) { noteError(e); }
+      try { planAudio(); musicFrame(isQuietMoment(app.recipe, app.tMs) ? 3 : 0); } catch (e) { noteError(e); }
       if (app.tMs >= app.recipe.durationMs) {
         app.tMs = app.recipe.durationMs;
         finishRun('finished');
@@ -2387,6 +2641,7 @@
         recNote('error', { where: 'promise', message: describeError(ev && ev.reason) });
       }, false);
     } catch (eListen) { /* ignore */ }
+    musicLoadPref();
     connectEvents();
     sendStatus();
     app.lastNow = Date.now();

@@ -88,6 +88,10 @@ function FakeCtx() {
     self.currentTime += STEP / 1000;
     self.sources.slice().forEach(function (s) {
       if (s.over || s.when === null) { return; }
+      if (s.loop) {                             // a looping source only ends when stopped
+        if (s.stopAt !== null && self.currentTime >= s.stopAt - 1e-9) { s.over = true; walog.push({ type: 'ended', url: s.buffer.url, wall: now }); }
+        return;
+      }
       if (!s.heard && self.currentTime >= s.when - 1e-9) { s.heard = true; walog.push({ type: 'heard', url: s.buffer.url, wall: now + self.outputLatency * 1000 }); }
       var end = s.when + s.buffer.duration;
       if (s.stopAt !== null && s.stopAt < end) { end = s.stopAt; }
@@ -112,6 +116,22 @@ FakeCtx.prototype.decodeAudioData = function (buf, ok, err) {
       ok(b); resolve(b);                       // both forms answer, like a modern browser
     }, decodeMs);
   });
+};
+var gains = [];                 // every gain node: { log: [{ at, v, tau }] }
+FakeCtx.prototype.createGain = function () {
+  var ctx = this;
+  var node = { log: [], connect: function () {}, disconnect: function () { node.gone = true; }, gain: {
+    value: 1,
+    cancelScheduledValues: function () {},
+    setTargetAtTime: function (v, at, tau) { node.log.push({ v: v, at: at, tau: tau, wall: now }); node.gain.value = v; }
+  } };
+  node.ctx = ctx;
+  gains.push(node);
+  return node;
+};
+FakeCtx.prototype.createBuffer = function (ch, len, sr) {
+  var data = new Float32Array(len);
+  return { music: true, url: 'music', duration: len / sr, length: len, sampleRate: sr, getChannelData: function () { return data; }, copyToChannel: function (d) { data.set(d); } };
 };
 FakeCtx.prototype.createBufferSource = function () {
   var ctx = this;
@@ -539,8 +559,11 @@ async function toIdle() {
   assert.strictEqual(panelDraws, panelTotal, 'quick warm-ups never showed the loading panel');
   ok('quality message: saved through the renderer, reload only on change, failures ignored');
 
+  assert.strictEqual(gains.length, 0, 'element path (no AudioContext): no music at all');
+  assert.strictEqual(lastStatus().audio.music.playing, false);
   // =================================================================== Web Audio path
   global.window.AudioContext = FakeCtx;
+  msg({ type: 'music', on: false });            // the voice tests below run without music; it has its own section
   var A = G._audio;
   policy = 'allow'; latencyMs = 500; loadMs = 150;
 
@@ -886,6 +909,98 @@ async function toIdle() {
   assert.deepStrictEqual(lastStatus().scores.map(function (x) { return x.cheers; }), [2, 2], 'results status carries the real moves');
   assert.strictEqual(app.errorCount, 1);
   ok('cheer: celebration on that runner, one praise at a quiet moment, never over a call-out, logged and counted');
+
+  // =================================================================== background music
+  await toIdle();
+  function musicSrcs() { return ctxs[0].sources.filter(function (x) { return x.buffer && x.buffer.music; }); }
+  assert.strictEqual(musicSrcs().length, 0, 'no music was ever started while it was switched off');
+  assert.strictEqual(lastStatus().audio.music.on, false);
+  msg({ type: 'music', on: true });
+  await advance(60);
+  assert.deepStrictEqual([lastStatus().audio.music.on, lastStatus().audio.music.volume, lastStatus().audio.music.playing], [true, 0.5, false]);
+  assert.strictEqual(musicSrcs().length, 0, 'no music on the home screen');
+  msg(prepMsg); await advance(300);
+  assert.strictEqual(musicSrcs().length, 0, 'no music on the prepare screen');
+  uploads.length = 0; walog.length = 0;
+  var worstStep = 0;
+  msg({ type: 'run', recipe: recipe2(), record: true });          // music flag missing = on
+  await until(function () { return app.state === 'ready' && app.readyMs >= 3500; }, 20000);
+  assert.strictEqual(musicSrcs().length, 0, 'not during the countdown');
+  await until(function () { return app.state === 'playing'; }, 20000);
+  await advance(100);
+  assert.strictEqual(lastStatus().audio.music.ready, true, 'the loop was rendered behind the loading bar / countdown');
+  var ms1 = musicSrcs();
+  assert.strictEqual(ms1.length, 1, 'starts right after GO');
+  assert.ok(ms1[0].loop === true && ms1[0].buffer.sampleRate === 22050 && Math.abs(ms1[0].buffer.duration - 29.54) < 0.01);
+  var mg = last(gains);
+  assert.deepStrictEqual([mg.log[0].v, mg.log[0].tau], [0.125, 0.25], 'fades in to the quiet level');
+  assert.ok(ms1[0].buffer.getChannelData(0).some(function (v) { return Math.abs(v) > 0.2; }), 'the buffer carries the rendered loop');
+  // ducks while Pip talks (call-out 1: scheduled at 3800, heard 4000..5800), back up afterwards
+  await until(function () { return app.tMs >= 3900; });
+  assert.ok(Math.abs(mg.gain.value - 0.125 / 3) < 1e-9, 'ducked to a third as soon as the call-out is scheduled');
+  assert.strictEqual(last(mg.log).tau, 0.05, 'about 150 ms fade');
+  await until(function () { return app.tMs >= 5000; });
+  assert.ok(Math.abs(mg.gain.value - 0.125 / 3) < 1e-9, 'stays down while the voice talks');
+  await until(function () { return app.tMs >= 6000; });
+  assert.strictEqual(mg.gain.value, 0.125, 'back up when the voice has finished');
+  // volume and off / on from the Mac, mid-run
+  msg({ type: 'music', volume: 1 }); await advance(40);
+  assert.strictEqual(mg.gain.value, 0.25);
+  msg({ type: 'music', volume: 7 }); msg({ type: 'music', volume: 'loud' }); await advance(40);
+  assert.strictEqual(mg.gain.value, 0.25, 'junk volume ignored');
+  msg({ type: 'music', on: false }); await advance(600);
+  assert.ok(ms1[0].over, 'switched off mid-run: faded out and stopped');
+  assert.strictEqual(mg.gain.value, 0);
+  assert.strictEqual(lastStatus().audio.music.on, false);
+  msg({ type: 'music', on: true, volume: 0.5 }); await advance(100);
+  assert.strictEqual(musicSrcs().filter(function (x) { return !x.over; }).length, 1, 'switched on again mid-run');
+  mg = last(gains);
+  // pause freezes it with the context; nothing new is created
+  msg({ type: 'control', action: 'pause' }); await advance(500);
+  assert.strictEqual(ctxs[0].state, 'suspended');
+  assert.strictEqual(musicSrcs().filter(function (x) { return !x.over; }).length, 1);
+  msg({ type: 'control', action: 'resume' }); await advance(100);
+  assert.strictEqual(musicSrcs().length, 2, 'resume does not start a second copy');
+  // voice timing is untouched by the music
+  await until(function () { return app.tMs >= 16000; });
+  var heardThree = walog.filter(function (e) { return e.type === 'heard' && word(e.url) === 'three'; });
+  assert.strictEqual(heardThree.length, 1);
+  // stop: fades out, and the log has the music events
+  key(10009); await advance(600);
+  assert.strictEqual(app.state, 'results');
+  assert.ok(musicSrcs().every(function (x) { return x.over; }), 'stopped with the run');
+  await advance(800);
+  saved = JSON.parse(uploads[0].body);
+  var co3 = saved.events.filter(function (e) { return e.type === 'callout' && e.i === 2; })[0];
+  var st3 = saved.events.filter(function (e) { return e.type === 'clipStart' && e.k === 'callout' && e.i === 2; })[0];
+  assert.ok(Math.abs(st3.heardAt - (co3.at - (co3.tMs - co3.t))) <= 30, 'call-out still lands on its moment with music playing');
+  var mus = saved.events.filter(function (e) { return e.type === 'music'; }).map(function (e) { return e.action; });
+  assert.deepStrictEqual(mus, ['rendered', 'start', 'stop', 'start', 'stop']);
+  var rend = saved.events.filter(function (e) { return e.type === 'music' && e.action === 'rendered'; })[0];
+  assert.ok(rend.seconds === 29.5 && rend.steps >= 1 && rend.ms >= 0, JSON.stringify(rend));
+  // the next run reuses the rendered loop; run.music false keeps this one silent
+  var bufBefore = musicSrcs()[0].buffer;
+  await toIdle();
+  msg({ type: 'run', recipe: recipe(), music: false });
+  await until(function () { return app.state === 'playing' && app.tMs >= 1000; }, 20000);
+  assert.strictEqual(musicSrcs().filter(function (x) { return !x.over; }).length, 0, 'run.music false: no music');
+  assert.strictEqual(lastStatus().audio.music.on, false);
+  r2 = recipe();
+  msg({ type: 'run', recipe: r2 });
+  await until(function () { return app.state === 'playing' && app.tMs >= 500; }, 20000);
+  var again = musicSrcs().filter(function (x) { return !x.over; });
+  assert.strictEqual(again.length, 1);
+  assert.strictEqual(again[0].buffer, bufBefore, 'the loop is rendered once and reused');
+  // the browser suspends the context: no element-path music, nothing breaks
+  await toIdle();
+  assert.strictEqual(app.errorCount, 1);
+  ok('music: starts after GO, ducks under the voice, follows pause / stop / the off switch, rendered once');
+
+  // no Web Audio at all: no music, no errors
+  (function () {
+    var info = lastStatus().audio.music;
+    assert.strictEqual(info.error, '');
+  })();
 
   console.log('\nwiring test passed');
   process.exit(0);

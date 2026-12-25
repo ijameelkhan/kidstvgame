@@ -525,7 +525,7 @@ test('audioReport and status extras', function () {
     unlocked: true, started: 4, ended: 3, failed: 1, lastError: 'NotSupportedError: x',
     lastSrc: new Array(61).join('a'), warm: { total: 9, ok: 8, failed: 1, ms: 4321 },
     build: G.AUDIO_BUILD, mode: 'shared', callouts: 5, unlockTries: 2,
-    latency: 60, armedInTime: 0, fallbacks: 0, path: 'element', ctxState: 'none'
+    latency: 60, armedInTime: 0, fallbacks: 0, path: 'element', ctxState: 'none', music: null
   });
   assert.strictEqual(G.audioReport({ path: 'webaudio', ctxState: 'running' }, 0, false).path, 'webaudio');
   assert.strictEqual(G.audioReport({ path: 'webaudio', ctxState: 'running' }, 0, false).ctxState, 'running');
@@ -665,6 +665,52 @@ test('baby rider: rolls along with everybody, never scored, judged, cheered or s
   // avatar alone (old recipe without the rider flag) is enough
   delete r.players[1].rider; r.players[1].mode = 'play';
   assert.deepStrictEqual(G.buildStatus('playing', r, 0, G.createState(r)).scores.map(function (x) { return x.id; }), ['a']);
+});
+
+test('music: a 16-bar loop at 130 bpm, rendered in slices, identical however it is sliced', function () {
+  var plan = G.musicPlan();
+  assert.strictEqual(plan.sr, 22050);
+  assert.strictEqual(plan.bars, 16);
+  assert.strictEqual(plan.length, Math.round(16 * 4 * 60 / 130 * 22050), '16 bars of 4 beats at 130 bpm');
+  var kinds = {};
+  plan.notes.forEach(function (n) { kinds[n.kind] = (kinds[n.kind] || 0) + 1; assert.ok(n.at >= 0 && n.at < plan.length && n.len > 0 && n.amp > 0 && n.amp < 0.5); });
+  assert.deepStrictEqual([kinds.bass, kinds.kick, kinds.snap, kinds.shake], [128, 32, 32, 64]);
+  assert.ok(kinds.lead >= 60 && kinds.lead <= 80, 'lead notes: ' + kinds.lead);
+  var leadA = plan.notes.filter(function (n) { return n.kind === 'lead' && n.at < plan.length / 2; }).map(function (n) { return Math.round(n.hz); });
+  var leadB = plan.notes.filter(function (n) { return n.kind === 'lead' && n.at >= plan.length / 2; }).map(function (n) { return Math.round(n.hz); });
+  assert.notDeepStrictEqual(leadA, leadB, 'the second half is a variation');
+  // every pitch is in C major
+  plan.notes.forEach(function (n) {
+    if (!n.hz) { return; }
+    var pc = ((Math.round(69 + 12 * Math.log(n.hz / 440) / Math.LN2) % 12) + 12) % 12;
+    assert.ok([0, 2, 4, 5, 7, 9, 11].indexOf(pc) !== -1, 'pitch class ' + pc);
+  });
+  var whole = G.createMusicJob();
+  assert.strictEqual(G.musicJobStep(whole, 1e9, null), true);
+  // sliced: a fake clock that makes every slice stop after four notes
+  var sliced = G.createMusicJob(), tick = 0, steps = 0;
+  while (!G.musicJobStep(sliced, 1, function () { return tick++; })) { steps++; assert.ok(steps < 1000); }
+  assert.ok(steps > 50, 'rendered in many small slices: ' + steps);
+  var peak = 0, energy = 0, same = true;
+  for (var i = 0; i < whole.data.length; i++) {
+    var v = whole.data[i];
+    if (v !== sliced.data[i]) { same = false; }
+    if (Math.abs(v) > peak) { peak = Math.abs(v); }
+    energy += v * v;
+  }
+  assert.ok(same, 'slicing does not change the sound');
+  assert.ok(peak > 0.3 && peak < 0.95, 'never clips: peak ' + peak);
+  assert.ok(Math.sqrt(energy / whole.data.length) > 0.03, 'not silent');
+  // the loop point: a note that starts near the end wraps round to the start, so there is no click of cut-off tails
+  assert.ok(Math.abs(whole.data[whole.data.length - 1] - whole.data[0]) < 0.2, 'no jump at the loop point');
+  assert.strictEqual(G.musicJobStep(whole, 5, null), true, 'stepping a finished job is harmless');
+  assert.strictEqual(G.musicJobStep(null, 5, null), true);
+  // levels: quiet under the voice, a third while a voice talks
+  assert.strictEqual(G.musicLevel(0.5, false), 0.125);
+  assert.ok(Math.abs(G.musicLevel(0.5, true) - 0.125 / 3) < 1e-9);
+  assert.strictEqual(G.musicLevel(0, false), 0);
+  assert.strictEqual(G.musicLevel(7, false), 0.25);
+  assert.strictEqual(G.musicLevel(undefined, false), 0.125);
 });
 
 // ---------------------------------------------------------------- run log recorder

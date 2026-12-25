@@ -91,6 +91,16 @@ Script load order in `parent/index.html`: `/shared/content.js`, `/shared/recipe.
   a question, and never lists her in `funnyOops`. On the TV a rider (rider flag or avatar `baby`) moves with
   `target: 'all'` call-outs, is never scored, judged, cheered or shown an oops, loses no hearts, is left out of
   `status.scores` and the results cards, and her score chip reads "rides along".
+- Background music (build g11, Web Audio only): an original 16-bar loop (C major, 130 bpm) generated in `tv/game.js`,
+  rendered once into a mono 22.05 kHz buffer in small time slices behind the loading bar / countdown, then played as one
+  looping source through its own gain node. Starts after GO, fades out at results / stop / replace, freezes with pause.
+  Gain 0.125 at the default volume 0.5 (about 18 dB under the voice), a third of that while a voice clip is scheduled
+  or talking. None on the home or prepare screens, none in the `<audio>` fallback.
+  `run` may carry `"music": false` (missing = on) for that run.
+  Mac/phone → tv: `{ "type": "music", "on": true|false, "volume": 0..1 }` (either field optional) — applies at once,
+  mid-run too, and is remembered on the TV (localStorage `runplay.music`).
+  `status.audio.music = { on, volume, ready, playing, renderMs, error }`; run log: `music {action:'rendered', ms, steps, seconds}`,
+  `music {action:'start'|'stop'|'error'}`.
 - Mac → tv: `{ "type": "quality", "scale": 0.75, "desync": false }` — picture quality for a slow TV. The TV calls
   `RunPlayRender.setQuality({ scale, desync, save: true })`; if that returns true (the saved setting changed) the page
   reloads to apply it. A renderer without `setQuality`, or one that throws, leaves the page untouched.
