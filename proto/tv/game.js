@@ -19,6 +19,8 @@
   var READY_STEP_MS = 1000;
   var RESULTS_MS = 20000;
   var MAX_DT_MS = 100;
+  var WARM_CAP_MS = 12000;     // longest the Ready screen waits for voice clips
+  var WARM_PARALLEL = 4;
   var PURPLE = '#6C4DF6';
 
   var WRONG_MOVE = { jump: 'duck', duck: 'jump', left: 'right', right: 'left' };
@@ -341,6 +343,21 @@
       '&text=' + encodeURIComponent(String(s.text || '').slice(0, 200));
   }
 
+  // Every distinct clip URL of a recipe, in the order the clips are first spoken.
+  function sayUrls(recipe) {
+    var urls = [];
+    var seen = {};
+    var evs = recipeEvents(recipe);
+    for (var i = 0; i < evs.length; i++) {
+      var say = evs[i].say || [];
+      for (var j = 0; j < say.length; j++) {
+        var u = sayUrl(say[j]);
+        if (!seen[u]) { seen[u] = true; urls.push(u); }
+      }
+    }
+    return urls;
+  }
+
   function isValidRecipe(r) {
     return !!r && typeof r === 'object' && r.events instanceof Array &&
       r.players instanceof Array && r.players.length > 0 && r.durationMs > 0;
@@ -358,6 +375,7 @@
     doorXs: doorXs,
     scrollSpeed: scrollSpeed,
     sayUrl: sayUrl,
+    sayUrls: sayUrls,
     isValidRecipe: isValidRecipe
   };
 
@@ -372,6 +390,8 @@
     score: null,
     tMs: 0,                   // accumulated un-paused run time
     readyMs: 0,
+    warming: false,
+    warmMs: 0,
     resultsMs: 0,
     statusMs: 0,
     saidIndex: -1,
@@ -496,7 +516,7 @@
   // (some TV browsers only allow elements that were started inside a key press).
   var audio = {
     el: null, unlocked: false, queue: [], idx: 0, seq: 0,
-    active: false, paused: false, timer: null, preload: [], preloadToken: 0
+    active: false, paused: false, timer: null, preloadToken: 0, warmTimer: null
   };
 
   function silentClipUrl() {
@@ -614,42 +634,56 @@
     } catch (e) { /* sound stays off; the game still runs */ }
   }
 
-  // Warm the server + HTTP cache for every clip, a few at a time, in play order.
-  function preloadAudio(recipe) {
+  // Warm the server cache and the browser cache for every clip before the countdown:
+  // plain XHR GETs, 4 at a time, in play order. The countdown waits for app.warming to
+  // clear; a failed or slow clip never holds it beyond WARM_CAP_MS.
+  function finishWarm(token) {
+    if (token !== audio.preloadToken) { return; }
+    if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
+    app.warming = false;
+  }
+
+  function cancelWarm() {
     audio.preloadToken++;
+    if (audio.warmTimer) { clearTimeout(audio.warmTimer); audio.warmTimer = null; }
+    app.warming = false;
+  }
+
+  function warmAudio(recipe) {
+    cancelWarm();
     var token = audio.preloadToken;
-    audio.preload = [];
-    if (typeof Audio === 'undefined') { return; }
-    var urls = [];
-    var seen = {};
-    var evs = recipeEvents(recipe);
-    for (var i = 0; i < evs.length; i++) {
-      var say = evs[i].say || [];
-      for (var j = 0; j < say.length; j++) {
-        var u = sayUrl(say[j]);
-        if (!seen[u]) { seen[u] = true; urls.push(u); }
-      }
-    }
+    var urls = sayUrls(recipe);
+    if (!urls.length || typeof XMLHttpRequest === 'undefined') { return; }
+    app.warming = true;
+    app.warmMs = 0;
     var next = 0;
+    var left = urls.length;
     function pump() {
       if (token !== audio.preloadToken || next >= urls.length) { return; }
       var url = urls[next++];
       var done = false;
-      function finish() { if (!done) { done = true; setTimeout(pump, 0); } }
+      function finish() {
+        if (done) { return; }
+        done = true;
+        left--;
+        if (left <= 0) { finishWarm(token); }
+        else { setTimeout(pump, 0); }
+      }
       try {
-        var a = new Audio(url);
-        a.preload = 'auto';
-        a.oncanplaythrough = finish;
-        a.onerror = finish;
-        audio.preload.push(a);
-        try { a.load(); } catch (e1) { /* ignore */ }
-      } catch (e) { /* ignore */ }
-      setTimeout(finish, 4000);                  // slow clip: move on anyway
+        var x = new XMLHttpRequest();
+        x.open('GET', url, true);
+        x.onload = finish;
+        x.onerror = finish;
+        x.onabort = finish;
+        x.ontimeout = finish;
+        x.onreadystatechange = function () { if (x.readyState === 4) { finish(); } };
+        x.send(null);
+      } catch (e) { finish(); }
     }
-    for (var k = 0; k < 3; k++) { pump(); }
+    audio.warmTimer = setTimeout(function () { finishWarm(token); }, WARM_CAP_MS);
+    for (var k = 0; k < WARM_PARALLEL; k++) { pump(); }
   }
 
-  // ---------------------------------------------------------------- run control
   function startRun(recipe) {
     stopAudio();
     app.recipe = recipe;
@@ -657,7 +691,7 @@
     app.tMs = 0;
     app.readyMs = 0;
     app.saidIndex = -1;
-    preloadAudio(recipe);
+    warmAudio(recipe);
     setState('ready');
   }
 
@@ -693,6 +727,7 @@
   }
 
   function goIdle() {
+    cancelWarm();
     stopAudio();
     setState('idle');
   }
@@ -743,7 +778,13 @@
     if (dt > MAX_DT_MS) { dt = MAX_DT_MS; }
 
     if (app.state === 'ready') {
-      app.readyMs += dt;
+      if (app.warming) {
+        // clips still loading: hold on "3" and keep the countdown clock at zero
+        app.warmMs += dt;
+        if (app.warmMs >= WARM_CAP_MS) { cancelWarm(); }
+      } else {
+        app.readyMs += dt;
+      }
       var step = Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
         app.tMs = 0;

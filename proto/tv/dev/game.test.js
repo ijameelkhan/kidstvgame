@@ -392,6 +392,22 @@ test('say url is encoded and capped at 200 characters', function () {
   assert.strictEqual(decodeURIComponent(G.sayUrl({ lang: 'en', text: long }).split('text=')[1]).length, 200);
 });
 
+test('sayUrls: every distinct clip once, in play order', function () {
+  var r = fixture();
+  var urls = G.sayUrls(r);
+  assert.strictEqual(urls[0], G.sayUrl(r.events[0].say[0]));
+  assert.strictEqual(urls[1], G.sayUrl(r.events[0].say[1]));
+  assert.strictEqual(urls[2], G.sayUrl(r.events[1].say[0]));
+  assert.strictEqual(urls.length, 12);
+  r.events[7].say = r.events[0].say.slice();               // repeated phrases are requested once
+  var again = G.sayUrls(r);
+  assert.strictEqual(again.length, 10);
+  var seen = {};
+  again.forEach(function (u) { assert.ok(!seen[u], 'duplicate ' + u); seen[u] = true; });
+  assert.deepStrictEqual(G.sayUrls(null), []);
+  assert.deepStrictEqual(G.sayUrls({ events: [{ t: 1, hitT: 2 }] }), []);
+});
+
 test('recipe validation rejects junk', function () {
   assert.strictEqual(G.isValidRecipe(fixture()), true);
   assert.strictEqual(G.isValidRecipe(null), false);
