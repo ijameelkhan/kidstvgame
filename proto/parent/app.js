@@ -155,7 +155,7 @@
   var MOVES = [{ id: 'jump', label: 'Jump' }, { id: 'duck', label: 'Duck' }, { id: 'dodge', label: 'Dodge' }];
   var ENV_ICONS = { school: '\uD83C\uDFEB', playground: '\uD83C\uDF33', house: '\uD83C\uDFE0',
     space: '\uD83D\uDE80', jungle: '\uD83E\uDD96', sea: '\uD83D\uDC20', candy: '\uD83C\uDF6D',
-    castle: '\uD83C\uDFF0', snow: '\u26C4', pirate: '\uD83C\uDFF4\u200D\u2620\uFE0F' };
+    castle: '\uD83C\uDFF0', snow: '\u26C4', pirate: '\uD83C\uDFF4\u200D\u2620\uFE0F', spooky: '\uD83D\uDC7B' };
   var KEY_FAMILY = 'runplay.family';
   var KEY_SETTINGS = 'runplay.lastSettings';
   var ICONS = {

@@ -212,19 +212,31 @@ var RunPlayRecipe = (function () {
       } };
     });
   }
-  function optionsFor(rng, lesson, level, lang) {
+  /* The words of one place (C.PLACE_WORDS, by environment id). A place with no usable set of its own
+     falls back to the first environment's words, then to the animals, so a question can always be built. */
+  function placeWords(env) {
+    var sets = C.PLACE_WORDS || {};
+    var has = Object.prototype.hasOwnProperty;
+    if (has.call(sets, env) && sets[env] && sets[env].length >= 3) { return sets[env]; }
+    var first = C.ENVS[0].id;
+    if (has.call(sets, first) && sets[first] && sets[first].length >= 3) { return sets[first]; }
+    return C.ANIMALS;
+  }
+  function optionsFor(rng, lesson, level, lang, env) {
     if (lesson === 'numbers') { return numberOptions(rng, level); }
     if (lesson === 'letters') { return letterOptions(level); }
     if (lesson === 'animals') { return emojiOptions(C.ANIMALS, lang); }
     if (lesson === 'fruits') { return emojiOptions(C.FRUITS, lang); }
+    if (lesson === 'vehicles') { return emojiOptions(C.VEHICLES, lang); }
+    if (lesson === 'places') { return emojiOptions(placeWords(env), lang); }
     if (lesson === 'shapes') { return shapeOptions(rng); }
     return colorOptions();
   }
 
-  function buildQuestion(rng, player, lesson, lang, lastAnswer) {
+  function buildQuestion(rng, player, lesson, lang, lastAnswer, env) {
     var level = levelOf(player);
     var nDoors = level === 1 ? 2 : 3;
-    var pool = shuffle(rng, optionsFor(rng, lesson, level, lang));
+    var pool = shuffle(rng, optionsFor(rng, lesson, level, lang, env));
     var memo = player.id + ':' + lesson;
     var ai = 0;
     if (pool.length > nDoors && pool[0].key === lastAnswer[memo]) { ai = 1; }  // do not ask the same thing twice in a row
@@ -322,7 +334,7 @@ var RunPlayRecipe = (function () {
       if (who && order.length && rng() < QUESTION_SHARE) {
         var lesson = order[lessonPos[who.id] % order.length];
         lessonPos[who.id]++;
-        var q = buildQuestion(rng, who, lesson, lang, lastAnswer);
+        var q = buildQuestion(rng, who, lesson, lang, lastAnswer, envDef.id);
         ev.type = 'question';
         ev.banner = { top: topFor(lang), main: q.main, sub: q.sub };
         ev.say = q.say;

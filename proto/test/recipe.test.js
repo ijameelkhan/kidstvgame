@@ -23,7 +23,8 @@ var LEAD = { 1: 5500, 2: 4500, 3: 3800 };
 var SEEDS = [];
 for (var s = 1; s <= 22; s++) { SEEDS.push(s * 7919 + 3); }
 SEEDS.push(0, 12345, 2147483647);
-var LESSON_IDS = ['numbers', 'letters', 'animals', 'shapes', 'colors', 'fruits'];
+var LESSON_IDS = ['numbers', 'letters', 'animals', 'shapes', 'colors', 'fruits', 'vehicles', 'places'];
+var OLD_LESSON_IDS = ['numbers', 'letters', 'animals', 'shapes', 'colors', 'fruits'];   // before vehicles / places existed
 var SHAPES = ['circle', 'square', 'triangle', 'star', 'heart', 'diamond'];
 var ENGLISH_WORDS = /\b(JUMP|DUCK|LEFT|RIGHT|EVERYBODY|GO|FIND|THE|NUMBER|LETTER|DOOR|APPLES?|ORANGES?|LEMONS?|STRAWBERR(Y|IES)|SAYS)\b/;
 
@@ -108,7 +109,7 @@ function doorKey(d) {
 
 var tally = { events: 0, all: 0, questions: 0, lessonEvents: 0, lessonQuestions: 0,
               trickEligible: { 1: 0, 2: 0, 3: 0 }, tricks: { 1: 0, 2: 0, 3: 0 },
-              funnyTargeted: 0, funnyTargetedOops: 0, countDoors: 0, numeralQs: 0, moves: {} };
+              funnyTargeted: 0, funnyTargetedOops: 0, countDoors: 0, numeralQs: 0, moves: {}, byLesson: {} };
 
 function checkRecipe(tag, settings, r) {
   var players = settings.players;
@@ -179,7 +180,7 @@ function checkRecipe(tag, settings, r) {
       ok(ev.move === undefined, et + ' question has no move');
       if (target) {
         ok(target.lessons.indexOf(ev.lesson) !== -1, et + ' lesson ' + ev.lesson + ' not chosen by ' + target.name);
-        checkDoors(et, ev, target, lang);
+        checkDoors(et, ev, target, lang, r.env);
       }
     }
     if (everyoneHasLessons) { tally.lessonEvents++; if (ev.type === 'question') { tally.lessonQuestions++; } }
@@ -255,7 +256,7 @@ function checkRecipe(tag, settings, r) {
   });
 }
 
-function checkDoors(et, ev, target, lang) {
+function checkDoors(et, ev, target, lang, env) {
   var want = target.level === 1 ? 2 : 3;
   ok(LESSON_IDS.indexOf(ev.lesson) !== -1, et + ' lesson id');
   ok(Array.isArray(ev.doors) && ev.doors.length === want, et + ' door count ' + (ev.doors && ev.doors.length) + ' want ' + want);
@@ -280,8 +281,10 @@ function checkDoors(et, ev, target, lang) {
       }
     } else if (ev.lesson === 'letters') {
       ok(d.kind === 'text' && /^[A-Z]$/.test(d.text) && d.text <= maxL, et + ' letter ' + d.text + ' max ' + maxL);
-    } else if (ev.lesson === 'animals' || ev.lesson === 'fruits') {
-      var list = ev.lesson === 'animals' ? Content.ANIMALS : Content.FRUITS;
+    } else if (ev.lesson === 'animals' || ev.lesson === 'fruits' || ev.lesson === 'vehicles' || ev.lesson === 'places') {
+      var list = ev.lesson === 'animals' ? Content.ANIMALS : (ev.lesson === 'fruits' ? Content.FRUITS :
+                 (ev.lesson === 'vehicles' ? Content.VEHICLES : Content.PLACE_WORDS[env]));   // places: only this place's words
+      tally.byLesson[ev.lesson] = (tally.byLesson[ev.lesson] || 0) + 1;
       var item = list.filter(function (x) { return x.emoji === d.emoji; })[0];
       ok(d.kind === 'emoji' && !!item, et + ' emoji door');
       if (item) {
@@ -305,7 +308,7 @@ function checkDoors(et, ev, target, lang) {
 ok(deepEq(Content.LESSONS.map(function (l) { return l.id; }), LESSON_IDS), 'LESSONS ids');
 Content.LESSONS.forEach(function (l) { ok(l.title.en && l.title.es && l.icon, 'lesson ' + l.id + ' fields'); });
 ok(deepEq(Content.ENVS.map(function (e) { return e.id; }),
-          ['school', 'playground', 'house', 'space', 'jungle', 'sea', 'candy', 'castle', 'snow', 'pirate']), 'ENVS ids');
+          ['school', 'playground', 'house', 'space', 'jungle', 'sea', 'candy', 'castle', 'snow', 'pirate', 'spooky']), 'ENVS ids');
 Content.ENVS.forEach(function (e) { ok(e.title.en && e.title.es, 'env ' + e.id + ' titles'); });
 ok(deepEq(Content.LEVELS.map(function (l) { return l.id; }), [1, 2, 3]) && Content.LEVELS[0].title.es === 'Fácil', 'LEVELS');
 ok(deepEq(Content.LANGS, [{ id: 'en', title: 'English' }, { id: 'es', title: 'Español' }, { id: 'both', title: 'Both' }]), 'LANGS');
@@ -314,6 +317,36 @@ ok(deepEq(Content.LANGS, [{ id: 'en', title: 'English' }, { id: 'es', title: 'Es
   Content[k].forEach(function (it) { ok(it.en && it.es, k + ' ' + it.id + ' names'); });
 });
 Content.ANIMALS.concat(Content.FRUITS).forEach(function (it) { ok(!!it.emoji, it.id + ' emoji'); });
+
+// ---------- word lists: animals, fruits, vehicles and the words of each place ----------
+// One emoji = ONE code point that is an emoji by default: no variation selector, no joined sequence, no flag.
+var ONE_EMOJI = /^\p{Emoji_Presentation}$/u;
+function checkWordList(name, list, min) {
+  ok(Array.isArray(list) && list.length >= min, name + ' has at least ' + min + ' words');
+  if (!Array.isArray(list)) { return; }
+  var ids = {}, emoji = {}, en = {}, es = {};
+  list.forEach(function (it) {
+    var at = name + ' ' + it.id;
+    ok(typeof it.id === 'string' && /^[a-z]+$/.test(it.id) && !ids[it.id], at + ' id is unique');
+    ok(typeof it.emoji === 'string' && ONE_EMOJI.test(it.emoji), at + ' emoji is one plain emoji "' + it.emoji + '"');
+    ok(!emoji[it.emoji], at + ' emoji used twice in the list');
+    ok(typeof it.en === 'string' && /^[A-Za-z]+( [a-z]+)?$/.test(it.en) && !en[it.en], at + ' en "' + it.en + '"');
+    ok(typeof it.es === 'string' && /^[a-záéíóúüñ]+( [a-záéíóúüñ]+)*$/.test(it.es) && !es[it.es], at + ' es "' + it.es + '"');
+    ok(['el', 'la', 'los', 'las'].indexOf(it.art) !== -1, at + ' article');
+    ok(it.en.length <= 12 && it.es.length <= 15, at + ' short enough for a door sign');
+    ids[it.id] = emoji[it.emoji] = en[it.en] = es[it.es] = true;
+  });
+}
+checkWordList('ANIMALS', Content.ANIMALS, 20);
+checkWordList('FRUITS', Content.FRUITS, 14);
+checkWordList('VEHICLES', Content.VEHICLES, 8);
+ok(deepEq(Object.keys(Content.PLACE_WORDS).sort(), Content.ENVS.map(function (e) { return e.id; }).sort()),
+   'PLACE_WORDS has a set for every environment and nothing else');
+Content.ENVS.forEach(function (e) { checkWordList('PLACE_WORDS.' + e.id, Content.PLACE_WORDS[e.id], 6); });
+ok(Content.COLORS.length === Content.COLORS.map(function (c) { return c.color.toLowerCase(); })
+   .filter(function (c, i, a) { return a.indexOf(c) === i; }).length, 'COLORS are all different');
+Content.COLORS.forEach(function (c) { ok(/^#[0-9A-Fa-f]{6}$/.test(c.color) && c.esF, 'color ' + c.id + ' fields'); });
+ok(Content.COUNT_ITEMS.every(function (c) { return Content.FRUITS.some(function (f) { return f.id === c.id; }); }), 'count items are fruits');
 ok(deepEq(Content.SHAPES.map(function (x) { return x.id; }), SHAPES), 'SHAPES are the six drawable shapes');
 ok(Content.MOVES.jump.es.solo === '¡Salta!' && Content.MOVES.duck.es.solo === '¡Agáchate!' &&
    Content.MOVES.left.es.solo === '¡A la izquierda!' && Content.MOVES.right.es.solo === '¡A la derecha!', 'Spanish move words');
@@ -381,6 +414,70 @@ Math.random = realRandom;
   ['Pip dice: ¡todos a saltar!', 'Pip dice: ¡Zayn, salta!', 'Zayn, ¡corre a la puerta con 3 manzanas!',
    'MAIN ¡TODOS A SALTAR!', 'MAIN ZAYN: ¡3 MANZANAS!']
     .forEach(function (text) { ok(seenEs[text], 'expected to see "' + text + '" in Spanish runs'); });
+})();
+
+// ---------- place words and vehicles ----------
+(function () {
+  var seenVehicle = {}, anyVehicle = 0;
+  Content.ENVS.forEach(function (env) {
+    var set = Content.PLACE_WORDS[env.id];
+    var seenWord = {};
+    ['en', 'es', 'both'].forEach(function (lang) {
+      [1, 2, 3].forEach(function (level) {
+        SEEDS.slice(0, 8).forEach(function (seed) {
+          var st = S([P('p1', 'Kid A', { level: level, lessons: ['places'] }), P('p2', 'Kid B', { level: level, lessons: ['vehicles'] })],
+                     { env: env.id, lang: lang, minutes: 3, seed: seed });
+          var r = Recipe.build(st);
+          var tag = '[places ' + env.id + ' ' + lang + ' L' + level + ' #' + seed + ']';
+          ok(deepEq(Recipe.build(JSON.parse(JSON.stringify(st))), r), tag + ' same seed -> same recipe');
+          ok(r.env === env.id, tag + ' env');
+          r.events.forEach(function (ev) {
+            if (ev.type !== 'question') { return; }
+            ok(ev.lesson === (ev.target === 'p1' ? 'places' : 'vehicles'), tag + ' lesson ' + ev.lesson + ' for ' + ev.target);
+            ok(ev.doors.length === (level === 1 ? 2 : 3), tag + ' door count');
+            var list = ev.lesson === 'places' ? set : Content.VEHICLES;
+            ev.doors.forEach(function (d) {
+              var item = list.filter(function (x) { return x.emoji === d.emoji; })[0];
+              ok(d.kind === 'emoji' && !!item, tag + ' door ' + d.emoji + ' is not a word of ' + (ev.lesson === 'places' ? env.id : 'vehicles'));
+              if (!item) { return; }
+              ok(d.label === (lang === 'es' ? item.es : (lang === 'both' ? item.en + ' \u00B7 ' + item.es : item.en)), tag + ' label ' + d.label);
+            });
+            var ans = list.filter(function (x) { return x.emoji === ev.doors[ev.answer].emoji; })[0];
+            if (!ans) { return; }
+            if (ev.lesson === 'places') { seenWord[ans.id] = true; } else { seenVehicle[ans.id] = true; anyVehicle++; }
+            // the sentence and the banner name the answer, in the run language
+            var said = ev.say[0].text, main = ev.banner.main;
+            if (lang === 'es') {
+              ok(said.indexOf(ans.es + '!') !== -1 && main.indexOf(ans.es.toUpperCase() + '!') !== -1, tag + ' es wording "' + said + '" / "' + main + '"');
+            } else {
+              ok(said === (ev.target === 'p1' ? 'Kid A' : 'Kid B') + ', run to the ' + ans.en + '!', tag + ' en say "' + said + '"');
+              ok(main.indexOf(ans.en.toUpperCase() + '!') !== -1, tag + ' en main "' + main + '"');
+            }
+            if (lang === 'both') { ok(ev.say[1].text.indexOf(ans.es + '!') !== -1 && ev.banner.sub.indexOf(ans.es.toUpperCase()) !== -1, tag + ' both: Spanish echo'); }
+          });
+        });
+      });
+    });
+    ok(Object.keys(seenWord).length === set.length, 'every ' + env.id + ' word is asked at some point (' + Object.keys(seenWord).length + ' of ' + set.length + ')');
+  });
+  ok(anyVehicle > 0 && Object.keys(seenVehicle).length === Content.VEHICLES.length, 'vehicles questions appear, every vehicle is asked');
+  // an unknown place plays as the first one, with that place's words
+  var odd = Recipe.build(S([P('p1', 'Kid A', { lessons: ['places'] })], { env: 'nowhere', minutes: 3 }));
+  var first = Content.PLACE_WORDS[Content.ENVS[0].id];
+  ok(odd.env === Content.ENVS[0].id && odd.events.some(function (ev) { return ev.type === 'question'; }) &&
+     odd.events.every(function (ev) {
+       return ev.type !== 'question' || ev.doors.every(function (d) { return first.some(function (x) { return x.emoji === d.emoji; }); });
+     }), 'unknown env: place words of the first environment');
+  // old seeds with only the old lessons still give valid recipes, and never a new lesson
+  SEEDS.forEach(function (seed) {
+    Content.ENVS.slice(0, 4).forEach(function (env, k) {
+      var st = S([P('p1', 'Kid A', { level: 1 + (k % 3), lessons: OLD_LESSON_IDS.slice() }), P('p2', 'Kid B', { lessons: ['animals', 'fruits', 'colors'] })],
+                 { env: env.id, seed: seed, lang: ['en', 'es', 'both'][k % 3] });
+      var r = Recipe.build(st);
+      checkRecipe('[old lessons ' + env.id + ' #' + seed + ']', st, r);
+      ok(r.events.every(function (ev) { return ev.type !== 'question' || OLD_LESSON_IDS.indexOf(ev.lesson) !== -1; }), 'old lessons only #' + seed);
+    });
+  });
 })();
 
 // ---------- avatars ----------
@@ -474,6 +571,7 @@ ok(between(t3, 0.18, 0.32), 'level 3 trick rate ~25%: ' + t3.toFixed(3));
 ok(between(oopsShare, 0.42, 0.58), 'funny target oops about half: ' + oopsShare.toFixed(3));
 ok(tally.countDoors > 0 && tally.numeralQs > 0, 'numbers mix count doors and numerals');
 ['jump', 'duck', 'left', 'right'].forEach(function (mv) { ok(tally.moves[mv] > 0, 'move ' + mv + ' appears'); });
+['animals', 'fruits', 'vehicles', 'places'].forEach(function (l) { ok(tally.byLesson[l] > 0, 'lesson ' + l + ' is asked in the mixes'); });
 
 // ---------- banned syntax in the shipped sources ----------
 ['content.js', 'recipe.js'].forEach(function (file) {

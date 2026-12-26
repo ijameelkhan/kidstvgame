@@ -122,13 +122,13 @@ Settings = {
       mode: 'play' | 'funny',              // funny = scripted comic character who gets things wrong
       level: 1 | 2 | 3,                    // Easy / Medium / Hard
       avatar: 'kid' | 'robot' | 'hero' | 'fairy' | 'grandparent',   // optional look on the TV; missing -> default look (kid, or grandparent for a grown-up)
-      lessons: ['numbers','letters','animals','shapes','colors','fruits'] }   // may be empty
+      lessons: ['numbers','letters','animals','shapes','colors','fruits','vehicles','places'] }   // may be empty
   ]                                        // players have no language of their own; a stored player `lang` is ignored when settings.lang is set
 }
 
 RunPlayRecipe.build(settings) -> Recipe
 RunPlayRecipe.defaultSettings() -> Settings   // Aisha (kid, level 2, letters+animals), Zayn (kid, level 1, numbers), Grandpa (grownup, funny, level 3, animals); school; 2 min; lang 'both'; all moves
-RunPlayContent.LESSONS  -> [ { id, title:{en,es}, icon:'🔢' } ... ]  // the six above
+RunPlayContent.LESSONS  -> [ { id, title:{en,es}, icon:'🔢' } ... ]  // the eight above
 RunPlayContent.ENVS     -> [ { id, title:{en,es} } ... ]
 RunPlayContent.AVATARS  -> [ { id, title:{en,es} } ... ]  // kid (Runner), robot, hero, fairy, grandparent
 
@@ -177,6 +177,11 @@ Rules for `build`:
   Spanish must be correct, with accents and inverted punctuation (¡Salta! ¡Agáchate! ¡A la izquierda! ¡A la derecha!).
 - Avatar: a player's `avatar` is copied to `recipe.players[i].avatar` when it is one of `RunPlayContent.AVATARS`; missing or unknown → left undefined (never throws). It does not change the events.
 - Lesson content by level: numbers 1–5 / 1–10 / 1–20 (mix `count` doors with n ≤ 6 and `text` numerals); letters A–F / A–M / A–Z; animals, shapes, colors, fruits: at least 8 items each with en+es names.
+- Word lessons (`animals`, `fruits` — shown as "Fruits & veggies" —, `vehicles`, `places`) all make `emoji` doors from a list of rows
+  `{ id, emoji, en, es, art }` in `shared/content.js` (`ANIMALS`, `FRUITS`, `VEHICLES`, `PLACE_WORDS[envId]`): adding a word is one row.
+  `places` asks from `RunPlayContent.PLACE_WORDS[recipe.env]` (one set of 6–8 words per `ENVS` id; a new environment needs its own set).
+  Each emoji is ONE code point that is an emoji by default (no variation selector, no joined sequence, no flag), Unicode 12 or older,
+  and no two words of a list share an emoji. `art` is the Spanish definite article (`el` also before "ancla": "al ancla").
   Wrong doors must be distinct from the answer and from each other.
 - Question prompts name the target: "Zayn, run to the door with 3 apples!" / "Zayn, ¡corre a la puerta con 3 manzanas!" — banner.main holds the short form (≤ 34 chars, e.g. "ZAYN: 3 APPLES!"), `say` holds the full sentence.
 - `test/recipe.test.js` (plain Node, `node test/recipe.test.js`, exits non-zero on failure) checks the rules above for several seeds and player mixes.
