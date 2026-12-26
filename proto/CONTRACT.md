@@ -420,3 +420,65 @@ with no key codes. So every auto screen also works with presses alone:
 - **Game.** `RunPlayGame.prepFrames(recipe)` gives two frames per event (answer shown; the move up close). `startRun` calls `prepareRun`; each frame of the loading bar and countdown calls `prepStep(8)`; anything left at GO is finished before the clock starts. In auto mode the next run is prepared during the break in the same way and is not prepared again at its countdown. Sprites are freed when the TV goes back to idle outside a session.
 - **Log, for diagnosing hitches on a real TV.** A play frame whose draw takes more than 40 ms adds `{type:'slow', runT, draw, dt, parts, heapMB, hidden, lateBuilds}` (at most 40 a run). `{type:'resize', w, h, runT}` and `{type:'visibility', hidden, runT}` are logged when the browser sends them.
 - **Dev.** `node tv/dev/prep.test.js` (zero builds after GO, real renderer on a stand-in canvas); `node tv/dev/hitch-bench.js <run-log.json> [slowdown] [quality]` replays a log's recipe in headless Chrome with the CPU slowed down through DevTools (own DevTools port) and prints the slowest frames and every build.
+
+## Actions, body parts, opposites (Agent RECIPE)
+
+- **Action moves.** A move event may have `move`: `clap | spin | stomp | star | freeze | tiptoe | touch`. Every such event
+  carries `action: true` (the four old moves never have the field). `freeze` and `tiptoe` carry `holdMs` (2000 / 2500 /
+  3000 for level 1 / 2 / 3, the level the lead time uses); `touch` carries `part`: `head | shoulders | knees | toes |
+  ears | tummy`. No obstacle, never a heart; `trick`, `target`, `funnyOops`, `banner`, `say` exactly as for the old moves
+  (same trick rates). The next event starts at least `holdMs + 1500` ms after a hold's `hitT`, a hold ends by
+  `durationMs − 3000`, and two holds never follow each other as move events.
+- **Settings.** `RunPlayContent.MOVE_SETTINGS` has a fourth group `actions` (Actions / Acciones). In `settings.moves`
+  the group is **on unless the list holds `'no-actions'`** (`RunPlayContent.ACTIONS_OFF`): saved families list only the
+  groups they had, so they get actions without a change. `'actions'` in the list is accepted and means nothing more.
+  Jump / Duck / Dodge still need at least one (none → all three). With `'no-actions'` and neither new lesson a recipe
+  is identical to one built before this section existed.
+- **Mix** (`RunPlayContent.ACTIONS`, `ACTION_SHARE`): of the plain move call-outs about 17% are actions at level 1
+  (clap, stomp, star, freeze only), 28% at level 2 (those + spin), 33% at level 3 (all six).
+- **Lesson `body`** (Body parts / Partes del cuerpo): a lesson ticked per player whose events are `touch` MOVES for that
+  player, not questions. When anybody who is called by name has it, about a quarter of the `all` call-outs are a touch
+  too. Never the same part as the touch before.
+- **Lesson `opposites`** (Opposites / Opuestos): a question whose doors are `{ kind: 'art', art, label }`, `art` one of
+  big, small, up, down, open, closed, full, empty, happy, sad, day, night, hot, cold, fast, slow, long, short
+  (`RunPlayContent.OPPOSITES`, nine pairs); `label` as for an emoji door (`big`, `grande`, `big · grande`). Doors: the
+  word asked, its opposite and, at level 3 only, one word of another pair — so 2 doors at levels 1–2, 3 at level 3.
+- **Baby / funny.** Unchanged rules: a rider is never called by name, so her lessons do nothing; she moves with `all`
+  call-outs. A funny player is called like anybody else and is listed in `funnyOops` by the old rules.
+- **Wording** (`RunPlayContent.MOVES[id]`): `one / all / solo` as before, plus optional `ban` (shorter banner forms:
+  Pip SAYS "everybody stomp like a giant!", the banner reads `EVERYBODY STOMP!`) and `min` (last banner form for a long
+  name). `{part}` in the `touch` forms is filled from `RunPlayContent.BODY_PARTS`.
+- **Camera.** The phone camera judges only jump, duck, left, right. Any other `move` gets the verdict `notscored`
+  (trick calls too): no cheer, no judge, no heart.
+
+## Build g16 — action moves, opposites doors, themed obstacles on the TV (Agent GAME)
+
+- **Action moves** (`clap, spin, stomp, star, freeze, tiptoe, touch`; `RunPlayGame.ACTION_TIMING`, `moveClass(ev)` →
+  `'obstacle' | 'action' | 'cue'`). No obstacle: `frame.obstacle` is `null` and `frame.cue = { kind, part, z, x, muted,
+  color }` is the sign over the track (z 1 → 0 from `t` to `hitT`, `x` = the target's lane or `null` for everybody;
+  the renderer lets it sweep on overhead for a moment after `hitT`). The pose starts 100–250 ms before `hitT`:
+  `player.pose` = the move id, `poseT` 0..1 over the action (clap 1650 ms, spin 1300, stomp 1700, star 1600, touch
+  1800, freeze / tiptoe `holdMs`, default 2500), `player.part` for touch. The event stays the active one (banner up)
+  until the pose ends, but never past the next event's `t`.
+- **Scoring.** At `hitT` every called player gets the star; `funnyOops` and the camera's `judge` are ignored for these
+  events (never an oops, never a heart). `trick: true`: grey sign, nobody moves, the star for waiting as with any
+  trick call. The pram (a rider) joins every action with a bounce and a wiggle and is never scored.
+- **Freeze** stops the world: `frame.scroll` does not advance while an everybody-freeze is held
+  (`RunPlayGame.frozenMs`); a freeze for one player leaves the world moving. **Tiptoe** ducks the music for its hold
+  (`isTiptoeNow`). **Stomp** shakes the stage by at most 6 px vertically (world only: HUD, banner and labels stay).
+- **Opposites.** Doors `{ kind: 'art', art, label }` are drawn by `RunPlayRender.ARTS[art](g, x, y, r)` over the label
+  (laid out like an emoji door, both-language labels on two lines) and cached as sign sprites.
+- **Unknown things never throw.** A move id that is neither old nor an action gets the plain star sign
+  (`cue.kind: 'plain'`), a cheer at `hitT` and the star; an unknown `part` counts as head; an unknown `art` or door
+  kind shows its label alone. `RunPlayGame.unknownThings(recipe)` names each once (`move:x`, `part:x`, `art:x`,
+  `door:x`) and the run log gets one `{type:'unknown', what}` per name at the start of the run.
+- **Themed obstacles.** A place may have `drawObstacle(g, ob, players, h)` → `true` when it drew (anything else: the
+  shared hurdle / bar / blocks are drawn). `ob = { kind, z, muted, lane, cx, half, side, xs, n }`; see
+  `tv/envs/README.md`. `h` gained `HURDLE_H`, `mute(colour)`, `arrowSign(g, x, y, side)`, `line()`. The eight plug-in
+  places (spooky, sea, jungle, space, snow, castle, pirate, candy) get theirs from `OB_THEMES` in `tv/render.js` when
+  they register without one; school, playground and house keep the shared obstacles. A `drawObstacle` that throws is
+  switched off (`envError`). `RunPlayRender.themedObstacles = false` turns them all off.
+- **Prebuild.** `prepFrames` gives a third frame for an action (the pose); `prepareRun` also makes sprites for the
+  action signs the frames show. Art signs, action signs and themed obstacles (drawn as vectors, nothing cached) keep
+  `lateBuilds` at 0.
+- **Dev.** `tv/dev/actions.html` draws every action, art pair and themed obstacle as sheets of nine frames.

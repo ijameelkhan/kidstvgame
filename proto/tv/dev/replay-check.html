@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>RunPlay dev: the replay stage draws action runs</title>
+<!-- Dev check (build g16): loads parent/replay/stage.html, seeks a real recipe with actions and opposites
+     forwards and backwards, and saves one picture. Served by tools/run-video-server.js (POST /save, /done). -->
+<iframe id="f" src="/parent/replay/stage.html" width="1280" height="720" style="border:0"></iframe>
+<script src="/shared/content.js"></script>
+<script src="/shared/recipe.js"></script>
+<script>
+(async function () {
+  var out = { ok: false, drawn: 0, errors: [] };
+  try {
+    var f = document.getElementById('f'), w, i, n = 0;
+    for (i = 0; i < 200; i++) { w = f.contentWindow; if (w && w.RunPlayStage && (w.RunPlayStage.ready || w.RunPlayStage.error)) { break; } await new Promise(function (r) { setTimeout(r, 100); }); }
+    if (!w.RunPlayStage.ready) { throw new Error('stage not ready: ' + w.RunPlayStage.error); }
+    w.addEventListener('error', function (e) { out.errors.push(String(e.message)); });
+    var ps = [['Ana', '#FF6B6B', 'doll'], ['Ben', '#4FB7FF', 'giant'], ['Bibi', '#FFC93C', 'baby']].map(function (a, k) {
+      return { id: 'p' + k, name: a[0], color: a[1], kind: 'kid', mode: 'play', level: 3, lang: 'en', lessons: k < 2 ? ['body', 'opposites'] : [], avatar: a[2] };
+    });
+    var recipe = window.RunPlayRecipe.build({ env: 'spooky', minutes: 2, lang: 'both', moves: ['jump', 'duck', 'dodge'], seed: 77, players: ps });
+    var shot = null, t;
+    for (t = 0; t < recipe.durationMs; t += 173) { if (!w.RunPlayStage.draw({ mode: 'play', recipe: recipe, tMs: t, wallMs: t, judges: [{ playerId: 'p0', tMs: 9000 }] })) { throw new Error('draw false at ' + t); } n++; }
+    for (t = recipe.durationMs; t > 0; t -= 911) { w.RunPlayStage.draw({ mode: 'play', recipe: recipe, tMs: t, wallMs: t, judges: [] }); n++; }
+    var ev = recipe.events.filter(function (e) { return e.action; })[0];
+    w.RunPlayStage.draw({ mode: 'play', recipe: recipe, tMs: ev.hitT + 500, wallMs: ev.hitT + 500, judges: [] });
+    out.action = ev.move; out.drawn = n; out.envError = w.RunPlayRender.envError || '';
+    var c = w.document.getElementById('stage');
+    var b = await new Promise(function (r) { c.toBlob(r, 'image/png'); });
+    await fetch('/save/replay-check.png', { method: 'POST', body: b });
+    w.RunPlayStage.draw({ mode: 'results', recipe: recipe, tMs: recipe.durationMs, judges: [] });
+    out.ok = out.errors.length === 0 && !out.envError;
+  } catch (e) { out.errors.push(String(e && e.message ? e.message : e)); }
+  try { await fetch('/done', { method: 'POST', body: JSON.stringify(out) }); } catch (e2) { /* opened as a file */ }
+  document.title = JSON.stringify(out);
+})();
+</script>

@@ -13,6 +13,7 @@ function fakeCtx() {
     get: function (o, k) {
       if (k === 'measureText') { return function (t) { return { width: String(t).length * 50 }; }; }
       if (k === 'getContextAttributes') { return function () { return {}; }; }
+      if (/^create/.test(String(k))) { return function () { return { addColorStop: function () {} }; }; }
       if (k in o) { return o[k]; }
       return function () { return undefined; };
     },
@@ -177,5 +178,97 @@ play(makeRecipe('r4'), null);
 var P = R.parts;
 ['env', 'doors', 'ob', 'run', 'hud', 'banner', 'end'].forEach(function (k) { assert.strictEqual(typeof P[k], 'number', k); assert.ok(P[k] >= 0); });
 ok('drawPlay reports where its time went');
+
+
+// ---------------------------------------------------------------- build g16
+// 7. action moves, touch, opposites doors, things nobody knows, themed obstacles: still nothing built after GO
+['spooky', 'sea', 'jungle', 'space', 'snow', 'castle', 'pirate', 'candy'].forEach(function (id) { require(path.join(__dirname, '..', 'envs', id + '.js')); });
+function g16Recipe(env) {
+  T = 0;
+  var A = function (move, extra) { var o = { move: move, action: true }; for (var k in (extra || {})) { o[k] = extra[k]; } return ev('move', o); };
+  var art = function (ids, both) { return q('all', ids.map(function (id) { return { kind: 'art', art: id, label: both ? id + ' \u00B7 ' + id + 'o' : id }; })); };
+  var events = [
+    ev('move', { move: 'jump' }), ev('move', { move: 'duck', target: 'a' }), ev('move', { move: 'left' }), ev('move', { move: 'right', trick: true }),
+    A('clap'), A('spin', { target: 'b' }), A('stomp'), A('star'), A('freeze', { holdMs: 2500 }), A('tiptoe', { holdMs: 3000 }),
+    A('touch', { part: 'head' }), A('touch', { part: 'shoulders', target: 'c' }), A('touch', { part: 'knees' }), A('touch', { part: 'toes' }), A('touch', { part: 'ears' }), A('touch', { part: 'tummy' }),
+    A('clap', { trick: true }), A('wiggle'), A('touch', { part: 'elbow' }),
+    art(['big', 'small']), art(['up', 'down', 'open'], true), art(['closed', 'full', 'empty']), art(['happy', 'sad', 'day']), art(['night', 'hot', 'cold']),
+    art(['fast', 'slow', 'long']), art(['short', 'wobbly']), q('a', [{ kind: 'hologram', label: 'what' }, { kind: 'text', text: 'B' }])
+  ];
+  var ps = players.concat([{ id: 'z', name: 'Bibi', color: '#FFC93C', kind: 'kid', mode: 'play', level: 1, lessons: [], avatar: 'baby', lang: 'en' }]).slice(1);
+  ps[0].avatar = 'giant';
+  return { v: 1, id: 'g16-' + env, title: 'Test Run', env: env, durationMs: T + 3000, players: ps, events: events };
+}
+R.prepareRun(null);
+var themedCalls = 0, sp = R.envIds().indexOf('spooky') >= 0;
+assert.ok(sp, 'the spooky place is registered');
+['spooky', 'sea', 'jungle', 'space', 'snow', 'castle', 'pirate', 'candy', 'school'].forEach(function (env) {
+  var r = g16Recipe(env);
+  builds.length = 0; canvases = 0;
+  countdown(r, true);
+  var made = builds.length;
+  builds.length = 0; canvases = 0;
+  var lazyBefore = R._signStats.lazy;
+  play(r);
+  assert.deepStrictEqual(builds, [], env + ': no build after GO');
+  assert.strictEqual(canvases, 0, env + ': no canvas after GO');
+  assert.strictEqual(R._signStats.lazy, lazyBefore, env + ': no sign built when drawn');
+  assert.strictEqual(R.envError, '', env + ': ' + R.envError);
+  if (env === 'spooky') {
+    // 7 actions + 6 parts (elbow counts as head: same sprite key? no - its own) + plain + 20 arts/labels ... just: plenty, and cue signs among them
+    assert.ok(made >= 60, 'signs for the actions and the art doors were built before GO: ' + made);
+  }
+});
+ok('actions, touch, opposites, unknown things and themed obstacles in 9 places: 0 builds, 0 canvases, 0 errors after GO');
+
+// 8. themed obstacles are used, a place can bring its own, and one that throws falls back to the shared ones
+var calls = 0, shared = R.registerEnv({ id: 'testplace', drawStatic: function () {}, drawScroll: function () {}, drawObstacle: function (g, o, ps, h) {
+  calls++;
+  assert.ok(o.kind === 'hurdle' || o.kind === 'bar' || o.kind === 'block-left' || o.kind === 'block-right');
+  assert.strictEqual(typeof h.mute, 'function'); assert.strictEqual(typeof h.arrowSign, 'function'); assert.strictEqual(h.HURDLE_H, 150);
+  if (o.kind === 'bar') { return false; }                       // "use the shared bar"
+  if (o.kind === 'block-left' || o.kind === 'block-right') { assert.ok(o.n >= 1 && o.side !== 0); }
+  return true;
+} });
+assert.strictEqual(shared, true);
+var rt = g16Recipe('testplace');
+countdown(rt, true);
+play(rt);
+assert.ok(calls > 100, 'the place draws its own obstacles: ' + calls);
+R.registerEnv({ id: 'badplace', drawStatic: function () {}, drawScroll: function () {}, drawObstacle: function () { throw new Error('boom'); } });
+var rb = g16Recipe('badplace');
+countdown(rb, true);
+play(rb);
+assert.ok(/badplace obstacle: boom/.test(R.envError), 'reported once: ' + R.envError);
+R.themedObstacles = false; play(g16Recipe('spooky')); R.themedObstacles = true;
+ok('env.drawObstacle: used when present, false = shared obstacle, a throwing one is switched off');
+
+// 9. real recipes from the builder: every level, en / es / both, body + opposites, 1-3 players and a pram
+var Recipe = require(path.join(__dirname, '..', '..', 'shared', 'recipe.js'));
+Recipe = Recipe.RunPlayRecipe || global.RunPlayRecipe || Recipe;
+var seen = {}, runs = 0;
+[1, 2, 3].forEach(function (level) {
+  ['en', 'es', 'both'].forEach(function (lang) {
+    [1, 2, 3].forEach(function (n) {
+      var ps = [];
+      for (var i = 0; i < n; i++) { ps.push({ id: 'p' + i, name: ['Ana', 'Ben', 'Cleo'][i], color: ['#FF6B6B', '#4FB7FF', '#2ED3A6'][i], kind: i === 2 ? 'grownup' : 'kid', mode: i === 1 ? 'funny' : 'play', level: level, lang: lang, lessons: ['body', 'opposites', 'numbers'], avatar: ['doll', 'giant', 'bear'][i] }); }
+      if (n < 3) { ps.push({ id: 'z', name: 'Bibi', color: '#FFC93C', kind: 'kid', mode: 'play', level: 1, lang: lang, lessons: [], avatar: 'baby' }); }
+      var r = Recipe.build({ env: ['spooky', 'sea', 'school'][(level + n) % 3], minutes: 2, lang: lang, moves: ['jump', 'duck', 'dodge'], seed: level * 100 + n * 10 + lang.length, players: ps });
+      assert.deepStrictEqual(G.unknownThings(r), [], 'the builder makes nothing the TV does not know');
+      r.events.forEach(function (e) { seen[e.type === 'question' ? 'q:' + e.doors[0].kind : e.move + (e.part ? ':' + e.part : '')] = 1; });
+      builds.length = 0; canvases = 0;
+      countdown(r, true);
+      builds.length = 0; canvases = 0;
+      var st = G.createState(r), hearts;
+      for (var t = 0; t < r.durationMs; t += 31) { G.scoreStep(r, st, t); st.wallMs = t; R.drawPlay(G.computeFrame(r, t, st)); }
+      assert.deepStrictEqual(builds, [], 'real recipe: no build after GO'); assert.strictEqual(canvases, 0);
+      runs++;
+    });
+  });
+});
+assert.ok(seen['q:art'], 'opposites doors were in them');
+assert.ok(seen.clap && seen.stomp && seen.star && seen.freeze, 'actions were in them: ' + Object.keys(seen).join(' '));
+assert.ok(Object.keys(seen).filter(function (k) { return /^touch:/.test(k); }).length >= 4, 'touch with several parts');
+ok(runs + ' real recipes (levels 1-3, en / es / both, 1-3 players, pram): 0 builds after GO; seen ' + Object.keys(seen).sort().join(', '));
 
 console.log('\n' + passed + ' passed, 0 failed');

@@ -11,7 +11,9 @@ var RunPlayContent = (function () {
     { id: 'colors', title: { en: 'Colors', es: 'Colores' }, icon: '🎨' },
     { id: 'fruits', title: { en: 'Fruits & veggies', es: 'Frutas y verduras' }, icon: '🍎' },
     { id: 'vehicles', title: { en: 'Vehicles', es: 'Vehículos' }, icon: '🚗' },
-    { id: 'places', title: { en: 'Place words', es: 'Palabras del lugar' }, icon: '📍' }   // asks from PLACE_WORDS[run env]
+    { id: 'places', title: { en: 'Place words', es: 'Palabras del lugar' }, icon: '📍' },  // asks from PLACE_WORDS[run env]
+    { id: 'body', title: { en: 'Body parts', es: 'Partes del cuerpo' }, icon: '🙆' },       // 'touch' MOVE events, not doors (BODY_PARTS)
+    { id: 'opposites', title: { en: 'Opposites', es: 'Opuestos' }, icon: '🌗' }             // 'art' doors (OPPOSITES)
   ];
 
   var ENVS = [
@@ -58,13 +60,30 @@ var RunPlayContent = (function () {
   var MOVE_SETTINGS = [
     { id: 'jump', title: { en: 'Jump', es: 'Saltar' } },
     { id: 'duck', title: { en: 'Duck', es: 'Agacharse' } },
-    { id: 'dodge', title: { en: 'Dodge', es: 'Esquivar' } }
+    { id: 'dodge', title: { en: 'Dodge', es: 'Esquivar' } },
+    { id: 'actions', title: { en: 'Actions', es: 'Acciones' } }    // clap, spin, stomp, star, freeze, tiptoe
   ];
+  /* The Actions group is ON unless settings.moves lists this word: saved families list only the groups
+     they had (['jump','duck','dodge']), so "nothing said" has to mean on. */
+  var ACTIONS_OFF = 'no-actions';
+  /* Action moves by level of the call-out's target (or of the group, for everybody) and their share of
+     the plain move call-outs. Level 1 only gets the easy ones. */
+  var ACTIONS = {
+    1: ['clap', 'stomp', 'star', 'freeze'],
+    2: ['clap', 'stomp', 'star', 'freeze', 'spin'],
+    3: ['clap', 'stomp', 'star', 'freeze', 'spin', 'tiptoe']
+  };
+  var ACTION_SHARE = { 1: 0.15, 2: 0.27, 3: 0.31 };   // the 'not the same twice' re-pick lifts these by about 3 points
+  var HOLD_MS = { 1: 2000, 2: 2500, 3: 3000 };   // freeze / tiptoe: how long to hold it, counted from hitT
+  var HOLD_MOVES = ['freeze', 'tiptoe'];
 
   /* Call-out wording per move.
      one  = said to a single named player (after the name)
      all  = said to everybody
-     solo = the bare command, used for trick calls and as the Spanish echo */
+     solo = the bare command, used for trick calls and as the Spanish echo
+     ban  = optional { one, all, solo } for the BANNER when the spoken line is long (Pip says the long one)
+     min  = optional last-resort banner form for a single player with a long name
+     '{part}' (touch only) is replaced by the body part from BODY_PARTS. */
   var MOVES = {
     jump: {
       en: { one: 'jump!', all: 'everybody jump!', solo: 'Jump!' },
@@ -81,8 +100,78 @@ var RunPlayContent = (function () {
     right: {
       en: { one: 'go right!', all: 'everybody go right!', solo: 'Go right!' },
       es: { one: 'a la derecha', all: '¡todos a la derecha!', solo: '¡A la derecha!' }
+    },
+    clap: {
+      en: { one: 'clap your hands!', all: 'everybody clap your hands!', solo: 'Clap your hands!',
+            ban: { one: 'clap!', all: 'everybody clap!', solo: 'Clap!' } },
+      es: { one: 'aplaude', all: '¡todos a aplaudir!', solo: '¡Aplaude!' }
+    },
+    spin: {
+      en: { one: 'spin around!', all: 'everybody spin around!', solo: 'Spin around!',
+            ban: { one: 'spin!', all: 'everybody spin!', solo: 'Spin!' } },
+      es: { one: 'da una vuelta', all: '¡todos a dar una vuelta!', solo: '¡Da una vuelta!' }
+    },
+    stomp: {
+      en: { one: 'stomp like a giant!', all: 'everybody stomp like a giant!', solo: 'Stomp like a giant!',
+            ban: { one: 'stomp!', all: 'everybody stomp!', solo: 'Stomp!' } },
+      es: { one: 'pisa fuerte como un gigante', all: '¡todos a pisar fuerte como gigantes!', solo: '¡Pisa fuerte como un gigante!',
+            ban: { one: 'pisa fuerte', all: '¡todos a pisar fuerte!', solo: '¡Pisa fuerte!' } }
+    },
+    star: {
+      en: { one: 'star jump!', all: 'everybody star jump!', solo: 'Star jump!' },
+      es: { one: 'salto de estrella', all: '¡todos, salto de estrella!', solo: '¡Salto de estrella!' }
+    },
+    freeze: {
+      en: { one: 'freeze!', all: 'everybody freeze!', solo: 'Freeze!' },
+      es: { one: 'congélate', all: '¡todos congelados!', solo: '¡Congélate!' }
+    },
+    tiptoe: {
+      en: { one: 'tiptoe quietly!', all: 'everybody tiptoe quietly!', solo: 'Tiptoe quietly!',
+            ban: { one: 'tiptoe!', all: 'everybody tiptoe!', solo: 'Tiptoe!' } },
+      es: { one: 'camina de puntitas, sin hacer ruido', all: '¡todos de puntitas, sin hacer ruido!', solo: '¡Camina de puntitas, sin hacer ruido!',
+            ban: { one: 'de puntitas', all: '¡todos de puntitas!', solo: '¡De puntitas!' } }
+    },
+    touch: {
+      en: { one: 'touch your {part}!', all: 'everybody touch your {part}!', solo: 'Touch your {part}!',
+            min: '{part}!' },
+      es: { one: 'tócate {part}', all: '¡todos a tocarse {part}!', solo: '¡Tócate {part}!',
+            min: '{part}' }
     }
   };
+
+  /* Lesson 'body': the parts Pip asks to touch. es carries its article ("¡Tócate la cabeza!").
+     'toes' is "los pies" in Spanish on purpose (that is what children are told); tummy = "la panza". */
+  var BODY_PARTS = [
+    { id: 'head', en: 'head', es: 'la cabeza' },
+    { id: 'shoulders', en: 'shoulders', es: 'los hombros' },
+    { id: 'knees', en: 'knees', es: 'las rodillas' },
+    { id: 'toes', en: 'toes', es: 'los pies' },
+    { id: 'ears', en: 'ears', es: 'las orejas' },
+    { id: 'tummy', en: 'tummy', es: 'la panza' }
+  ];
+
+  /* Lesson 'opposites': pairs. id = the door's art id; en / es = the door label;
+     enFind / esFind complete the sentences "find (the big one)!" / "¡busca (el grande)!". */
+  var OPPOSITES = [
+    [{ id: 'big', en: 'big', es: 'grande', enFind: 'the big one', esFind: 'el grande' },
+     { id: 'small', en: 'small', es: 'pequeño', enFind: 'the small one', esFind: 'el pequeño' }],
+    [{ id: 'up', en: 'up', es: 'arriba', enFind: 'up', esFind: 'arriba' },
+     { id: 'down', en: 'down', es: 'abajo', enFind: 'down', esFind: 'abajo' }],
+    [{ id: 'open', en: 'open', es: 'abierto', enFind: 'the open one', esFind: 'el abierto' },
+     { id: 'closed', en: 'closed', es: 'cerrado', enFind: 'the closed one', esFind: 'el cerrado' }],
+    [{ id: 'full', en: 'full', es: 'lleno', enFind: 'the full one', esFind: 'el lleno' },
+     { id: 'empty', en: 'empty', es: 'vacío', enFind: 'the empty one', esFind: 'el vacío' }],
+    [{ id: 'happy', en: 'happy', es: 'feliz', enFind: 'the happy one', esFind: 'el feliz' },
+     { id: 'sad', en: 'sad', es: 'triste', enFind: 'the sad one', esFind: 'el triste' }],
+    [{ id: 'day', en: 'day', es: 'día', enFind: 'the day', esFind: 'el día' },
+     { id: 'night', en: 'night', es: 'noche', enFind: 'the night', esFind: 'la noche' }],
+    [{ id: 'hot', en: 'hot', es: 'caliente', enFind: 'the hot one', esFind: 'el caliente' },
+     { id: 'cold', en: 'cold', es: 'frío', enFind: 'the cold one', esFind: 'el frío' }],
+    [{ id: 'fast', en: 'fast', es: 'rápido', enFind: 'the fast one', esFind: 'el rápido' },
+     { id: 'slow', en: 'slow', es: 'lento', enFind: 'the slow one', esFind: 'el lento' }],
+    [{ id: 'long', en: 'long', es: 'largo', enFind: 'the long one', esFind: 'el largo' },
+     { id: 'short', en: 'short', es: 'corto', enFind: 'the short one', esFind: 'el corto' }]
+  ];
 
   /* Highest number / last letter index per level (1, 2, 3). */
   var NUMBER_MAX = { 1: 5, 2: 10, 3: 20 };
@@ -308,6 +397,13 @@ var RunPlayContent = (function () {
     AVATARS: AVATARS,
     MOVE_SETTINGS: MOVE_SETTINGS,
     MOVES: MOVES,
+    ACTIONS_OFF: ACTIONS_OFF,
+    ACTIONS: ACTIONS,
+    ACTION_SHARE: ACTION_SHARE,
+    HOLD_MS: HOLD_MS,
+    HOLD_MOVES: HOLD_MOVES,
+    BODY_PARTS: BODY_PARTS,
+    OPPOSITES: OPPOSITES,
     NUMBER_MAX: NUMBER_MAX,
     LETTER_COUNT: LETTER_COUNT,
     LETTERS: LETTERS,

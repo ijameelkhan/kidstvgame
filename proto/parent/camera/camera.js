@@ -56,7 +56,9 @@
   const MOVE_FLASH_MS = 1100;         // how long a detected move stays written over a player's head
   const LOG_MAX = 14;
   const FALLBACK_COLORS = ['#FF6B6B', '#4FB7FF', '#2ED3A6'];
-  const MOVE_WORD = { jump: 'JUMP', duck: 'DUCK', left: 'LEFT', right: 'RIGHT' };
+  const MOVE_WORD = { jump: 'JUMP', duck: 'DUCK', left: 'LEFT', right: 'RIGHT',
+    // call-outs the camera shows but never judges (detect.js gives them "not scored")
+    clap: 'CLAP', spin: 'SPIN', stomp: 'STOMP', star: 'STAR JUMP', freeze: 'FREEZE', tiptoe: 'TIPTOE', touch: 'TOUCH' };
   const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]];
   const VIEW_KEY = 'runplay.camera.view';     // 'front' (camera beside the TV, facing the players) or 'back' (camera behind the players)
   function initialView() {
@@ -316,7 +318,7 @@
     fam.players.forEach((p) => { p.lessons = []; });           // no lessons = move call-outs only, which is what the camera can score
     let recipe;
     try {
-      recipe = window.RunPlayRecipe.build({ env: fam.env, minutes: 1, moves: ['jump', 'duck', 'dodge'], seed: Date.now() % 1000000, players: fam.players });
+      recipe = window.RunPlayRecipe.build({ env: fam.env, minutes: 1, moves: ['jump', 'duck', 'dodge', 'no-actions'], seed: Date.now() % 1000000, players: fam.players });
     } catch (e) { el.testLine.textContent = 'Could not build the run: ' + e.message; return; }
     el.btnTest.disabled = true;
     post('tv', { type: 'run', recipe: recipe }).then((out) => {

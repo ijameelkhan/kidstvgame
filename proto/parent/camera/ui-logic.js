@@ -103,7 +103,8 @@
     var n = { jump: 0, duck: 0, dodge: 0 };
     (results || []).forEach(function (r) {
       if (r.playerId !== playerId || r.outcome !== 'done' || r.trick) { return; }
-      if (r.expected === 'jump') { n.jump++; } else if (r.expected === 'duck') { n.duck++; } else { n.dodge++; }
+      if (r.expected === 'jump') { n.jump++; } else if (r.expected === 'duck') { n.duck++; }
+      else if (r.expected === 'left' || r.expected === 'right') { n.dodge++; }     // clap, freeze, touch and so on: never counted
     });
     var bits = [];
     if (n.jump) { bits.push(n.jump + ' real jump' + (n.jump === 1 ? '' : 's')); }

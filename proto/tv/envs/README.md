@@ -166,3 +166,18 @@ fields, CSS nesting. Simplest is to write plain ES5 (`var`, `function`) as in `_
   });
 })();
 ```
+
+## Obstacles of your own (build g16)
+
+A place may add `drawObstacle(g, ob, players, h)`. Return `true` when you drew the obstacle; return anything else
+and the shared hurdle / bar / blocks are drawn instead (so you can theme only some of them).
+
+- `ob.kind`: `'hurdle'` (jump), `'bar'` (duck), `'block-left'` / `'block-right'` (step aside).
+- You draw in world pixels at the obstacle: `(0, 0)` is the middle of the track on the ground, y is negative upwards.
+  Perspective and fading are already set; do not touch `globalAlpha` without putting it back.
+- `ob.cx`, `ob.half`: centre and half width (the whole track, or one lane when `ob.lane`).
+- Blocks: `ob.n` blocks at `ob.xs[0..n-1]`, `ob.side` -1 or 1; put `h.arrowSign(g, x, -396, ob.side)` on top.
+- Keep the shared shapes so children read them at once: a hurdle is `h.HURDLE_H` (150) high, a bar hangs between
+  y -360 and -290 on posts at `cx ± half`, a block is about 172 wide and 310 high.
+- `ob.muted` (a trick call): everything grey. Pass colours through `h.mute(colour)` and use `h.line()` for outlines.
+- No gradients, shadows, text or new canvases; it runs every frame while the obstacle is on screen.

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>RunPlay: actions, opposites, themed obstacles</title>
+<style>html, body { margin: 0; background: #1F2140; color: #fff; font: 16px sans-serif; } canvas { display: block; }</style></head>
+<body>
+<!-- Dev only (build g16). Draws hand-made recipes through the real computeFrame + drawPlay: every action move
+     (1, 2 and 3 players, every avatar, a pram), every opposites pair as 'art' doors, and every place's
+     obstacles. Each picture is a sheet of 3 x 3 frames, saved with POST /save/<name>.png when served by
+     proto/tools/run-video-server.js (and shown on the page). ?q=0.667 = the TV's quality. -->
+<canvas id="stage" width="1920" height="1080"></canvas>
+<div id="sheets"></div>
+<script>window.RUNPLAY_NO_BOOT = true;</script>
+<script src="/shared/content.js"></script>
+<script src="/shared/recipe.js"></script>
+<script src="/shared/qr.js"></script>
+<script src="/tv/render.js"></script>
+<script src="/tv/envs/space.js"></script>
+<script src="/tv/envs/jungle.js"></script>
+<script src="/tv/envs/sea.js"></script>
+<script src="/tv/envs/candy.js"></script>
+<script src="/tv/envs/castle.js"></script>
+<script src="/tv/envs/snow.js"></script>
+<script src="/tv/envs/pirate.js"></script>
+<script src="/tv/envs/spooky.js"></script>
+<script src="/tv/game.js"></script>
+<script>
+(async function () {
+  var out = { ok: true, sheets: [], notes: [] };
+  try {
+    var R = RunPlayRender, G = RunPlayGame, canvas = document.getElementById('stage');
+    R.init(canvas);
+    var NAMES = ['Ana', 'Ben', 'Cleo'], COLS = ['#FF6B6B', '#4FB7FF', '#2ED3A6'];
+    function team(avatars) {
+      return avatars.map(function (av, i) {
+        return { id: 'p' + i, name: av === 'baby' ? 'Bibi' : NAMES[i], color: COLS[i], kind: av === 'grandparent' ? 'grownup' : 'kid', mode: 'play', level: 1, lessons: [], avatar: av, lang: 'en' };
+      });
+    }
+    function recipe(env, avatars, ev) {
+      var e = { t: 1000, hitT: 5500, type: 'move', target: 'all', banner: { top: 'PIP SAYS', main: '', sub: '' }, say: [], funnyOops: [], trick: false };
+      for (var k in ev) { e[k] = ev[k]; }
+      return { v: 1, id: 'dev', title: 'Dev', env: env, durationMs: 12000, players: team(avatars), events: [e] };
+    }
+    function act(env, avatars, move, main, rel, extra) {
+      var ev = { move: move, action: true, banner: { top: 'PIP SAYS', main: main, sub: '' } };
+      for (var k in (extra || {})) { ev[k] = extra[k]; }
+      return { r: recipe(env, avatars, ev), t: 5500 + rel };
+    }
+    function art(env, ids, labels, answer, main) {
+      return { r: recipe(env, ['kid', 'prince', 'doll'], { type: 'question', lesson: 'opposites', target: 'all', answer: answer || 0,
+        banner: { top: 'PIP SAYS', main: main, sub: '' }, doors: ids.map(function (id, i) { return { kind: 'art', art: id, label: labels ? labels[i] : id }; }) }), t: 5330 };
+    }
+    function obst(env, move, target, trick) {
+      return { r: recipe(env, ['kid', 'hero', 'fairy'], { move: move, target: target || 'all', trick: !!trick, banner: { top: trick ? '' : 'PIP SAYS', main: move.toUpperCase() + '!', sub: '' } }), t: 4500 };
+    }
+    var K3 = ['kid', 'giant', 'princess'];
+    var sheets = {
+      'actions-1': [
+        act('school', K3, 'clap', 'EVERYBODY CLAP!', 125), act('school', K3, 'spin', 'EVERYBODY SPIN!', 500), act('school', K3, 'stomp', 'EVERYBODY STOMP!', 330),
+        act('playground', K3, 'star', 'STAR JUMP!', 200), act('snow', K3, 'freeze', 'FREEZE!', 1200, { holdMs: 2500 }), act('spooky', K3, 'tiptoe', 'TIPTOE!', 1200, { holdMs: 2500 }),
+        act('house', K3, 'touch', 'TOUCH YOUR HEAD!', 700, { part: 'head' }), act('house', K3, 'touch', 'TOUCH YOUR KNEES!', 700, { part: 'knees' }), act('house', K3, 'touch', 'TOUCH YOUR TOES!', 700, { part: 'toes' })
+      ],
+      'actions-2': [
+        act('candy', ['prince', 'doll', 'bear'], 'clap', 'EVERYBODY CLAP!', 400), act('space', ['robot', 'hero', 'fairy'], 'star', 'STAR JUMP!', 200), act('jungle', ['grandparent', 'baby', 'kid'], 'stomp', 'EVERYBODY STOMP!', 760),
+        act('sea', ['bear'], 'touch', 'TOUCH YOUR SHOULDERS!', 700, { part: 'shoulders' }), act('castle', ['robot', 'doll'], 'touch', 'TOUCH YOUR EARS!', 700, { part: 'ears' }), act('pirate', ['prince', 'grandparent', 'hero'], 'touch', 'TOUCH YOUR TUMMY!', 700, { part: 'tummy' }),
+        act('school', ['doll', 'bear', 'robot'], 'spin', 'EVERYBODY SPIN!', 330), act('snow', ['fairy', 'baby', 'prince'], 'freeze', 'BEN, FREEZE!', 900, { holdMs: 2500, target: 'p0' }), act('playground', ['hero', 'grandparent', 'doll'], 'tiptoe', 'TIPTOE!', 1500, { holdMs: 3000 })
+      ],
+      'cues': [
+        act('school', K3, 'clap', 'EVERYBODY CLAP!', -2600), act('school', K3, 'spin', 'EVERYBODY SPIN!', -1500), act('school', K3, 'stomp', 'EVERYBODY STOMP!', -900),
+        act('playground', K3, 'star', 'STAR JUMP!', -1500), act('snow', K3, 'freeze', 'FREEZE!', -1500), act('spooky', K3, 'tiptoe', 'TIPTOE!', -1500),
+        act('house', K3, 'touch', 'BEN, TOUCH YOUR KNEES!', -1200, { part: 'knees', target: 'p1' }), act('house', K3, 'touch', 'TOUCH YOUR EARS!', -1500, { part: 'ears', trick: true, banner: { top: '', main: 'TOUCH YOUR EARS!', sub: '' } }), act('house', K3, 'wiggle', 'WIGGLE!', -1500)
+      ],
+      'art-1': [
+        art('school', ['big', 'small'], null, 0, 'WHICH IS BIG?'), art('school', ['up', 'down'], null, 1, 'WHICH IS DOWN?'), art('school', ['open', 'closed'], null, 0, 'WHICH IS OPEN?'),
+        art('house', ['full', 'empty'], null, 1, 'WHICH IS EMPTY?'), art('house', ['happy', 'sad'], null, 0, 'WHICH IS HAPPY?'), art('house', ['day', 'night'], null, 1, 'WHICH IS NIGHT?'),
+        art('playground', ['hot', 'cold'], null, 0, 'WHICH IS HOT?'), art('playground', ['fast', 'slow'], null, 1, 'WHICH IS SLOW?'), art('playground', ['long', 'short'], null, 0, 'WHICH IS LONG?')
+      ],
+      'art-2': [
+        art('school', ['big', 'small', 'full'], ['big \u00B7 grande', 'small \u00B7 peque\u00F1o', 'full \u00B7 lleno'], 1, 'WHICH IS SMALL?'), art('school', ['hot', 'cold', 'wobbly'], ['hot', 'cold', 'wobbly'], 1, 'WHICH IS COLD?'),
+        { r: recipe('school', K3, { type: 'question', target: 'p1', answer: 0, banner: { top: 'PIP SAYS', main: 'BEN: FAST!', sub: '' }, doors: [{ kind: 'art', art: 'fast', label: 'fast' }, { kind: 'hologram', label: 'slow' }] }), t: 5330 }
+      ]
+    };
+    var places = ['spooky', 'sea', 'jungle', 'space', 'snow', 'castle', 'pirate', 'candy'], tiles = [];
+    places.forEach(function (env) { tiles.push(obst(env, 'jump'), obst(env, 'duck'), obst(env, 'left')); });
+    tiles.push(obst('spooky', 'jump', 'p1'), obst('spooky', 'duck', null, true), obst('sea', 'right', 'p2'));
+    for (var si = 0; si * 9 < tiles.length; si++) { sheets['obstacles-' + (si + 1)] = tiles.slice(si * 9, si * 9 + 9); }
+
+    var tag = /[?&]q=/.test(location.search) ? 'q667-' : '';
+    var sheet = document.createElement('canvas'); sheet.width = 1920; sheet.height = 1080;
+    var sg = sheet.getContext('2d');
+    for (var name in sheets) {
+      sg.fillStyle = '#1F2140'; sg.fillRect(0, 0, 1920, 1080);
+      var list = sheets[name];
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i], st = G.createState(it.r);
+        // a few frames up to the moment, so trails and blends are as in a run
+        for (var t = it.t - 160; t <= it.t; t += 40) { G.scoreStep(it.r, st, t); st.wallMs = t; R.drawPlay(G.computeFrame(it.r, t, st)); }
+        sg.drawImage(canvas, (i % 3) * 640, Math.floor(i / 3) * 360, 640, 360);
+      }
+      var img = document.createElement('img'); img.src = sheet.toDataURL('image/png'); img.style.width = '100%'; document.getElementById('sheets').appendChild(img);
+      try {
+        var b = await new Promise(function (r) { sheet.toBlob(r, 'image/png'); });
+        await fetch('/save/' + tag + name + '.png', { method: 'POST', body: b });
+        out.sheets.push(tag + name);
+      } catch (e1) { out.notes.push('not saved: ' + name); }
+    }
+    out.unknown = G.unknownThings(sheets.cues[8].r).concat(G.unknownThings(sheets['art-2'][1].r), G.unknownThings(sheets['art-2'][2].r));
+    out.envError = R.envError;
+  } catch (e) { out.ok = false; out.error = String(e && e.stack || e); }
+  try { await fetch('/done', { method: 'POST', body: JSON.stringify(out) }); } catch (e2) { /* opened as a file */ }
+  document.title = 'done';
+})();
+</script>
+</body>
+</html>
