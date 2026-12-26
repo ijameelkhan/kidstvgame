@@ -55,7 +55,11 @@ the https link.
 
 ## Camera position
 
-Pick one under the picture (remembered on the device; `?view=front|back|side` in the address sets it):
+It starts from the camera in use: the **back camera** means a parent is filming from **behind the players**,
+the **selfie camera** means the phone is propped up **in front** of them. A position picked by hand is remembered
+per camera (`runplay.camera.view.user` / `.environment`); `?view=front|back|side` in the address sets it.
+Front or behind is only the starting guess: which way each player faces is then read from that player's own
+shoulders (see "Which way each player faces").
 
 | Position | Where the camera is | What is scored | Notes |
 |---|---|---|---|
@@ -109,7 +113,7 @@ Keeping track of people:
   after more than 4 s or somewhere else — the tag turns yellow: **"Name? tap to confirm"**. Until the
   parent taps (confirm, or pick someone else), that player's call-outs get **"not scored (unsure)"**
   and nothing is sent to the TV.
-- The tags and outlines are drawn on the page only. They are not in the recording; every assignment,
+- The name tags are painted into the saved video as well (see "Video of the run"); every assignment,
   loss, return, unsure period and tap is written to the recording's JSON file (`assignments`).
 - The model looks for up to 5 people (`DEFAULT_NUM_POSES` in `camera.js`, `?poses=3` to change), of
   whom at most 3 are players.
@@ -188,11 +192,48 @@ half as wide, which was read as "walked away" and froze everything after it.)
 
 Left and right are the player's OWN left and right. With the camera in front and a raw picture the
 player's left is towards the larger x; the selfie and the back camera both give the detector the raw,
-un-mirrored picture (only the preview is mirrored). If the shoulders are the wrong way round for a
-camera in front, the hint asks "Is the camera behind Aisha? Set it in ⋯"; the page does not switch by
-itself. `test/detect.test.js` pins the convention for front/behind x raw/mirrored, and side.
+un-mirrored picture (only the preview is mirrored). See the next section for how
+front / behind is decided per player. `test/detect.test.js` pins the convention for front/behind x raw/mirrored, and side.
+
+### Which way each player faces, sitting out, and copies of a person
+
+- **Facing, per player.** The model labels left and right shoulders. Left shoulder at larger x = facing the
+  camera; at smaller x = back to the camera. Each tagged player keeps a running majority of that (-1..1,
+  over about `FACE_TC_MS` 2 s, counted only when the shoulders are at least `FACE_MIN_DX` 0.2 torso lengths
+  apart). Beyond +-`FACE_DECIDE` 0.3 the player is "front" or "back" and left/right use that sign; the setting
+  in ⋯ is only the starting guess. Every decision and switch is written to the details file
+  (`assignments`: `tracker: facing` with `facing`, `majority`, `cameraIs`), and each call-out's player
+  block carries `facing` / `facingMajority`. With no clear majority for `FACE_MIXED_MS` 3 s, jump and duck
+  are still scored and a left/right call-out gets "not scored (cannot tell which way they face)".
+  Mirroring cannot be read from the labels; that still comes from the page.
+- **Never a whole run "unsure".** "Unsure" (someone came right past a player) now clears by itself after
+  `UNSURE_CLEAR_MS` 2.5 s with nobody else close. After two players cross, the tags are put back if each now
+  looks like the other did (facing), or if one of them was sitting and the other is now on that seat
+  (`tracker: swapped back`).
+- **Copies.** The model sometimes reports one person twice. Of two poses within `DUPLICATE_DIST` 0.4 body
+  sizes the one that carries on from an already-followed person is kept; a copy younger than `GHOST_AGE_MS`
+  0.6 s never makes a player "unsure"; a track born on a player's spot just before theirs ended
+  (`TWIN_BORN_MS`) takes the tag over.
+- **A child who will not stand still** is calibrated anyway after `CALIB_GIVE_UP_MS` 3.5 s from their usual
+  pose over the last `CALIB_ROLL_MS`.
+- **Sitting out.** Knees level with the hips (hip-to-knee drop under `SIT_THIGH` 0.22 of the torso, averaged
+  over `SIT_TC_MS` 4 s; standing again above `SIT_STAND` 0.30) = sitting. A tagged player who sits gets
+  "not scored (sitting out)" for every call-out: no cheer, no `judge`, no lost star, and their chip on the
+  phone reads "sitting out". A camera looking from high up at a standing child can fool this (knees look
+  near the hips): keep the phone at about chest height.
 
 ### Video of the run
+
+The saved video is what the parent saw, with sound: the picture the right way up (mirrored on the selfie
+camera, like the preview), each tagged player's avatar and name following them (costumes if on), the
+call-out being played top centre ("EVERYBODY JUMP!"), a "Great jump, Aisha!" flash for every cheer sent,
+each player's stars bottom left and a small RunPlay mark bottom right. The skeleton is in it only when the
+debug overlay is on. It is painted onto one canvas per camera frame (about 0.3 ms on the Mac) and recorded
+with `canvas.captureStream`; where a canvas cannot be recorded the plain camera stream is saved.
+Sound: the microphone is asked for together with the camera, only when a video is wanted and ⋯ → **Record
+sound** is on (default on; `runplay.camera.sound`). Preferred type: mp4 with H.264 + AAC. If the microphone
+is refused the video is saved silent, the results card says "The video has no sound: ...", and the details
+file has it under `video.audio` (`wanted`, `recorded`, `problem`). The video still never leaves the phone.
 
 "Record this run" on the remote switches the camera's video on for that run. ⋯ → Record video shows it
 on and can switch it off (remembered until switched on again). The results card shows **Save the video

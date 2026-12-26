@@ -233,6 +233,20 @@
     return bits.join(' · ');
   }
 
+  // Where the camera is, to start with: a parent holding the phone films the children from behind (back camera);
+  // a phone propped up with its screen towards the players (selfie camera) is in front of them. A choice made by
+  // hand for that camera wins. (This is only the starting guess: each player's shoulders decide left and right.)
+  function defaultView(cameraFacing, chosen) {
+    if (chosen === 'front' || chosen === 'back' || chosen === 'side') { return chosen; }
+    return cameraFacing === 'environment' ? 'back' : 'front';
+  }
+  // The small word on a player's chip during the run.
+  function chipNote(p) {
+    if (!p) { return ''; }
+    if (p.sitting) { return 'sitting out'; }
+    return '';
+  }
+
   // Avatar ids from shared/content.js -> the icon on chips and name tags (the same icons the remote shows).
   var AVATAR_ICONS = { kid: '\uD83C\uDFC3', robot: '\uD83E\uDD16', hero: '\uD83E\uDDB8', fairy: '\uD83E\uDDDA', grandparent: '\uD83D\uDC74',
     giant: '\uD83E\uDDD4', princess: '\uD83D\uDC78', prince: '\uD83E\uDD34', doll: '\uD83C\uDF8E', bear: '\uD83D\uDC3B', baby: '\uD83D\uDC76' };
@@ -248,7 +262,7 @@
   // The TV's count of moves the camera really saw, for the results card.
   function cheersText(n) { n = Math.max(0, Math.round(Number(n) || 0)); return n === 0 ? 'no moves seen' : n + (n === 1 ? ' real move' : ' real moves'); }
 
-  var api = { cheersText: cheersText, AVATAR_ICONS: AVATAR_ICONS, avatarId: avatarId, avatarIcon: avatarIcon, boxOnOverlay: boxOnOverlay, debugLine: debugLine, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
+  var api = { cheersText: cheersText, defaultView: defaultView, chipNote: chipNote, AVATAR_ICONS: AVATAR_ICONS, avatarId: avatarId, avatarIcon: avatarIcon, boxOnOverlay: boxOnOverlay, debugLine: debugLine, stageTurn: stageTurn, stageSize: stageSize, screenToStage: screenToStage, stageToScreen: stageToScreen, stageRect: stageRect,
     stageInsets: stageInsets, frameTurn: frameTurn, pictureSize: pictureSize, frameToPicture: frameToPicture, pictureToFrame: pictureToFrame,
     frameMatrix: frameMatrix, videoRotation: videoRotation, tapToPicture: tapToPicture, pickPerson: pickPerson, turnFromGamma: turnFromGamma,
     startWithLabel: startWithLabel, START_WITH_AFTER_MS: START_WITH_AFTER_MS,

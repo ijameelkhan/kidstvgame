@@ -258,5 +258,10 @@ check('an avatar id this page does not know: the runner for a kid, the grandpare
 check('no avatar, a non-string avatar, an object-property name, or no player at all: still an icon', U.avatarIcon({ kind: 'kid' }) === '🏃' && U.avatarIcon({ avatar: 7 }) === '🏃' && U.avatarIcon({ avatar: 'constructor' }) === '🏃' &&
   U.avatarIcon({ avatar: '__proto__' }) === '🏃' && U.avatarIcon(null) === '🏃' && U.avatarIcon(undefined) === '🏃');
 
+console.log('Where the camera is, to start with');
+check('back camera: behind the players; selfie camera: in front', U.defaultView('environment', '') === 'back' && U.defaultView('user', '') === 'front' && U.defaultView(undefined, null) === 'front');
+check('a position chosen by hand for that camera wins', U.defaultView('environment', 'front') === 'front' && U.defaultView('user', 'back') === 'back' && U.defaultView('environment', 'side') === 'side' && U.defaultView('environment', 'nonsense') === 'back');
+check('a player who is sitting gets a quiet note on their chip', U.chipNote({ sitting: true }) === 'sitting out' && U.chipNote({ sitting: false }) === '' && U.chipNote(undefined) === '');
+
 console.log('\n' + pass + ' of ' + (pass + fail) + ' checks passed');
 process.exit(fail ? 1 : 0);

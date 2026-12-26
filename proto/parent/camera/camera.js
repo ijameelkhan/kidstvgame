@@ -22,6 +22,7 @@
   const COSTUME_KEY = 'runplay.camera.costumes';
   const DEBUG_KEY = 'runplay.camera.debug';                  // skeleton lines on the full-screen camera
   const REC_OFF_KEY = 'runplay.camera.recordOff';            // "Record video" switched off by hand: holds even for a run sent with "Record this run"
+  const SOUND_KEY = 'runplay.camera.sound';                  // "Record sound" switch (on unless switched off)
   const REC_KEY = 'runplay.camera.record';                   // "Record video" switch
   const Ui = window.RunPlayCameraUi;
   const REMOTE_CAMERA_WIDTH = 1280, REMOTE_CAMERA_HEIGHT = 720;   // full-screen mode asks for a wide picture: less is cropped away
@@ -37,6 +38,7 @@
   const CAMERA_WIDTH = 640, CAMERA_HEIGHT = 480, CAMERA_FPS = 30;
   const CAMERA_MAX_WIDTH = 1280, CAMERA_MAX_HEIGHT = 720;   // never ask the camera for more than 720p (the recording uses the same stream)
   // recording (on this device only; nothing is uploaded)
+  const REC_MIME_TYPES_SOUND = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs="avc1.42E01E,mp4a.40.2"', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus'];
   const REC_MIME_TYPES = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   const REC_BITS_PER_SECOND = 2500000;
   const REC_TIMESLICE_MS = 1000;      // the recorder hands over a chunk this often instead of holding the whole video
@@ -62,8 +64,10 @@
     if (q === 'back' || q === 'behind') { return 'back'; }
     if (q === 'side') { return 'side'; }
     if (q === 'front') { return 'front'; }
-    try { const v = window.localStorage.getItem(VIEW_KEY); return (v === 'back' || v === 'side') ? v : 'front'; } catch (e) { return 'front'; }
+    return Ui.defaultView(initialFacing(), storedView(initialFacing()));
   }
+  // the camera position chosen by hand for one camera ('user' = selfie, 'environment' = back), or ''
+  function storedView(facing) { try { return window.localStorage.getItem(VIEW_KEY + '.' + facing) || ''; } catch (e) { return ''; } }
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -81,7 +85,7 @@
     cam: $('cam'), rBack: $('r-back'), rFlip: $('r-flip'), rMore: $('r-more'), rRec: $('r-rec'), rPill: $('r-pill'), rPlayers: $('r-players'),
     rGo: $('r-go'), rCtl: $('r-ctl'), rPause: $('r-pause'), rStop: $('r-stop'), rResults: $('r-results'), rResultsTitle: $('r-results-title'),
     rScores: $('r-scores'), rAgain: $('r-again'), rBack2: $('r-back2'), rSaveVideo: $('r-save-video'), rRecNote: $('r-rec-note'), rSwap: $('r-swap'), rGoSome: $('r-go-some'), sFlip: $('s-flip'),
-    rSheet: $('r-sheet'), sFront: $('s-front'), sBack: $('s-back'), sSide: $('s-side'), sCostumes: $('s-costumes'), sRecord: $('s-record'),
+    rSheet: $('r-sheet'), sFront: $('s-front'), sBack: $('s-back'), sSide: $('s-side'), sCostumes: $('s-costumes'), sRecord: $('s-record'), sSound: $('s-sound'),
     sPractice: $('s-practice'), sAnyway: $('s-anyway'), sTimer: $('s-timer'), sLive: $('s-live'), sGuide: $('s-guide'), sSaveVideo: $('s-save-video'), sSaveJson: $('s-save-json'),
     sAdvanced: $('s-advanced'), sAdvBody: $('s-adv-body'), sDebug: $('s-debug'), sFile: $('s-file'), sInfo: $('s-info'),
     rGuide: $('r-guide'), gCard: $('r-gcard'), gPic: $('g-pic'), gTitle: $('g-title'), gText: $('g-text'), gDots: $('g-dots'), gNext: $('g-next')
@@ -337,8 +341,18 @@
       height: { ideal: REMOTE ? REMOTE_CAMERA_HEIGHT : CAMERA_HEIGHT, max: CAMERA_MAX_HEIGHT }, frameRate: { ideal: CAMERA_FPS } };
     if (state.deviceIndex >= 0 && state.deviceIds[state.deviceIndex]) { video.deviceId = { exact: state.deviceIds[state.deviceIndex] }; }
     else { video.facingMode = state.facing; }
+    // The room's sound for the saved video (Pip's voice from the TV, the music, the children): asked for together
+    // with the camera, and only when a video is wanted. Refused or missing: the camera alone, and the video is silent.
+    const wantMic = wantsVideo() && wantsSound();
+    state.mic = null; state.micProblem = '';
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia({ video: video, audio: false });
+      if (wantMic) {
+        try { state.stream = await navigator.mediaDevices.getUserMedia({ video: video, audio: MIC_CONSTRAINTS }); }
+        catch (e1) { state.micProblem = micWhy(e1); state.stream = await navigator.mediaDevices.getUserMedia({ video: video, audio: false }); }
+      } else { state.stream = await navigator.mediaDevices.getUserMedia({ video: video, audio: false }); }
+      const mics = state.stream.getAudioTracks();
+      if (mics.length) { state.mic = new MediaStream(mics); } else if (wantMic && !state.micProblem) { state.micProblem = 'no microphone was given'; }
+      el.video.muted = true;
     } catch (e) {
       el.btnStart.hidden = false;
       setChip(el.chipFps, 'Camera off', 'bad');
@@ -353,6 +367,12 @@
     const settings = track && track.getSettings ? track.getSettings() : {};
     // Mirror the PREVIEW for a selfie-style camera so it feels like a mirror. Detection always uses the raw frame.
     state.selfie = settings.facingMode ? settings.facingMode === 'user' : state.facing === 'user';
+    // back camera: the parent is filming from behind the players; selfie camera: propped up in front of them
+    // (unless a position was chosen by hand for this camera, or given in the address)
+    if (!params.get('view')) {
+      const facingNow = state.selfie ? 'user' : 'environment', v = Ui.defaultView(facingNow, storedView(facingNow));
+      if (v !== state.view) { state.view = v; logAssign('camera position set for this camera', { camera: facingNow, view: v, chosenByHand: !!storedView(facingNow) }); }
+    }
     applyView();
     el.video.srcObject = state.stream;
     try { await el.video.play(); } catch (e) { el.btnStart.hidden = false; }
@@ -367,7 +387,17 @@
   function stopCamera() {
     if (rec.recorder) { stopRecording('the camera was switched'); }
     if (state.stream) { state.stream.getTracks().forEach((t) => t.stop()); }
-    state.stream = null;
+    if (state.mic) { state.mic.getTracks().forEach((t) => t.stop()); }
+    state.stream = null; state.mic = null;
+  }
+  const MIC_CONSTRAINTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+  function micWhy(e) { return e && e.name === 'NotAllowedError' ? 'the microphone was not allowed' : 'no microphone (' + (e && e.name ? e.name : 'error') + ')'; }
+  function wantsSound() { return stored(SOUND_KEY, true); }
+  // the sound switch (or the video switch) was turned on after the camera had started: ask for the microphone alone
+  async function ensureMic() {
+    if (state.mic || !state.stream || !wantsVideo() || !wantsSound()) { return; }
+    try { state.mic = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS, video: false }); state.micProblem = ''; }
+    catch (e) { state.micProblem = micWhy(e); }
   }
   function switchCamera() {
     const isPhone = /iPhone|iPad|Android/i.test(navigator.userAgent);
@@ -450,7 +480,12 @@
     const wanted = !!rec.requested || wantsVideo();
     let why = '';
     if (wanted && !rec.last && !rec.recorder) { why = !rec.supported ? 'this browser cannot record video (no MediaRecorder)' : (rec.error || (rec.requested ? 'the recording was empty' : 'the run never started here')); }
-    return { wanted: wanted, recorded: !!rec.last, bytes: rec.last ? rec.last.bytes || rec.bytes : rec.bytes, mime: rec.mime, upright: rec.upright !== false, keptOnThisDeviceOnly: true, problem: why };
+    const soundWanted = wanted && wantsSound();
+    const soundProblem = (soundWanted && !rec.sound && (rec.last || rec.recorder)) ? (state.micProblem || 'no microphone was open when the recording started') : '';
+    return { wanted: wanted, recorded: !!rec.last, bytes: rec.last ? rec.last.videoFile.size : rec.bytes, mime: (rec.last && rec.last.sidecar.videoMimeType) || rec.mime, upright: rec.upright !== false,
+      overlays: !!rec.overlays, paintMsPerFrame: Math.round(paint.ms * 100) / 100,
+      audio: { wanted: soundWanted, recorded: !!rec.sound, problem: soundProblem },
+      keptOnThisDeviceOnly: true, problem: why };
   }
   function stamp(d) {
     const p = (n) => String(n).padStart(2, '0');
@@ -470,12 +505,21 @@
       if (rec.mime) { opts.mimeType = rec.mime; }
       // The camera stream itself: no skeleton, not mirrored. When the frame arrives on its side (screen locked upright)
       // the upright copy made for the detector is recorded instead, so the saved video plays the right way up.
-      rec.turned = geo.ft; rec.upright = true;
-      let source = state.stream;
-      if (geo.ft) {
-        const c = uprightFrame();
-        if (c.captureStream) { source = c.captureStream(CAMERA_FPS); } else { rec.upright = false; }
-      }
+      // What is saved is what the parent saw: the picture (the right way up, mirrored when the preview is) with the
+      // name tags, costumes, cheers, the call-out and the stars painted on, plus the room's sound. Where a canvas cannot
+      // be recorded, the plain camera stream is saved instead.
+      rec.turned = geo.ft; rec.upright = true; rec.overlays = false; rec.sound = false;
+      let source = state.stream ? new MediaStream(state.stream.getVideoTracks()) : null;
+      const c = paintCanvas();
+      if (c && c.captureStream) { source = c.captureStream(CAMERA_FPS); rec.overlays = true; paintRecording(performance.now(), true); }
+      else if (geo.ft) { rec.upright = false; }
+      const mic = (wantsSound() && state.mic) ? state.mic.getAudioTracks().filter((t) => t.readyState === 'live') : [];
+      if (mic.length) { source = new MediaStream(source.getVideoTracks().concat([mic[0]])); rec.sound = true; }
+      // with sound: an mp4 with AAC where the browser has one
+      const mimes = rec.sound ? REC_MIME_TYPES_SOUND.concat(REC_MIME_TYPES) : REC_MIME_TYPES;
+      const mime = mimes.find((m) => { try { return window.MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+      if (mime) { opts.mimeType = mime; } else { delete opts.mimeType; }
+      if (rec.sound) { opts.audioBitsPerSecond = 96000; }
       recorder = new window.MediaRecorder(source, opts);
     } catch (e) { rec.error = 'Could not start recording: ' + (e && e.message ? e.message : e); noteError('Recording', e); renderRec(); return; }
     rec.recorder = recorder; rec.chunks = []; rec.bytes = 0; rec.error = ''; rec.stopReason = '';
@@ -522,7 +566,7 @@
         facingMode: settings.facingMode || state.facing, bitsPerSecond: REC_BITS_PER_SECOND,
         frameTurnedBack: rec.turned || 0, savedUpright: rec.upright !== false,
         note: (rec.turned ? (rec.upright !== false ? 'The phone\'s screen was locked upright: frames were turned ' + rec.turned + '° back before saving. ' : 'The phone\'s screen was locked upright and this browser could not record the turned copy: THIS VIDEO IS ON ITS SIDE. ') : '') +
-          'Raw camera frames: not mirrored, no skeleton or tags.' + (state.view === 'side' ? '' : ' Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.') },
+          (rec.overlays ? 'The picture as shown on the phone' + (state.mirrored ? ' (mirrored)' : '') + ', with name tags, cheers, the call-out and stars painted on. ' : 'Raw camera frames: not mirrored, no skeleton or tags. ') + (rec.sound ? 'With the room\'s sound.' : 'No sound.') + (state.view === 'side' ? '' : ' Player-left is towards ' + (state.view === 'back' ? 'smaller' : 'larger') + ' x.') },
       recipe: state.recipe ? { id: state.recipe.id, title: state.recipe.title, durationMs: state.recipe.durationMs, source: state.recipeSource } : null,
       players: state.players.map((p, i) => ({ slot: i, id: p.id, name: p.name })),
       cameraPosition: ({ back: 'behind players', side: 'at the side', front: 'in front of players' })[state.view],
@@ -736,7 +780,7 @@
   function setView(view) {
     if (state.view === view) { return; }
     state.view = view;
-    try { window.localStorage.setItem(VIEW_KEY, view); } catch (e) { /* private mode */ }
+    try { window.localStorage.setItem(VIEW_KEY + '.' + (state.selfie ? 'user' : 'environment'), view); } catch (e) { /* private mode */ }
     applyView();
     resetScorer();
     beginAssignment(remote.on && remote.phase === 'setup' ? 'manual' : 'auto');
@@ -882,7 +926,8 @@
     for (const ev of frame.events) {
       const who = (ev.slot !== null && ev.slot !== undefined) ? playerFor(ev.slot).name : '';
       logAssign('tracker: ' + ev.type, { slot: ev.slot, player: who, trackId: ev.trackId ?? null, reason: ev.reason || '', by: ev.by || '', lostMs: ev.lostMs ?? null,
-        runMs: rt === null ? null : Math.round(rt), scale: ev.scale ?? null, framing: ev.framing || '' });
+        runMs: rt === null ? null : Math.round(rt), scale: ev.scale ?? null, framing: ev.framing || '',
+        facing: ev.facing || '', majority: ev.majority ?? null, cameraIs: ev.setting || '', kneeDrop: ev.kneeDrop ?? null, withSlot: ev.withSlot ?? null });
       if (ev.type === 'unsure') { addLog('info', who + ': not sure this is still them (' + ev.reason + '). Tap them to confirm.'); }
       else if (ev.type === 'lost' && live) { addLog('info', who + ' left the picture.'); }
       else if (ev.type === 'reacquired' && live) { addLog('info', who + ' is back.'); }
@@ -960,6 +1005,7 @@
     resizeOverlay();
     draw(now);
     renderPrompt(frame);
+    paintRecording(now);
     if (remote.on) { renderRemote(); }                  // chips, hint and GO follow every frame, not a half-second timer
   }
 
@@ -970,7 +1016,7 @@
     // a called move seen being done is cheered straight away; the verdict below still waits for the window to close
     for (const c of state.scorer.cheers(rt)) {
       const sent = !state.dryRun;
-      if (sent) { sendCheer(c); }
+      if (sent) { sendCheer(c); addToast(c.playerId, c.move); }
       diagCheer(c, rt, sent);
       if (rec.log) { rec.log.verdicts.push({ wallMs: Date.now(), decidedAtRunMs: Math.round(rt), eventIndex: c.eventIndex, playerId: c.playerId, name: c.name, cheer: c.move, moveRunMs: c.moveT, sentToTv: sent }); }
     }
@@ -1065,6 +1111,9 @@
         d.maxRise = hi(d.maxRise, m.rise); d.minRise = lo(d.minRise, m.rise); d.maxHeadRise = hi(d.maxHeadRise, m.headRise); d.minHeadRise = lo(d.minHeadRise, m.headRise);
         d.maxShift = hi(d.maxShift, m.shift); d.minShift = lo(d.minShift, m.shift); d.maxTilt = hi(d.maxTilt, m.tilt); d.minTilt = lo(d.minTilt, m.tilt);
         d.maxUpSpeed = hi(d.maxUpSpeed, m.upSpeed); d.scale = m.scale;
+        d.facing = m.facing; d.facingMajority = m.facingMajority;
+        if (m.sitting) { d.sittingFrames = (d.sittingFrames || 0) + 1; }
+        if (m.sideBlind) { d.sidewaysNotJudgedFrames = (d.sidewaysNotJudgedFrames || 0) + 1; }
         if (m.moved) { d.movedFrames++; }
         if (m.settling) { d.settlingFrames++; }
       }
@@ -1205,6 +1254,83 @@
     geo.turn = turn; geo.ft = ft; geo.picW = pic.w; geo.picH = pic.h;
   }
   // The camera frame turned upright, for the detector (it is far worse at people lying on their side) and the recorder.
+  // ---------- the saved video: the camera picture with what the parent saw painted on ----------
+  const paint = { canvas: null, g: null, toasts: [], ms: 0, frames: 0 };
+  const REC_MAX_WIDTH = 1280;
+  function paintCanvas() {
+    if (!geo.picW || !geo.picH) { return null; }
+    if (!paint.canvas) { paint.canvas = document.createElement('canvas'); paint.g = paint.canvas.getContext('2d', { alpha: false }); }
+    const k = Math.min(1, REC_MAX_WIDTH / geo.picW), w = Math.round(geo.picW * k / 2) * 2, h = Math.round(geo.picH * k / 2) * 2;
+    if (paint.canvas.width !== w || paint.canvas.height !== h) { paint.canvas.width = w; paint.canvas.height = h; }
+    return paint.canvas;
+  }
+  function pill(g, text, x, y, fs, opts) {
+    // a rounded label; x,y = centre (or left edge with opts.left). Returns its width.
+    g.font = 'bold ' + Math.round(fs) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    g.textBaseline = 'middle';
+    const disc = opts.icon ? fs * 1.35 : 0, tw = g.measureText(text).width, pad = fs * 0.6, w = disc + tw + pad * (disc ? 1.5 : 2), h = fs * 1.8;
+    const left = opts.left ? x : x - w / 2;
+    g.fillStyle = opts.bg || 'rgba(30,27,46,.78)';
+    g.beginPath(); g.roundRect(left, y - h / 2, w, h, h / 2); g.fill();
+    if (opts.icon) {
+      g.fillStyle = opts.iconBg || '#fff'; g.beginPath(); g.arc(left + h / 2, y, h * 0.4, 0, Math.PI * 2); g.fill();
+      g.font = Math.round(fs * 1.0) + 'px sans-serif'; g.textAlign = 'center'; g.fillStyle = '#000'; g.fillText(opts.icon, left + h / 2, y + fs * 0.05);
+      g.font = 'bold ' + Math.round(fs) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    }
+    g.textAlign = 'left'; g.fillStyle = opts.color || '#fff';
+    g.fillText(text, left + (disc ? h * 0.5 + disc * 0.5 + pad * 0.25 : pad), y + fs * 0.04);
+    return w;
+  }
+  const CHEER_WORDS = { jump: 'Great jump', duck: 'Nice duck', left: 'Good dodge', right: 'Good dodge' };
+  function addToast(playerId, move) {
+    const p = state.players.find((x) => x.id === playerId);
+    paint.toasts.push({ text: '⭐ ' + (CHEER_WORDS[move] || 'Well done') + (p ? ', ' + p.name : '') + '!', until: performance.now() + 1800, color: p && typeof p.color === 'string' ? p.color : '#22C55E' });
+    if (paint.toasts.length > 3) { paint.toasts.shift(); }
+  }
+  // One pass per camera frame, only while recording: picture, the screen's own overlay, then the corner labels.
+  function paintRecording(now, force) {
+    if ((!rec.recorder || !rec.overlays) && !force) { return; }
+    const c = paintCanvas(), g = paint.g;
+    if (!c) { return; }
+    const t0 = performance.now(), W = c.width, H = c.height, v = el.video;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const src = geo.ft ? geo.canvas : v;                 // (a frame that arrives on its side was already turned upright for the detector)
+    if (src && (geo.ft || v.videoWidth)) {
+      if (state.mirrored) { g.translate(W, 0); g.scale(-1, 1); }
+      g.drawImage(src, 0, 0, W, H);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    // name tags, costumes, rings (and the skeleton only if the debug overlay is on): exactly what is on the screen
+    if (el.overlay.width && el.overlay.height) { g.drawImage(el.overlay, 0, 0, W, H); }
+    const u = H / 720, st = state.status, rt = runClock(now);
+    // the call-out being played
+    const up = (state.scorer && rt !== null) ? state.scorer.upcoming(rt) : null;
+    if (up && up.event && rt >= up.event.t && rt <= up.event.hitT + 900) {
+      // the words on the TV's banner ("AISHA, JUMP!"); built here when the recipe carries none
+      const b = up.event.banner, name = up.event.target === 'all' ? 'Everybody' : (up.players[0] ? up.players[0].name : '');
+      const words = String((b && typeof b === 'object' ? b.main : b) || (up.event.move ? (name ? name + ', ' : '') + MOVE_WORD[up.event.move] + '!' : '')).toUpperCase();
+      if (words) { pill(g, words, W / 2, 46 * u, 30 * u, { bg: up.event.trick ? 'rgba(108,77,246,.88)' : 'rgba(30,27,46,.82)' }); }
+    }
+    // each player's stars, bottom left
+    let x = 18 * u;
+    if (st && isLiveState(st.state)) {
+      state.players.forEach((p, i) => {
+        const who = playerFor(i);
+        x += pill(g, who.name + '  ⭐ ' + starsFor(who.id), x, H - 34 * u, 22 * u, { left: true, icon: who.icon, iconBg: who.color }) + 10 * u;
+      });
+    }
+    // cheers
+    paint.toasts = paint.toasts.filter((q) => q.until > now);
+    paint.toasts.forEach((q, i) => { pill(g, q.text, W / 2, H * 0.24 + i * 62 * u, 34 * u, { bg: q.color }); });
+    // the mark
+    g.font = 'bold ' + Math.round(18 * u) + 'px "Arial Rounded MT Bold", "Trebuchet MS", Arial, sans-serif';
+    g.textAlign = 'right'; g.textBaseline = 'alphabetic'; g.fillStyle = 'rgba(255,255,255,.72)';
+    g.fillText('RunPlay', W - 16 * u, H - 16 * u);
+    g.textAlign = 'left';
+    const took = performance.now() - t0;
+    paint.ms += (took - paint.ms) * (paint.frames++ ? 0.1 : 1);
+  }
+
   function uprightFrame() {
     const v = el.video;
     if (!geo.canvas) { geo.canvas = document.createElement('canvas'); geo.ctx = geo.canvas.getContext('2d', { alpha: false }); }
@@ -1983,9 +2109,8 @@
     state.players.forEach((p, i) => {
       const q = people.find((x) => x.slot === i);
       if (!q) { return; }
-      if (!behindName && state.view === 'front' && q.visible && q.facingAway) { behindName = p.name; }
       if (!stillName && q.visible && (q.state === 'calibrating' || (q.metrics && (q.metrics.moved || q.metrics.settling)))) { stillName = p.name; }
-      if (!lostName && q.state === 'lost' && q.lostMs > 1500) { lostName = p.name; }
+      if (!lostName && q.state === 'lost' && q.lostMs > 700) { lostName = p.name; }
     });
     if (remote.note && now > remote.noteUntil) { remote.note = ''; }
     const manual = state.tracker.mode() === 'manual';
@@ -2049,7 +2174,7 @@
       const who = playerFor(i);
       const on = running ? true : (manual && tagged[i]);
       return { i: i, icon: who.icon, color: who.color, cls: on ? 'on' : (i === next ? 'next' : ''), text: who.name + (running ? ' ' : (on ? ' ✓' : '')),
-        small: running ? '⭐ ' + starsFor(who.id) : '' };
+        small: running ? ('⭐ ' + starsFor(who.id) + (Ui.chipNote(people.find((x) => x.slot === i)) ? ' · ' + Ui.chipNote(people.find((x) => x.slot === i)) : '')) : '' };
     });
     const sig = phase === 'results' ? '' : JSON.stringify(chips);
     if (sig !== remote.chipSig) {
@@ -2096,8 +2221,9 @@
       // (outside the signature check: the video finishes a moment after the results arrive)
       const vn = videoNote();
       el.rSaveVideo.hidden = !rec.last;
-      el.rRecNote.hidden = !(vn.wanted && vn.problem);
-      el.rRecNote.textContent = vn.problem ? 'No video of this run: ' + vn.problem + '.' : '';
+      const line = vn.problem ? 'No video of this run: ' + vn.problem + '.' : (vn.audio.problem ? 'The video has no sound: ' + vn.audio.problem + '.' : '');
+      el.rRecNote.hidden = !(vn.wanted && line);
+      el.rRecNote.textContent = line;
     } else { remote.resSig = ''; }
 
     if (!el.rSheet.hidden) { renderSheet(); }
@@ -2109,6 +2235,7 @@
     el.sBack.setAttribute('aria-pressed', String(state.view === 'back'));
     el.sSide.setAttribute('aria-pressed', String(state.view === 'side'));
     el.sCostumes.checked = state.costumes;
+    el.sSound.checked = wantsSound(); el.sSound.disabled = !rec.supported;
     el.sRecord.checked = wantsVideo(); el.sRecord.disabled = !rec.supported;
     el.sPractice.checked = state.dryRun;
     el.sDebug.checked = state.debug;
@@ -2204,6 +2331,7 @@
   el.sBack.addEventListener('click', () => { setView('back'); renderSheet(); });
   el.sSide.addEventListener('click', () => { setView('side'); renderSheet(); });
   el.sCostumes.addEventListener('change', () => setCostumes(el.sCostumes.checked));
+  el.sSound.addEventListener('change', () => { remember(SOUND_KEY, el.sSound.checked); if (el.sSound.checked) { ensureMic(); } });
   el.sRecord.addEventListener('change', () => { el.recAuto.checked = el.sRecord.checked; el.recAuto.dispatchEvent(new Event('change')); });
   el.sPractice.addEventListener('change', () => applyDry(el.sPractice.checked, true));
   el.sDebug.addEventListener('change', () => { state.debug = el.sDebug.checked; remember(DEBUG_KEY, state.debug); });
@@ -2232,6 +2360,7 @@
     rec.autoOn = el.recAuto.checked;
     remember(REC_KEY, rec.autoOn);
     remember(REC_OFF_KEY, !rec.autoOn);                  // an explicit "off" also holds for runs sent with "Record this run"
+    if (rec.autoOn) { ensureMic(); }
     // switched on while a run is already going: start now
     const st = state.status && state.status.state;
     if (rec.autoOn && !rec.recorder && (st === 'ready' || st === 'playing' || st === 'paused')) { startRecording('run'); }
@@ -2253,6 +2382,7 @@
     setFakePoses(fn) { state.fakePoses = fn || null; },
     details() { return JSON.parse(buildDetails()); },
     uploaded() { return diag.uploaded; },
+    videoFile() { return rec.last ? rec.last.videoFile : null; },     // for tests: the video kept on this device
     debugText: debugText,
     // for tests with a pretend TV: as if the camera had just seen this player do this move
     pretendMove(playerId, move) { const rt = runClock(); if (state.scorer && rt !== null) { state.scorer.noteDetection(playerId, rt, move); settleVerdicts(); } return rt; },

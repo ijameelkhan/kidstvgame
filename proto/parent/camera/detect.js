@@ -61,7 +61,7 @@ var RunPlayDetect = (function () {
                                     //     shoulders look narrow when a person turns and the head sits low when they bow
     TOO_CLOSE_SHOULDER_WIDTH: 0.45, // shoulders wider than this share of the frame height: standing too close to calibrate
     TOO_CLOSE_SHOULDER_Y: 0.72,     // shoulders lower than this in the picture while standing: no room to see a duck
-    DUPLICATE_DIST: 0.25,           // two poses whose shoulder centres are this close (units) are the same person seen twice
+    DUPLICATE_DIST: 0.4,            // two poses whose shoulder centres are this close (units) are the same person seen twice
     HIPS_SEEN_SHARE: 0.7,           // hips / knees must be seen in this share of the calibration frames to be relied on
 
     // --- calibration ("stand still for 2 seconds") ---
@@ -118,6 +118,18 @@ var RunPlayDetect = (function () {
     REST_MIN_FRAMES: 6,             // and the next step right is measured from there.
     RETURN_HOME_MS: 2000,           // after settling in the new place, going back the other way within this long is "coming back", not a new move
     DUCK_NO_REBASE_MS: 6000,        // a duck held this long is still a duck, not a new standing pose
+    SIT_THIGH: 0.22,                // knees about level with the hips (hip-to-knee drop under this share of the torso) for a while = sitting:
+    SIT_STAND: 0.30,                // a tagged player who sits out is not scored at all (standing again: above this)
+    SIT_TC_MS: 4000,                // "for a while": long enough that a duck is not sitting
+    FACE_MIN_DX: 0.2,               // shoulders must be at least this far apart (units) to say which way a player faces
+    FACE_TC_MS: 2000,               // which way round the shoulders have mostly been over about this long ...
+    FACE_DECIDE: 0.3,               // ... decides front / behind once the majority is this clear (-1..1); in between, the last answer stands
+    FACE_MIXED_MS: 3000,            // no clear majority for this long: left and right are not scored (jump and duck still are)
+    GHOST_AGE_MS: 600,              // a "person" younger than this right on top of a player is the same person seen twice, not a passer-by
+    TWIN_BORN_MS: 1500,             // a person who appeared this shortly before a player's track ended, on the same spot, is that player
+    UNSURE_CLEAR_MS: 2500,          // "unsure who is who" clears by itself after this long with nobody else close by
+    CALIB_GIVE_UP_MS: 3500,         // a tagged player who will not stand still: after this long take their usual pose over the last while
+    CALIB_ROLL_MS: 1500,
     REBASE_STILL_MS: 2500,          // standing still somewhere else for this long ...
     REBASE_TOL: 0.14,               // (still = everything within this range) ...
     REBASE_MIN_FRAMES: 12,          // ... becomes the new baseline,
@@ -234,6 +246,32 @@ var RunPlayDetect = (function () {
       return list.slice().sort(function (a, b) { return f * sign * (b.f.cx - a.f.cx); });
     }
 
+    // Which way a player faces, from which shoulder the model calls "left": at the larger x = facing the camera.
+    // One frame proves nothing (the labels flicker, more so from behind); the majority over a second or so does.
+    // Returns the direction of the player's OWN left in the picture: +1 larger x, -1 smaller x, 0 = cannot tell.
+    function noteFacing(sl, f, t, unit) {
+      if (view === 'side') { return 0; }
+      var prior = view === 'back' ? -1 : 1;
+      if (sl.face === undefined || sl.face === null) { sl.face = prior * 0.5; sl.facing = prior > 0 ? 'front' : 'back'; sl.faceT = t; sl.faceClearT = t; }
+      var e = f.shoulderDx * aspect / unit;
+      if (Math.abs(e) >= T.FACE_MIN_DX) {
+        var a = 1 - Math.exp(-Math.max(1, Math.min(500, t - sl.faceT)) / T.FACE_TC_MS);
+        sl.face += ((e > 0 ? 1 : -1) - sl.face) * a;
+      }
+      sl.faceT = t;
+      var was = sl.facing;
+      if (sl.face >= T.FACE_DECIDE) { sl.facing = 'front'; sl.faceClearT = t; }
+      else if (sl.face <= -T.FACE_DECIDE) { sl.facing = 'back'; sl.faceClearT = t; }
+      var mixed = t - sl.faceClearT > T.FACE_MIXED_MS;
+      if (sl.facing !== was || mixed !== !!sl.faceMixed) {
+        sl.faceMixed = mixed;
+        if (sl.since) { sl.since.left = null; sl.since.right = null; }
+        if (sl.armed) { sl.armed.left = false; sl.armed.right = false; }   // re-armed once they are back at their resting place
+        note('facing', sl.index, { trackId: sl.trackId, facing: mixed ? 'cannot tell' : sl.facing, majority: Math.round(sl.face * 100) / 100, setting: view });
+      }
+      if (mixed) { return 0; }
+      return (sl.facing === 'back' ? -1 : 1) * (mirroredInput ? -1 : 1);
+    }
     function freshState(sl) {
       sl.armed = { jump: true, duck: true, left: true, right: true };
       sl.since = { duck: null, left: null, right: null };
@@ -307,9 +345,43 @@ var RunPlayDetect = (function () {
       note('confirmed', slotIndex, { trackId: sl.trackId });
       return true;
     }
+    // Two players came right up to each other and the tags may have changed over. Each went in looking a certain way
+    // (facing the camera or not, sitting or not); if each now looks like the OTHER did, the tags are put back.
+    function untangle(sl, t) {
+      if (!sl.sig || !/crossed/.test(sl.unsureWhy || '')) { return false; }
+      for (var i = 0; i < slots.length; i++) {
+        var o = slots[i];
+        if (o === sl || o.state !== 'unsure' || !o.sig || !/crossed/.test(o.unsureWhy || '') || o.trackId === null || sl.trackId === null) { continue; }
+        var nowA = { front: (sl.face || 0) >= 0, sure: Math.abs(sl.face || 0) >= T.FACE_DECIDE }, nowB = { front: (o.face || 0) >= 0, sure: Math.abs(o.face || 0) >= T.FACE_DECIDE };
+        var swap = '';
+        if (sl.sig.sure && o.sig.sure && nowA.sure && nowB.sure && sl.sig.front !== o.sig.front && nowA.front === o.sig.front && nowB.front === sl.sig.front) {
+          swap = 'after crossing, each looked like the other had (which way they face)';
+        } else if (sl.sig.sitting !== o.sig.sitting) {
+          // one of them was sitting: whoever is on that seat now is the one who was sitting
+          var sitter = sl.sig.sitting ? sl : o, other = sitter === sl ? o : sl, ta = trackById(sitter.trackId), tb = trackById(other.trackId);
+          if (ta && tb && sitter.sig.x !== null) {
+            var da = Math.sqrt(Math.pow((ta.c.x - sitter.sig.x) * aspect, 2) + Math.pow(ta.c.y - sitter.sig.y, 2)) / sitter.sig.unit;
+            var db = Math.sqrt(Math.pow((tb.c.x - sitter.sig.x) * aspect, 2) + Math.pow(tb.c.y - sitter.sig.y, 2)) / sitter.sig.unit;
+            if (da > 1.5 && db < 0.75) { swap = 'after crossing, the other one was on the seat of the player who was sitting'; }
+          }
+        }
+        if (swap) {
+          var tmp = sl.trackId; sl.trackId = o.trackId; o.trackId = tmp;
+          [sl, o].forEach(function (x) {
+            x.s = null; x.hist = []; x.face = (x.sig.front ? 1 : -1) * 0.6; x.facing = x.sig.front ? 'front' : 'back'; x.faceClearT = t; x.sit = null; x.sitting = x.sig.sitting;
+            x.rebaseAt = t + T.RETURN_REBASE_MS; x.settleUntil = x.rebaseAt + T.SETTLE_MS; x.lastT = -Infinity;
+          });
+          note('swapped back', sl.index, { withSlot: o.index, reason: swap });
+          return true;
+        }
+      }
+      return false;
+    }
     function markUnsure(sl, why) {
       if (sl.state !== 'ok') { return; }
       sl.state = 'unsure'; sl.unsureWhy = why;
+      sl.sig = { front: (sl.face || 0) >= 0, sure: Math.abs(sl.face || 0) >= T.FACE_DECIDE, sitting: !!sl.sitting,
+        x: sl.lastC ? sl.lastC.x : null, y: sl.lastC ? sl.lastC.y : null, unit: (sl.base && sl.base.unit) || sl.lastSize };   // what they looked like, and where they were, going in
       note('unsure', sl.index, { trackId: sl.trackId, reason: why });
     }
 
@@ -362,10 +434,17 @@ var RunPlayDetect = (function () {
       base.framing = base.thigh !== null ? 'full' : 'upper';
       // shoulders the wrong way round: back to camera or mirrored feed (a hint only; labels are not trusted from behind or the side)
       base.facingAway = view === 'front' && sign * median(c.dx) * aspect < -0.25 * base.unit;
+      // share of frames with the "left" shoulder at the larger x, as -1..1 (null when the shoulders were never spread enough to say)
+      var fr = 0, bk = 0;
+      for (var q = 0; q < c.dx.length; q++) { if (Math.abs(c.dx[q]) * aspect >= T.FACE_MIN_DX * base.unit) { if (c.dx[q] > 0) { fr++; } else { bk++; } } }
+      base.dxShare = (fr + bk) ? (fr - bk) / (fr + bk) : null;
       return base;
     }
     function becomeReady(sl, base, t) {
       base.takenT = t; base.takenWhy = 'calibrated'; base.restT = t;
+      // start from what the shoulders said while they stood still
+      if (view !== 'side' && base.dxShare !== null) { sl.face = base.dxShare; sl.facing = base.dxShare >= 0 ? 'front' : 'back'; sl.faceT = t; sl.faceClearT = t; sl.faceMixed = false;
+        note('facing', sl.index, { trackId: sl.trackId, facing: sl.facing, majority: Math.round(sl.face * 100) / 100, setting: view }); }
       sl.base = base; sl.state = 'ok'; sl.cal = null; sl.s = null; sl.hist = [];
       sl.lastT = t; sl.lastC = { x: base.cx, y: base.sy }; sl.lastSize = base.unit;
       sl.settleUntil = -Infinity; sl.rebaseAt = null;
@@ -586,9 +665,21 @@ var RunPlayDetect = (function () {
       var rise = (b.sy - cur.sy) / U;
       var headRise = (b.headY !== null && cur.headY !== null) ? (b.headY - cur.headY) / U : null;
       var hipRise = (b.hy !== null && cur.hy !== null) ? (b.hy - cur.hy) / U : null;
-      var shift = sign * (cur.cx - b.cx) * aspect / U;
+      // sitting out? (a child on the sofa is still tagged; their fidgeting must not be scored as wrong moves)
+      if (cur.thigh !== null && cur.torso !== null && cur.torso > 0) {
+        var tr2 = cur.thigh / cur.torso;
+        if (sl.sit === undefined || sl.sit === null) { sl.sit = tr2; }
+        else { sl.sit += (tr2 - sl.sit) * (1 - Math.exp(-Math.max(1, Math.min(500, gap)) / T.SIT_TC_MS)); }
+        var wasSitting = !!sl.sitting;
+        if (sl.sit < T.SIT_THIGH) { sl.sitting = true; } else if (sl.sit > T.SIT_STAND) { sl.sitting = false; }
+        if (sl.sitting !== wasSitting) { note(sl.sitting ? 'sitting' : 'standing', sl.index, { trackId: sl.trackId, kneeDrop: Math.round(sl.sit * 100) / 100 }); }
+      }
+      var own = noteFacing(sl, f, t, U);            // per player: +1 / -1 = where their own left is, 0 = cannot tell
+      var sideBlind = view !== 'side' && own === 0;
+      var sgn = own === 0 ? sign : own;
+      var shift = sgn * (cur.cx - b.cx) * aspect / U;
       var lean = cur.hx !== null ? (cur.sx - cur.hx) : null;
-      var tilt = (b.lean !== null && lean !== null) ? sign * (lean - b.lean) * aspect / U : null;
+      var tilt = (b.lean !== null && lean !== null) ? sgn * (lean - b.lean) * aspect / U : null;
       var torsoRatio = (b.torso !== null && cur.torso !== null) ? cur.torso / b.torso : null;
       var unitNow = unitOf(cur, b.unitFrom), upNow = unitOf(cur, 'upper');
       var scale = sizeRatio(b, cur.sw, cur.sy, cur.headY, cur.torso);
@@ -599,7 +690,8 @@ var RunPlayDetect = (function () {
       var speed = maxSpeed(sl.hist, t);
 
       sl.metrics = { rise: rise, headRise: headRise, hipRise: hipRise, shift: shift, tilt: tilt, torsoRatio: torsoRatio, upSpeed: speed, unit: U, unitFrom: b.unitFrom,
-        scale: scale, moved: moved, settling: t < sl.settleUntil || sl.rebaseAt !== null };
+        scale: scale, moved: moved, settling: t < sl.settleUntil || sl.rebaseAt !== null,
+        facing: view === 'side' ? 'side' : (sideBlind ? 'cannot tell' : sl.facing), facingMajority: Math.round((sl.face || 0) * 100) / 100, sideBlind: sideBlind, sitting: !!sl.sitting };
 
       if (sl.rebaseAt !== null && t >= sl.rebaseAt) {
         // Back after a long absence: whatever they have been doing since they came back is the new standing pose.
@@ -610,6 +702,7 @@ var RunPlayDetect = (function () {
         return;
       }
       if (t < sl.settleUntil) { return; }
+      if (sl.sitting) { sl.since = { duck: null, left: null, right: null }; return; }
       if (moved) {
         // Walked closer or further away (or the camera moved): the standing pose is no good. Judge nothing against it;
         // as soon as they stand still, take where they are now.
@@ -649,7 +742,7 @@ var RunPlayDetect = (function () {
       else if (!sl.armed.duck && drop < T.DUCK_DROP * R) { sl.armed.duck = true; }
 
       // left / right (not from the side: a lean towards or away from the camera cannot be seen)
-      if (view !== 'side') {
+      if (view !== 'side' && !sideBlind) {
         var tl = tilt === null ? 0 : tilt;
         var leftCond = shift >= T.LEAN_SHIFT || tl >= T.LEAN_TILT;
         var rightCond = shift <= -T.LEAN_SHIFT || tl <= -T.LEAN_TILT;
@@ -693,11 +786,15 @@ var RunPlayDetect = (function () {
       for (var i = 0; i < tracks.length; i++) {
         var tr = tracks[i];
         if (!tr.matched || slotOfTrack(tr.id)) { continue; }
-        if (tr.bornT <= sl.lastT) {                    // was already in the picture when they left: a bystander
-          old.push({ tr: tr, d: Math.abs(tr.c.x - sl.lastC.x), sameSize: false });
+        var ratio = tr.size / sl.lastSize;
+        if (tr.bornT <= sl.lastT) {                    // was already in the picture when they left: a bystander ...
+          var odx = (tr.c.x - sl.lastC.x) * aspect, ody = tr.c.y - sl.lastC.y, od = Math.sqrt(odx * odx + ody * ody) / unit;
+          // ... unless they appeared only just before, on the very spot: the model saw the player twice and the tag was on the copy that went
+          if (sl.lastT - tr.bornT <= T.TWIN_BORN_MS && od <= T.CROSS_DIST * 2 && ratio <= T.REACQUIRE_SIZE_RATIO && ratio >= 1 / T.REACQUIRE_SIZE_RATIO) {
+            near.push({ tr: tr, d: od, sameSize: true, twin: true });
+          } else { old.push({ tr: tr, d: Math.abs(tr.c.x - sl.lastC.x), sameSize: false }); }
           continue;
         }
-        var ratio = tr.size / sl.lastSize;
         var sameSize = ratio <= T.REACQUIRE_SIZE_RATIO && ratio >= 1 / T.REACQUIRE_SIZE_RATIO;
         var dx = (tr.c.x - sl.lastC.x) * aspect, dy = tr.c.y - sl.lastC.y;
         var d = Math.sqrt(dx * dx + dy * dy) / unit;
@@ -753,8 +850,17 @@ var RunPlayDetect = (function () {
       }
       // figures much smaller than the biggest person are background (the TV picture, a poster)
       valid = valid.filter(function (v) { return v.f.size >= biggest * T.BACKGROUND_SIZE_RATIO; });
-      // the model sometimes reports one person twice: keep the bigger of two poses on the same spot
-      valid.sort(function (a, b) { return b.f.size - a.f.size; });
+      // the model sometimes reports one person twice: of two poses on the same spot keep the one that carries on from
+      // where somebody already was (else the bigger), so a tag does not hop onto the copy
+      for (i = 0; i < valid.length; i++) {
+        var nearestTrack = Infinity;
+        for (var w = 0; w < tracks.length; w++) {
+          var wx = (valid[i].f.cx - tracks[w].c.x) * aspect, wy = valid[i].f.cy - tracks[w].c.y;
+          nearestTrack = Math.min(nearestTrack, Math.sqrt(wx * wx + wy * wy) / tracks[w].size);
+        }
+        valid[i].near = nearestTrack;
+      }
+      valid.sort(function (a, b) { return (a.near !== b.near && (isFinite(a.near) || isFinite(b.near))) ? a.near - b.near : b.f.size - a.f.size; });
       var kept = [];
       for (i = 0; i < valid.length; i++) {
         var dup = false;
@@ -789,6 +895,8 @@ var RunPlayDetect = (function () {
             var sa = slotOfTrack(a.id), sb = slotOfTrack(b.id);
             if (!sa && !sb) { continue; }
             var dx = (a.c.x - b.c.x) * aspect, dy = a.c.y - b.c.y;
+            // (a "person" who has only just appeared on top of a player is that player seen twice, not somebody passing)
+            if (Math.min(t - a.bornT, t - b.bornT) < T.GHOST_AGE_MS) { continue; }
             if (Math.sqrt(dx * dx + dy * dy) / Math.max(a.size, b.size) < T.CROSS_DIST) {
               if (sa) { markUnsure(sa, sb ? 'crossed with another player' : 'someone walked right past'); }
               if (sb) { markUnsure(sb, sa ? 'crossed with another player' : 'someone walked right past'); }
@@ -807,16 +915,46 @@ var RunPlayDetect = (function () {
           sl.visible = false;
           var entry = { slot: i, state: sl.state, trackId: sl.trackId, poseIndex: -1, visible: false, calibrating: sl.state === 'calibrating',
             progress: 0, metrics: null, framing: null, body: sl.base ? sl.base.unitFrom : null, unsure: sl.state === 'unsure', unsureWhy: sl.unsureWhy || '',
-            facingAway: !!(sl.base && sl.base.facingAway), lostMs: (sl.state === 'lost' && isFinite(sl.lastT)) ? t - sl.lastT : null };
+            facingAway: !!(sl.base && sl.base.facingAway), facing: view === 'side' ? 'side' : (sl.faceMixed ? 'cannot tell' : (sl.facing || null)), sitting: !!sl.sitting, lostMs: (sl.state === 'lost' && isFinite(sl.lastT)) ? t - sl.lastT : null };
+          if (tr && tr.matched && sl.state === 'unsure') {
+            // nobody near them for a while: it is them. (Nobody taps "confirm" in a living room, and a run must not go unscored.)
+            var crowded = false;
+            for (var q2 = 0; q2 < tracks.length; q2++) {
+              var o2 = tracks[q2];
+              if (o2 === tr || !o2.matched || t - o2.bornT < T.GHOST_AGE_MS) { continue; }
+              var ux = (o2.c.x - tr.c.x) * aspect, uy = o2.c.y - tr.c.y;
+              if (Math.sqrt(ux * ux + uy * uy) / Math.max(o2.size, tr.size) < T.CROSS_DIST * 2) { crowded = true; break; }
+            }
+            if (crowded || sl.clearSince === undefined || sl.clearSince === null) { sl.clearSince = t; }
+            else if (t - sl.clearSince >= T.UNSURE_CLEAR_MS) {
+              untangle(sl, t);
+              tr = trackById(sl.trackId);
+              sl.state = 'ok'; sl.unsureWhy = ''; sl.wasUnsure = false; sl.clearSince = null;
+              note('confirmed', i, { trackId: sl.trackId, by: 'itself: nobody else close for a while' });
+              entry.state = 'ok'; entry.unsure = false; entry.unsureWhy = '';
+            }
+          } else if (sl.state !== 'unsure') { sl.clearSince = null; }
           if (tr && tr.matched) {
             entry.poseIndex = tr.poseIndex; entry.visible = true; entry.framing = tr.f.framing;
             if (sl.state === 'calibrating') {
+              // a child who will not stand still: keep what they looked like lately, and use that after a while
+              if (!sl.roll) { sl.roll = []; sl.rollSince = t; }
+              sl.roll.push({ t: t, f: tr.f });
+              while (sl.roll.length && sl.roll[0].t < t - T.CALIB_ROLL_MS) { sl.roll.shift(); }
               if (!sl.cal || !candStill(sl.cal.c, tr.f)) { sl.cal = { c: newCand(tr.f), startT: t }; }
               candAdd(sl.cal.c, tr.f);
               sl.lastT = t; sl.lastC = { x: tr.f.cx, y: tr.f.cy }; sl.lastSize = tr.f.size;
               entry.progress = Math.min(1, (t - sl.cal.startT) / T.CALIB_MS);
-              if (t - sl.cal.startT >= T.CALIB_MS && sl.cal.c.n >= T.CALIB_MIN_FRAMES) {
-                becomeReady(sl, candBase(sl.cal.c), t);
+              var usual = null;
+              if (t - sl.rollSince >= T.CALIB_GIVE_UP_MS && sl.roll.length >= T.CALIB_MIN_FRAMES && !sl.roll.some(function (x) { return x.f.close; })) {
+                usual = newCand(sl.roll[0].f);
+                for (var r2 = 0; r2 < sl.roll.length; r2++) { candAdd(usual, sl.roll[r2].f); }
+              }
+              if ((t - sl.cal.startT >= T.CALIB_MS && sl.cal.c.n >= T.CALIB_MIN_FRAMES) || usual) {
+                var still = t - sl.cal.startT >= T.CALIB_MS && sl.cal.c.n >= T.CALIB_MIN_FRAMES;
+                becomeReady(sl, candBase(still ? sl.cal.c : usual), t);
+                if (!still) { sl.base.takenWhy = 'would not stand still: their usual pose over the last while'; }
+                sl.roll = null;
                 entry.state = 'ok'; entry.calibrating = false; entry.body = sl.base.unitFrom;
               }
             } else if (sl.base) {
@@ -888,7 +1026,7 @@ var RunPlayDetect = (function () {
     }
     for (i = 0; i < frame.people.length; i++) {
       p = frame.people[i];
-      if (!p.calibrating && scorer.players[p.slot]) { scorer.notePresence(scorer.players[p.slot].id, tRun, p.visible, p.unsure); }
+      if (!p.calibrating && scorer.players[p.slot]) { scorer.notePresence(scorer.players[p.slot].id, tRun, p.visible, p.unsure, !!(p.metrics && p.metrics.sideBlind), !!(p.metrics && p.metrics.sitting)); }
     }
   }
 
@@ -1051,16 +1189,16 @@ var RunPlayDetect = (function () {
       d.push({ t: tRun, move: move });
     }
     // unsure: the tracker is not certain this is still the same person (waiting for a tap).
-    function notePresence(playerId, tRun, visible, unsure) {
-      if (seen[playerId]) { seen[playerId].push({ t: tRun, v: !!visible, u: !!unsure }); }
+    function notePresence(playerId, tRun, visible, unsure, sideBlind, sitting) {
+      if (seen[playerId]) { seen[playerId].push({ t: tRun, v: !!visible, u: !!unsure, b: !!sideBlind, o: !!sitting }); }
     }
 
     function judge(ev, index, p) {
       var w = windowOf(ev);
-      var frames = 0, vis = 0, unsure = 0, i;
+      var frames = 0, vis = 0, unsure = 0, blind = 0, sat = 0, i;
       var s = seen[p.id];
       for (i = 0; i < s.length; i++) {
-        if (s[i].t >= w.from && s[i].t <= w.to) { frames++; if (s[i].v) { vis++; } if (s[i].u) { unsure++; } }
+        if (s[i].t >= w.from && s[i].t <= w.to) { frames++; if (s[i].v) { vis++; } if (s[i].u) { unsure++; } if (s[i].b) { blind++; } if (s[i].o) { sat++; } }
       }
       var inWin = [];
       var d = dets[p.id];
@@ -1079,9 +1217,15 @@ var RunPlayDetect = (function () {
       if (sideView && (ev.move === 'left' || ev.move === 'right')) {
         res.outcome = 'notscored';
         res.note = 'not scored (side view)';
+      } else if (vis && sat > vis * 0.5) {
+        res.outcome = 'notscored';
+        res.note = 'not scored (sitting out)';
       } else if (frames && unsure > frames * T.UNSURE_FRACTION) {
         res.outcome = 'notscored';
         res.note = 'not scored (unsure)';
+      } else if ((ev.move === 'left' || ev.move === 'right') && !hit && vis && blind > vis * 0.5) {
+        res.outcome = 'notscored';
+        res.note = 'not scored (cannot tell which way they face)';
       } else if (!ev.trick && hit) {
         res.outcome = 'done';
         res.moveT = Math.round(hit.t); res.deltaMs = Math.round(hit.t - ev.hitT);
