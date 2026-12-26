@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g15';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g16';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -64,6 +64,86 @@
 
   var WRONG_MOVE = { jump: 'duck', duck: 'jump', left: 'right', right: 'left' };
   var OBSTACLE_FOR = { jump: 'hurdle', duck: 'bar', left: 'block-right', right: 'block-left' };
+
+  // Action moves (build g16): no obstacle in the lanes, a sign over the track says what is coming, and at
+  // hitT every targeted runner does the action. They never cost a heart and the camera's judge is ignored.
+  // leadMs / lenMs as in POSE_TIMING; freeze and tiptoe last the event's holdMs instead of lenMs.
+  var ACTION_TIMING = {
+    clap:   { leadMs: 150, lenMs: 1650 },
+    spin:   { leadMs: 150, lenMs: 1300 },
+    stomp:  { leadMs: 150, lenMs: 1700 },
+    star:   { leadMs: 200, lenMs: 1600 },
+    touch:  { leadMs: 250, lenMs: 1800 },
+    freeze: { leadMs: 100, lenMs: 0, hold: true },
+    tiptoe: { leadMs: 100, lenMs: 0, hold: true }
+  };
+  var HOLD_DEFAULT_MS = 2500;
+  var TOUCH_PARTS = { head: 1, shoulders: 1, knees: 1, toes: 1, ears: 1, tummy: 1 };
+  var DOOR_KINDS = { count: 1, text: 1, emoji: 1, shape: 1, color: 1, art: 1 };
+  var ART_IDS = { big: 1, small: 1, up: 1, down: 1, open: 1, closed: 1, full: 1, empty: 1, happy: 1, sad: 1, day: 1, night: 1,
+                  hot: 1, cold: 1, fast: 1, slow: 1, 'long': 1, 'short': 1 };
+
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  // What a move event is on the TV: 'obstacle' (jump, duck, left, right), 'action', or 'cue' - a move this
+  // build does not know: it gets a plain star sign, a cheer at hitT and the star, and never throws.
+  function moveClass(ev) {
+    var m = ev ? ev.move : null;
+    if (typeof m === 'string' && own(ACTION_TIMING, m)) { return 'action'; }
+    if (typeof m === 'string' && own(OBSTACLE_FOR, m) && !ev.action) { return 'obstacle'; }
+    return 'cue';
+  }
+  function isActionEvent(ev) { return !!ev && ev.type !== 'question' && moveClass(ev) !== 'obstacle'; }
+  function holdOf(ev) {
+    var h = Number(ev.holdMs);
+    return clamp(h === h && h > 0 ? h : HOLD_DEFAULT_MS, 600, 8000);
+  }
+  // { leadMs, lenMs } of the pose a move event asks for.
+  function poseTimingOf(ev, move) {
+    var mv = move || ev.move;
+    if (typeof mv === 'string' && own(POSE_TIMING, mv)) { return POSE_TIMING[mv]; }
+    if (typeof mv === 'string' && own(ACTION_TIMING, mv)) {
+      var a = ACTION_TIMING[mv];
+      if (!a.hold) { return a; }
+      TIMING_TMP.leadMs = a.leadMs; TIMING_TMP.lenMs = holdOf(ev) + a.leadMs;
+      return TIMING_TMP;
+    }
+    return null;
+  }
+  var TIMING_TMP = { leadMs: 0, lenMs: 0 };
+  // How long after hitT an event stays the active one (banner up, pose running).
+  function tailOf(ev) {
+    if (!isActionEvent(ev) || ev.trick) { return ACTIVE_TAIL_MS; }
+    var pt = poseTimingOf(ev);
+    return pt ? Math.max(ACTIVE_TAIL_MS, pt.lenMs - pt.leadMs + 150) : ACTIVE_TAIL_MS;
+  }
+  // The world stands still while EVERYBODY is frozen: ms of run time not scrolled up to tMs.
+  function frozenMs(recipe, tMs) {
+    var evs = recipeEvents(recipe), sum = 0;
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i];
+      if (e.hitT > tMs) { break; }
+      if (e.move === 'freeze' && e.type !== 'question' && e.target === 'all' && !e.trick) { sum += clamp(tMs - e.hitT, 0, holdOf(e)); }
+    }
+    return sum;
+  }
+  // Things in a recipe this build does not know (each named once): 'move:x', 'part:x', 'door:x', 'art:x'.
+  function unknownThings(recipe) {
+    var evs = recipeEvents(recipe), seen = {}, out = [];
+    function add(w) { if (!seen[w]) { seen[w] = 1; out.push(w); } }
+    for (var i = 0; i < evs.length; i++) {
+      var e = evs[i] || {};
+      if (e.type === 'question') {
+        var ds = e.doors || [];
+        for (var j = 0; j < ds.length; j++) {
+          var d = ds[j] || {};
+          if (!own(DOOR_KINDS, String(d.kind))) { add('door:' + String(d.kind)); }
+          else if (d.kind === 'art' && !own(ART_IDS, String(d.art))) { add('art:' + String(d.art)); }
+        }
+      } else if (moveClass(e) === 'cue') { add('move:' + String(e.move)); }
+      else if (e.move === 'touch' && !own(TOUCH_PARTS, String(e.part))) { add('part:' + String(e.part)); }
+    }
+    return out;
+  }
 
   // ---------------------------------------------------------------- helpers
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -114,6 +194,8 @@
     for (var i = 0; i < evs.length; i++) {
       if (tMs < evs[i].t) { return -1; }
       if (tMs < evs[i].hitT + ACTIVE_TAIL_MS) { return i; }
+      // an action still being held - but never into the next call-out
+      if (isActionEvent(evs[i]) && tMs < evs[i].hitT + tailOf(evs[i]) && (i + 1 >= evs.length || tMs < evs[i + 1].t)) { return i; }
     }
     return -1;
   }
@@ -161,10 +243,11 @@
       for (var i = 0; i < ps.length; i++) {
         var pid = ps[i].id;
         if (isRider(ps[i])) { continue; }
-        var funny = isFunnyOops(ev, pid);
+        var action = isActionEvent(ev);
+        var funny = !action && isFunnyOops(ev, pid);
         if (!funny && !isTargeted(ev, pid)) { continue; }
         var rec = eventRecord(state, idx, pid);
-        if (funny || rec.judged) {
+        if (!action && (funny || rec.judged)) {
           rec.result = 'oops';
           addOops(state, pid);
         } else {
@@ -188,7 +271,7 @@
     for (i = evs.length - 1; i >= 0; i--) {         // already hit: turn the star into an oops
       ev = evs[i];
       if (ev.hitT > tMs || tMs > ev.hitT + JUDGE_GRACE_MS) { continue; }
-      if (!isTargeted(ev, playerId)) { continue; }
+      if (!isTargeted(ev, playerId) || isActionEvent(ev)) { continue; }   // an action can never be lost
       rec = eventRecord(state, i, playerId);
       if (rec.judged || rec.result !== 'star') { continue; }
       rec.judged = true;
@@ -201,7 +284,7 @@
     for (i = evs.length - 1; i >= 0; i--) {         // still approaching: no star will be given at hitT
       ev = evs[i];
       if (ev.t > tMs || ev.hitT <= tMs) { continue; }
-      if (!isTargeted(ev, playerId) || isFunnyOops(ev, playerId)) { continue; }
+      if (!isTargeted(ev, playerId) || isFunnyOops(ev, playerId) || isActionEvent(ev)) { continue; }
       rec = eventRecord(state, i, playerId);
       if (rec.judged) { continue; }
       rec.judged = true;
@@ -305,13 +388,17 @@
 
   function applyMoveEvent(fp, ev, rel, targeted, funny) {
     var move = null;
-    if (funny) {
+    var cls = moveClass(ev);
+    if (cls !== 'obstacle') {                  // an action: nobody gets it wrong
+      funny = false;
+      if (targeted && !ev.trick) { move = cls === 'action' ? ev.move : 'cheer'; }
+    } else if (funny) {
       // trick call: moves anyway. Otherwise: does a different move.
       move = ev.trick ? ev.move : (WRONG_MOVE[ev.move] || 'jump');
     } else if (targeted && !ev.trick) {
       move = ev.move;
     }
-    var pt = (move && POSE_TIMING[move]) || null;
+    var pt = move ? poseTimingOf(ev, move) : null;
     var lead = pt ? pt.leadMs : POSE_LEAD_MS;
     var len = pt ? pt.lenMs : POSE_LEN_MS;
     var inPose = rel >= -lead && rel < len - lead;
@@ -327,6 +414,7 @@
     if (move && inPose) {
       fp.pose = move;
       fp.poseT = poseT;
+      if (move === 'touch') { fp.part = own(TOUCH_PARTS, String(ev.part)) ? ev.part : 'head'; }
       if (move === 'left') { fp.x = clamp(fp.x - 0.3 * Math.sin(Math.PI * poseT), -1, 1); }
       if (move === 'right') { fp.x = clamp(fp.x + 0.3 * Math.sin(Math.PI * poseT), -1, 1); }
     }
@@ -378,7 +466,7 @@
       };
       if (ev) {
         var rider = isRider(p);
-        var targeted = rider ? ev.target === 'all' : isTargeted(ev, p.id);
+        var targeted = rider ? (ev.target === 'all' || isActionEvent(ev)) : isTargeted(ev, p.id);   // the pram joins in every action with a wiggle
         var funny = !rider && isFunnyOops(ev, p.id);
         fp.highlight = !rider && ev.target === p.id;
         if (ev.type === 'question') { applyQuestionEvent(fp, ev, rel, targeted, funny); }
@@ -404,6 +492,7 @@
     }
 
     var obstacle = null;
+    var cue = null;
     var doors = null;
     var banner = null;
     if (ev) {
@@ -422,12 +511,24 @@
             reveal: rel >= -REVEAL_LEAD_MS ? ev.answer : null
           };
         } else {
-          obstacle = {
-            kind: OBSTACLE_FOR[ev.move] || 'hurdle',
-            z: z,
-            x: ev.target === 'all' ? null : targetLane,
-            muted: !!ev.trick
-          };
+          var mcls = moveClass(ev);
+          if (mcls === 'obstacle') {
+            obstacle = {
+              kind: OBSTACLE_FOR[ev.move],
+              z: z,
+              x: ev.target === 'all' ? null : targetLane,
+              muted: !!ev.trick
+            };
+          } else {                        // an action: a sign over the track instead of an obstacle
+            cue = {
+              kind: mcls === 'action' ? ev.move : 'plain',     // 'plain': a move this build does not know - a star
+              part: ev.move === 'touch' ? (own(TOUCH_PARTS, String(ev.part)) ? ev.part : 'head') : '',
+              z: z,
+              x: ev.target === 'all' ? null : targetLane,
+              muted: !!ev.trick,
+              color: targetColor
+            };
+          }
         }
       }
       var b = ev.banner || {};
@@ -442,10 +543,11 @@
     return {
       env: (recipe && recipe.env) || 'school',
       timeMs: (st && typeof st.wallMs === 'number') ? st.wallMs : tMs,
-      scroll: (tMs / 1000) * scrollSpeed(recipe),
+      scroll: ((tMs - frozenMs(recipe, tMs)) / 1000) * scrollSpeed(recipe),
       paused: !!(st && st.paused),
       players: players,
       obstacle: obstacle,
+      cue: cue,
       doors: doors,
       banner: banner,
       hud: {
@@ -576,7 +678,7 @@
 
   function poseLeadOf(ev) {
     if (ev.type === 'question') { return REVEAL_LEAD_MS; }
-    var pt = POSE_TIMING[ev.move];
+    var pt = poseTimingOf(ev);
     return pt ? pt.leadMs : POSE_LEAD_MS;
   }
 
@@ -1174,6 +1276,14 @@
   }
 
   // Play frames worth drawing once before the run: for each event the answer / pose moments.
+  // Is everybody (or somebody) creeping on tiptoes right now? The music goes quiet for it.
+  function isTiptoeNow(recipe, tMs) {
+    var i = activeEventIndex(recipe, tMs);
+    if (i < 0) { return false; }
+    var e = recipeEvents(recipe)[i];
+    return e.move === 'tiptoe' && e.type !== 'question' && !e.trick && tMs >= e.hitT - 100 && tMs < e.hitT + holdOf(e);
+  }
+
   function prepFrames(recipe) {
     var out = [];
     try {
@@ -1183,6 +1293,7 @@
         if (!ev || typeof ev.t !== 'number' || typeof ev.hitT !== 'number') { continue; }
         out.push(computeFrame(recipe, Math.max(ev.t + 40, ev.hitT - 1100), st));   // banner up, answer shown
         out.push(computeFrame(recipe, ev.hitT - 120, st));                          // the move itself, up close
+        if (isActionEvent(ev)) { out.push(computeFrame(recipe, ev.hitT + 450, st)); }   // an action is done after the sign arrives
       }
     } catch (e) { /* fewer frames warmed, nothing else */ }
     return out;
@@ -1236,6 +1347,8 @@
     medianLatency: medianLatency,
     isQuietMoment: isQuietMoment,
     prepFrames: prepFrames,
+    ACTION_TIMING: ACTION_TIMING, moveClass: moveClass, isActionEvent: isActionEvent, tailOf: tailOf, frozenMs: frozenMs,
+    unknownThings: unknownThings, isTiptoeNow: isTiptoeNow,
     warmFraction: warmFraction,
     easeToward: easeToward,
     loadingShown: loadingShown,
@@ -1867,6 +1980,7 @@
 
   function musicTalking() {
     if (audio.wa.sources.length) { return true; }
+    if (app.state === 'playing' && app.recipe && isTiptoeNow(app.recipe, app.tMs)) { return true; }   // shh: tiptoes
     for (var n = 0; n < audio.slots.length; n++) {
       var s = audio.slots[n];
       if (s.clip && s.clip.kind === 'say' && (s.state === 'called' || s.state === 'playing')) { return true; }
@@ -3038,6 +3152,7 @@
     warmAudio(recipe);
     app.lateBuilds = 0;
     app.slowNotes = 0;
+    try { var unk = unknownThings(recipe); for (var ui = 0; ui < unk.length; ui++) { recNote('unknown', { what: unk[ui] }); } app.unknown = unk; } catch (eU) { app.unknown = []; }
     prepareRunAssets(recipe);
     app.loading = true;
     app.load = { shown: false, disp: 0, holdMs: 0 };

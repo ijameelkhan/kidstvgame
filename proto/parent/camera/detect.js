@@ -1214,7 +1214,12 @@ var RunPlayDetect = (function () {
         moves: inWin.map(function (x) { return { move: x.move, t: Math.round(x.t), deltaMs: Math.round(x.t - ev.hitT) }; })
       };
       var hit = inWin.filter(function (x) { return x.move === ev.move; })[0];
-      if (sideView && (ev.move === 'left' || ev.move === 'right')) {
+      if (MOVES.indexOf(ev.move) === -1) {
+        // clap, spin, stomp, star, freeze, tiptoe, touch or anything newer: the camera only knows the four moves
+        // above, so it gives no verdict at all (trick calls included) — no judge is sent and no heart is lost.
+        res.outcome = 'notscored';
+        res.note = 'not scored (the camera does not judge this move)';
+      } else if (sideView && (ev.move === 'left' || ev.move === 'right')) {
         res.outcome = 'notscored';
         res.note = 'not scored (side view)';
       } else if (vis && sat > vis * 0.5) {
@@ -1278,7 +1283,7 @@ var RunPlayDetect = (function () {
       for (var i = next; i < events.length; i++) {
         var ev = events[i];
         if (ev.t > tRun) { break; }
-        if (ev.type !== 'move' || ev.trick) { continue; }
+        if (ev.type !== 'move' || ev.trick || MOVES.indexOf(ev.move) === -1) { continue; }   // no cheer for a move the camera cannot judge
         if (sideView && (ev.move === 'left' || ev.move === 'right')) { continue; }
         var w = windowOf(ev);
         if (tRun < w.from || tRun > w.to) { continue; }

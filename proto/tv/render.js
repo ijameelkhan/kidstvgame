@@ -103,7 +103,7 @@
     return { scale: Math.round(qScale * 1000) / 1000, width: cw, height: ch, desync: gotDesync, opaque: true };
   }
 
-  var sizedFor = null, cssW = 0, cssH = 0;
+  var sizedFor = null, cssW = 0, cssH = 0, oyBase = 0;
   function resize() {
     if (!canvas) { return; }
     var w = root.innerWidth || 1920, h = root.innerHeight || 1080;
@@ -129,6 +129,7 @@
     contH = Math.max(1, Math.round(H * scale));
     ox = Math.floor((cw - contW) / 2);
     oy = Math.floor((ch - contH) / 2);
+    oyBase = oy;
     bgKey = '';
     bgStore = [];
     warmCanvas = null;
@@ -439,8 +440,274 @@
      See tv/envs/README.md. The three built-in ones below use the same API. */
   var ENVS = {};
 
+  /* ---- themed obstacles (build g16) ---------------------------------------
+     One painter per place for the hurdle (jump), the bar (duck) and the side blocks (step aside); see the
+     comment at drawObstacle for the rules. A place file can bring its own drawObstacle instead; places
+     without one (school, playground, house) keep the shared obstacles. All original drawings. */
+  function tb(g, x, y, w, h, r, col, lw) { box(g, x, y, w, h, r, mute(col), lw === undefined ? 8 : lw, obMuted ? GREY3 : INK); }
+  function tc(g, x, y, r, col, lw) { circle(g, x, y, r, mute(col), lw === undefined ? 8 : lw, obMuted ? GREY3 : INK); }
+  function tp(g, pts, col, lw) { poly(g, pts, mute(col), lw === undefined ? 7 : lw, obMuted ? GREY3 : INK); }
+  function tl(g, x1, y1, x2, y2, col, lw) { seg(g, x1, y1, x2, y2, obMuted ? GREY3 : col, lw); }
+  /* posts + a band at duck height; then walk along it with rowStart / rowNext for things hanging under it */
+  function themedBar(g, o, postCol, bandCol) {
+    tb(g, o.cx - o.half - 20, -420, 40, 420, 14, postCol);
+    tb(g, o.cx + o.half - 20, -420, 40, 420, 14, postCol);
+    tb(g, o.cx - o.half - 34, -366, o.half * 2 + 68, 62, 30, bandCol);
+  }
+  /* for (rowStart(o, step, pad); rowNext();) { ROW.x, ROW.k, ROW.st } - evenly spaced places across the obstacle */
+  var ROW = { x: 0, k: -1, st: 0, n: 0, x0: 0 };
+  function rowStart(o, step, pad) {
+    var wide = o.half * 2 + pad * 2;
+    ROW.n = Math.max(2, Math.round(wide / step)); ROW.st = wide / ROW.n; ROW.x0 = o.cx - o.half - pad; ROW.k = -1;
+  }
+  function rowNext() {
+    ROW.k++;
+    ROW.x = ROW.x0 + ROW.st * (ROW.k + 0.5);
+    return ROW.k < ROW.n;
+  }
+  var OB_THEMES = {
+    spooky: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a row of smiling pumpkins
+        for (rowStart(o, 190, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          var r = Math.min(92, st * 0.5);
+          tb(g, x - 9, -HURDLE_H - 16, 18, 30, 6, '#5E8C3A', 6);
+          oval(g, x, -70, r, 72, mute('#FF8A2B'), 8);
+          oval(g, x, -70, r * 0.5, 72, null, 5);
+          tp(g, [x - r * 0.48, -80, x - r * 0.2, -80, x - r * 0.34, -108], '#FFE27A', 0);
+          tp(g, [x + r * 0.48, -80, x + r * 0.2, -80, x + r * 0.34, -108], '#FFE27A', 0);
+          g.beginPath(); g.arc(x, -62, r * 0.44, 0.25, 2.89); g.closePath();
+          g.fillStyle = mute('#FFE27A'); g.fill();
+        }
+      } else if (o.kind === 'bar') {          // a string of bats
+        themedBar(g, o, '#4B3B73', '#8E78C9');
+        for (rowStart(o, 190, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          var y = -274 + (k % 2) * 8;
+          tp(g, [x - 8, y - 6, x - 74, y - 30, x - 58, y + 6, x - 40, y - 4, x - 24, y + 14], '#3A2A5C', 6);
+          tp(g, [x + 8, y - 6, x + 74, y - 30, x + 58, y + 6, x + 40, y - 4, x + 24, y + 14], '#3A2A5C', 6);
+          tc(g, x, y, 24, '#3A2A5C', 6);
+          circle(g, x - 9, y - 3, 6, '#fff', 0); circle(g, x + 9, y - 3, 6, '#fff', 0);
+        }
+      } else {                                // a friendly ghost
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          g.beginPath();
+          g.moveTo(x - 86, 0);
+          g.lineTo(x - 86, -220);
+          g.arc(x, -220, 86, 3.1416, 0);
+          g.lineTo(x + 86, 0);
+          g.quadraticCurveTo(x + 64, -34, x + 43, 0);
+          g.quadraticCurveTo(x + 21, -34, x, 0);
+          g.quadraticCurveTo(x - 21, -34, x - 43, 0);
+          g.quadraticCurveTo(x - 64, -34, x - 86, 0);
+          g.closePath();
+          g.fillStyle = mute('#FFFFFF'); g.fill();
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+          oval(g, x - 30, -226, 13, 19, obMuted ? GREY3 : INK, 0);
+          oval(g, x + 30, -226, 13, 19, obMuted ? GREY3 : INK, 0);
+          g.beginPath(); g.arc(x, -190, 26, 0.3, 2.84);
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    sea: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a rolling wave
+        tb(g, o.cx - o.half - 30, -96, o.half * 2 + 60, 96, 20, '#2FA7E8');
+        for (rowStart(o, 170, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          g.beginPath(); g.arc(x, -92, st * 0.5, 3.1416, 0); g.closePath();
+          g.fillStyle = mute('#5CC8F5'); g.fill();
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+          oval(g, x - st * 0.12, -92 - st * 0.34, st * 0.2, 12, '#fff', 0);
+        }
+      } else if (o.kind === 'bar') {          // a seaweed arch
+        themedBar(g, o, '#2E9E6B', '#3CC07F');
+        for (rowStart(o, 150, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          tp(g, [x - 22, -314, x + 22, -314, x + (k % 2 ? 14 : -14), -250], k % 2 ? '#2E9E6B' : '#7BE0A6', 6);
+        }
+      } else {                                // a big crab
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tl(g, x - 60, -150, x - 104, -250, INK, 22); tl(g, x + 60, -150, x + 104, -250, INK, 22);
+          tl(g, x - 60, -150, x - 104, -250, '#F0453F', 10); tl(g, x + 60, -150, x + 104, -250, '#F0453F', 10);
+          tc(g, x - 108, -268, 34, '#F0453F'); tc(g, x + 108, -268, 34, '#F0453F');
+          tl(g, x - 30, -170, x - 30, -226, INK, 9); tl(g, x + 30, -170, x + 30, -226, INK, 9);
+          tc(g, x - 30, -236, 17, '#FFFFFF', 6); tc(g, x + 30, -236, 17, '#FFFFFF', 6);
+          oval(g, x, -92, 104, 88, mute('#F0453F'), 8);
+          g.beginPath(); g.arc(x, -96, 40, 0.3, 2.84);
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    jungle: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a fallen log
+        tb(g, o.cx - o.half - 30, -HURDLE_H, o.half * 2 + 60, HURDLE_H, 70, '#8A5A2B');
+        for (rowStart(o, 230, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st; tl(g, x - 50, -100 + (k % 2) * 40, x + 50, -100 + (k % 2) * 40, '#5E3B18', 9); }
+        oval(g, o.cx - o.half + 14, -HURDLE_H / 2, 38, 66, mute('#E2B77A'), 8);
+        oval(g, o.cx - o.half + 14, -HURDLE_H / 2, 16, 30, null, 6);
+        tp(g, [o.cx + o.half - 60, -HURDLE_H, o.cx + o.half - 20, -HURDLE_H - 58, o.cx + o.half + 4, -HURDLE_H + 6], '#5CBF4A', 6);
+      } else if (o.kind === 'bar') {          // a hanging vine
+        themedBar(g, o, '#6B4A2A', '#3FA34D');
+        for (rowStart(o, 130, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          oval(g, x, -290 + (k % 2) * 10, 20, 34, mute(k % 2 ? '#3FA34D' : '#7AD169'), 6);
+        }
+      } else {                                // a mossy boulder
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tp(g, [x - 92, 0, x - 100, -150, x - 50, -290, x + 40, -312, x + 96, -190, x + 90, 0], '#9AA3B2', 8);
+          tp(g, [x - 76, -214, x - 50, -290, x + 40, -312, x + 70, -250, x + 10, -232, x - 30, -252], '#5CBF4A', 6);
+          tl(g, x - 30, -120, x + 10, -80, '#7C869C', 9);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    space: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a row of asteroids
+        for (rowStart(o, 180, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          var r = Math.min(80, st * 0.48);
+          tc(g, x, -74 - (k % 2) * 6, r, '#9A8FB5');
+          circle(g, x - r * 0.3, -90, r * 0.22, mute('#7B6F99'), 5);
+          circle(g, x + r * 0.34, -52, r * 0.16, mute('#7B6F99'), 5);
+        }
+      } else if (o.kind === 'bar') {          // a light beam between two beacons
+        tb(g, o.cx - o.half - 24, -420, 48, 420, 16, '#B9C2D3'); tb(g, o.cx + o.half - 24, -420, 48, 420, 16, '#B9C2D3');
+        tc(g, o.cx - o.half, -326, 44, '#4FB7FF'); tc(g, o.cx + o.half, -326, 44, '#4FB7FF');
+        tb(g, o.cx - o.half, -356, o.half * 2, 60, 30, '#2ED3A6');
+        box(g, o.cx - o.half + 30, -338, o.half * 2 - 60, 22, 11, '#fff', 0);
+      } else {                                // a parked space pod
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tp(g, [x - 86, 0, x - 110, -50, x - 60, -70], '#FF6B6B'); tp(g, [x + 86, 0, x + 110, -50, x + 60, -70], '#FF6B6B');
+          tb(g, x - 82, -300, 164, 290, 80, '#E3E8F1');
+          tc(g, x, -196, 44, '#4FB7FF');
+          tb(g, x - 82, -104, 164, 30, 0, '#6C4DF6', 6);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    snow: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a snowbank
+        for (rowStart(o, 240, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          g.beginPath(); g.arc(x, -40, st * 0.62, 3.3, 6.12); g.lineTo(x + st * 0.62, 0); g.lineTo(x - st * 0.62, 0); g.closePath();
+          g.fillStyle = mute('#FFFFFF'); g.fill();
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+        }
+        tb(g, o.cx - o.half - 30, -66, o.half * 2 + 60, 66, 24, '#FFFFFF');
+        for (rowStart(o, 300, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st; tl(g, x - 40, -30, x + 30, -30, '#BFE3F7', 10); }
+      } else if (o.kind === 'bar') {          // a bar of ice with icicles
+        themedBar(g, o, '#7FB8E6', '#BFE9FF');
+        for (rowStart(o, 110, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          tp(g, [x - 20, -314, x + 20, -314, x, -250 + (k % 2) * 22], '#E6F6FF', 6);
+        }
+      } else {                                // a snowman
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tc(g, x, -84, 88, '#FFFFFF'); tc(g, x, -216, 66, '#FFFFFF');
+          tb(g, x - 62, -180, 124, 28, 14, '#FF6B6B', 6);
+          circle(g, x - 22, -230, 8, obMuted ? GREY3 : INK, 0); circle(g, x + 22, -230, 8, obMuted ? GREY3 : INK, 0);
+          tp(g, [x - 6, -212, x + 44, -204, x - 6, -196], '#FF9A3C', 5);
+          circle(g, x, -110, 8, obMuted ? GREY3 : INK, 0); circle(g, x, -70, 8, obMuted ? GREY3 : INK, 0);
+          tb(g, x - 40, -306, 80, 34, 8, '#3A3D6B', 6);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    castle: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a low stone wall with battlements
+        tb(g, o.cx - o.half - 30, -104, o.half * 2 + 60, 104, 8, '#B7B0A3');
+        for (rowStart(o, 150, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          if (k % 2 === 0) { tb(g, x - st * 0.5, -HURDLE_H, st, 54, 6, '#B7B0A3'); }
+          tl(g, x - 30, -52, x + 30, -52, '#8C8577', 8);
+        }
+      } else if (o.kind === 'bar') {          // a beam with pennants
+        themedBar(g, o, '#8A5A2B', '#C0392B');
+        for (rowStart(o, 170, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          tp(g, [x - 34, -314, x + 34, -314, x + 34, -262, x, -244, x - 34, -262], k % 2 ? '#FFC93C' : '#4FB7FF', 6);
+        }
+      } else {                                // a little stone tower
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tb(g, x - 78, -270, 156, 270, 8, '#B7B0A3');
+          tb(g, x - 92, -310, 50, 50, 6, '#B7B0A3'); tb(g, x - 25, -310, 50, 50, 6, '#B7B0A3'); tb(g, x + 42, -310, 50, 50, 6, '#B7B0A3');
+          tb(g, x - 26, -110, 52, 110, 26, '#5E3B18');
+          tb(g, x - 14, -214, 28, 50, 14, '#3A3D6B', 6);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    pirate: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a row of barrels
+        for (rowStart(o, 170, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          var w = Math.min(150, st - 8);
+          tb(g, x - w / 2, -HURDLE_H, w, HURDLE_H, 34, '#A9713F');
+          tb(g, x - w / 2 - 4, -HURDLE_H + 26, w + 8, 20, 6, '#5B4030', 6);
+          tb(g, x - w / 2 - 4, -46, w + 8, 20, 6, '#5B4030', 6);
+        }
+      } else if (o.kind === 'bar') {          // a boom with a furled sail and little flags
+        themedBar(g, o, '#8A5A2B', '#A9713F');
+        for (rowStart(o, 200, 0); rowNext();) { x = ROW.x; k = ROW.k;
+          tb(g, x - 78, -322, 156, 40, 20, '#FFF8EC', 6);
+          tl(g, x - 30, -322, x - 30, -282, '#8A5A2B', 7); tl(g, x + 30, -322, x + 30, -282, '#8A5A2B', 7);
+        }
+      } else {                                // a crate with a barrel on top
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tb(g, x - 86, -160, 172, 160, 12, '#C98B4A');
+          tl(g, x - 66, -140, x + 66, -20, '#8A5A2B', 12); tl(g, x + 66, -140, x - 66, -20, '#8A5A2B', 12);
+          tb(g, x - 62, -306, 124, 146, 30, '#A9713F');
+          tb(g, x - 66, -274, 132, 18, 6, '#5B4030', 6); tb(g, x - 66, -206, 132, 18, 6, '#5B4030', 6);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    },
+    candy: function (g, o) {
+      var i, x, k, st;
+      if (o.kind === 'hurdle') {              // a row of gumdrops
+        for (rowStart(o, 170, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          var r = Math.min(78, st * 0.47), col = ['#FF6B9D', '#FFC93C', '#2ED3A6', '#4FB7FF'][k % 4];
+          g.beginPath(); g.moveTo(x - r, 0); g.lineTo(x - r, -64); g.arc(x, -64, r, 3.1416, 0); g.lineTo(x + r, 0); g.closePath();
+          g.fillStyle = mute(col); g.fill();
+          g.strokeStyle = obMuted ? GREY3 : INK; g.lineWidth = 8; g.stroke();
+          oval(g, x - r * 0.36, -96, r * 0.2, r * 0.12, 'rgba(255,255,255,0.7)', 0);
+        }
+      } else if (o.kind === 'bar') {          // a candy stick with lollipops hanging
+        tb(g, o.cx - o.half - 20, -420, 40, 420, 14, '#FFFFFF'); tb(g, o.cx + o.half - 20, -420, 40, 420, 14, '#FFFFFF');
+        stripedBar(g, o.cx - o.half - 34, -360, o.half * 2 + 68, 56, '#fff', '#FF6B9D', obMuted);
+        for (rowStart(o, 200, 20); rowNext();) { x = ROW.x; k = ROW.k; st = ROW.st;
+          tl(g, x, -304, x, -276, INK, 8);
+          tc(g, x, -250, 30, ['#FFC93C', '#2ED3A6', '#4FB7FF'][k % 3], 7);
+        }
+      } else {                                // a slice of layer cake
+        for (i = 0; i < o.n; i++) {
+          x = o.xs[i];
+          tb(g, x - 86, -250, 172, 250, 16, '#F7D9A8');
+          tb(g, x - 86, -150, 172, 34, 0, '#FF6B9D', 6);
+          tb(g, x - 92, -282, 184, 60, 28, '#FFFFFF');
+          tc(g, x, -304, 26, '#F0453F', 7);
+          arrowSign(g, x, -396, o.side);
+        }
+      }
+      return true;
+    }
+  };
+
   function registerEnv(def) {
     if (!def || typeof def.id !== 'string' || !def.id || typeof def.drawStatic !== 'function') { return false; }
+    if (typeof def.drawObstacle !== 'function' && OB_THEMES.hasOwnProperty(def.id)) { def.drawObstacle = OB_THEMES[def.id]; }
     ENVS[def.id] = def;
     for (var bi = 0; bi < bgStore.length; bi++) { if (bgStore[bi].key === 'env:' + def.id) { bgStore[bi].key = ''; bgStore[bi].used = 0; } }
     if (bgKey === 'env:' + def.id) { bgKey = ''; }      // repaint if it replaces the one on screen
@@ -660,6 +927,7 @@
     lw: function (base, z) { return Math.max(1.5, base * pscale(z)); },
     fade: function (z, zFar) { return clamp((zFar - z) / 0.15, 0, 1); },
     mod: mod, clamp: clamp, shade: shade,
+    HURDLE_H: HURDLE_H, mute: mute, arrowSign: arrowSign, line: function () { return obMuted ? GREY3 : INK; },
     forEachSlab: function (scroll, spacing, fn, zFar) {
       slabs((scroll || 0) * SCROLL_TO_Z, spacing, zFar || 1, fn);
     },
@@ -837,6 +1105,38 @@
     box(g, -128, -330, 256, 26, 13, COR, 7);
   }
 
+  /* Action moves (build g16). Each is the same body with other numbers - where the hands are, how the legs
+     lift or spread, a hop, a squash, a turn - plus one or two small marks drawn around the runner:
+       clap    hands meet over the head three times, little yellow burst lines at each clap
+       spin    one full turn: the body narrows, flips and widens again, the face shows while it looks at us
+       stomp   four big knees-up stomps, a dust puff where each foot lands (the stage shakes a little)
+       star    two star jumps: arms and legs out
+       freeze  stops as a statue in a block of ice
+       tiptoe  creeps slowly, hunched, hands up by the shoulders
+       touch   hands go to p.part: head, shoulders, knees, toes, ears, tummy
+     poseT runs 0..1 over the whole action. The pram only bounces and wiggles. */
+  var ACTS = { clap: 1, spin: 1, stomp: 1, star: 1, freeze: 1, tiptoe: 1, touch: 1 };
+  var STOMPS = 4;
+  // [hand x, hand y, body squash] - y before the leg-length correction; see the touch branch
+  var TOUCH_AT = { head: [36, -452, 1], shoulders: [68, -300, 1], ears: [80, -364, 1], tummy: [86, -216, 1],
+                   knees: [28, -99, 0.84], toes: [32, -44, 0.6] };
+  var ICE = 'rgba(176,228,255,0.42)', ICE_L = '#EAF8FF';
+
+  /* How far the stage shakes (stage px, vertical) for the stomps in this frame: never more than 6. */
+  function stompShake(players) {
+    var out = 0;
+    for (var i = 0; i < players.length; i++) {
+      var p = players[i];
+      if (p.pose !== 'stomp' || p.avatar === 'baby') { continue; }
+      var c = clamp(p.poseT || 0, 0, 1) * STOMPS, k = Math.floor(c), f = c - k;
+      if (k >= 1 && k < STOMPS && f < 0.22) {
+        var a = 6 * (1 - f / 0.22) * (k % 2 ? 1 : -1);
+        if (Math.abs(a) > Math.abs(out)) { out = a; }
+      }
+    }
+    return out;
+  }
+
   /* Draws one runner from behind. Returns nothing; the name tag is drawn un-rotated above. */
   function drawRunner(g, p, idx, cx, ground, timeMs, tagOnly) {
     var lk = look(p, idx);
@@ -854,6 +1154,8 @@
     var liftL = Math.max(0, sw), liftR = Math.max(0, -sw);
     var hlx = -108, hly = -190 + sw * 46, hrx = 108, hry = -190 - sw * 46;
     var w = 0, pdy = 0, pL = 0, pR = 0, plx = hlx, ply = hly, prx = hrx, pry = hry;
+    var act = ACTS.hasOwnProperty(pose) ? pose : '', spread = 0, flip = 1, front = false, onTop = false;
+    var mark = 0, markSide = 0, c, f, handsUp = false;                 // burst / dust: strength 0..1
 
     if (pose === 'jump') {
       w = hold; pdy = -arc * JUMP_H; pL = 0.75; pR = 0.55;
@@ -877,6 +1179,63 @@
       pdy = -Math.abs(Math.sin(timeMs * 0.008 + idx)) * 36;
       plx = -120; prx = 120;
       ply = -345 + Math.sin(timeMs * 0.02) * 12; pry = -345 - Math.sin(timeMs * 0.02) * 12;
+    } else if (act) {
+      w = Math.min(1, t * 9, (1 - t) * 9); w = w * w * (3 - 2 * w);
+      if (lk.av === 'baby') {                          // the pram joins in with a bounce and a wiggle
+        if (act !== 'freeze') {
+          pdy = dy - Math.abs(Math.sin(timeMs * 0.012 + idx)) * (act === 'tiptoe' ? 5 : 18);
+          rot = Math.sin(timeMs * 0.016 + idx) * (act === 'tiptoe' ? 0.02 : 0.055) * w;
+        }
+      } else if (act === 'clap') {
+        c = 0.5 + 0.5 * Math.cos(t * 6 * Math.PI);     // 1 = hands apart, 0 = together (three times)
+        plx = -(18 + 96 * c); prx = -plx;
+        ply = pry = -470 + 56 * c;
+        handsUp = true;
+        pdy = -10 * (1 - c);
+        if (c < 0.3 && t > 0.05 && t < 0.95) { mark = 1 - c / 0.3; }
+      } else if (act === 'spin') {
+        c = t * t * (3 - 2 * t) * 6.2832;              // the turn so far
+        flip = Math.cos(c);
+        front = flip < -0.08;
+        if (Math.abs(flip) < 0.16) { flip = flip < 0 ? -0.16 : 0.16; }
+        plx = -156; prx = 156; ply = pry = -276;
+        pdy = -arc * 26; pL = 0.12; pR = 0.12;
+      } else if (act === 'stomp') {
+        c = t * STOMPS; f = c - Math.floor(c);
+        var up1 = Math.sin(Math.PI * f), leftLeg = (Math.floor(c) % 2) === 0;
+        pL = leftLeg ? up1 * 1.5 : 0; pR = leftLeg ? 0 : up1 * 1.5;
+        pdy = -12 * up1;
+        rot = (leftLeg ? 1 : -1) * 0.1 * up1 * w;
+        dx = (leftLeg ? 1 : -1) * 16 * up1 * w;
+        plx = -124; prx = 124;
+        ply = -236 + (leftLeg ? 1 : -1) * 54 * up1; pry = -236 - (leftLeg ? 1 : -1) * 54 * up1;
+        if (c >= 1 && f < 0.34) { mark = 1 - f / 0.34; markSide = leftLeg ? -1 : 1; }   // the foot that just came down
+      } else if (act === 'star') {
+        c = Math.abs(Math.sin(t * 2 * Math.PI));       // two jumps
+        pdy = -c * JUMP_H * 0.58;
+        spread = 46 * c;
+        plx = -108 - 66 * c; prx = -plx;
+        ply = pry = -190 - 172 * c;
+      } else if (act === 'freeze') {
+        plx = -118; ply = -318; prx = 118; pry = -150; pL = 0.55; pR = 0;
+        sw *= 1 - w;                                   // capes and skirts hang still
+      } else if (act === 'tiptoe') {
+        c = Math.sin(timeMs * 0.0062 + idx * 2.1);     // a slow step
+        pdy = -8 - Math.abs(c) * 5;
+        pL = Math.max(0, c) * 0.34; pR = Math.max(0, -c) * 0.34;
+        sqy = 1 - 0.07 * w; rot = c * 0.05 * w;
+        plx = -96; prx = 96; ply = -322 + c * 10; pry = -322 - c * 10;
+        sw = c * w + sw * (1 - w);
+      } else {                                         // touch
+        var ta = TOUCH_AT.hasOwnProperty(String(p.part)) ? TOUCH_AT[p.part] : TOUCH_AT.head;
+        var pat = Math.sin(timeMs * 0.02) * 4;
+        plx = -ta[0]; prx = ta[0];
+        ply = pry = ta[1] + pat + (ta[2] < 1 ? lk.up * (ta[2] < 0.7 ? 1 : 0.5) : 0);
+        sqy = 1 - (1 - ta[2]) * w;
+        if (ta[2] < 1) { sqx = 1 + 0.1 * w; }
+        onTop = ta[2] === 1;
+        handsUp = ta === TOUCH_AT.head;                           // hands in front of the head / shoulders / waist
+      }
     }
     if (w > 0) {
       dy += (pdy - dy) * w;
@@ -888,6 +1247,7 @@
     var up = lk.up, sc = lk.sc;
     var headTop = (lk.h ? lk.h : 412 + up + (lk.grown ? 16 : 30)) * sc * sqy;
     var tagY = ground + dy - headTop - 44;
+    if (handsUp && lk.av !== 'baby') { tagY -= 96 * sc * w; }   // hands over the head: the name moves up out of their way
     if (lk.av === 'giant' && tagY < 236) { tagY = 236; }   // a jumping giant's name stays below the banner
 
     if (!tagOnly) {
@@ -903,13 +1263,19 @@
       oval(g, cx + dx, ground + 4, 100 * sc * sh, 20 * sc * sh, 'rgba(31,33,64,0.22)', 0);
 
       g.save();
+      if (act === 'stomp' && mark > 0 && lk.av !== 'baby') {       // dust where the foot came down
+        g.globalAlpha = mark * 0.8;
+        circle(g, cx + markSide * (58 + 40 * (1 - mark)) * sc, ground - 14 - 22 * (1 - mark), (16 + 26 * (1 - mark)) * sc, '#fff', 5, GREY3);
+        circle(g, cx + markSide * (20 + 22 * (1 - mark)) * sc, ground - 8 - 12 * (1 - mark), (12 + 18 * (1 - mark)) * sc, '#fff', 5, GREY3);
+        g.globalAlpha = 1;
+      }
       g.translate(cx + dx, ground + dy);
       if (rot) { g.rotate(rot); }
-      g.scale(sc * sqx, sc * sqy);
+      g.scale(sc * sqx * flip, sc * sqy);
 
       var av = lk.av, body = lk.color;
       if (av === 'baby') {
-        drawPram(g, lk, idx, timeMs, sw, pose === 'cheer' ? w : 0);
+        drawPram(g, lk, idx, timeMs, sw, (pose === 'cheer' || (act && act !== 'freeze' && act !== 'tiptoe')) ? w : 0);
         g.restore();
         return;
       }
@@ -954,7 +1320,7 @@
 
       // legs + shoes
       for (var i = 0; i < 2; i++) {
-        var lx = i ? 6 : -46, lift = i ? liftR : liftL;
+        var lx = i ? 6 + spread : -46 - spread, lift = i ? liftR : liftL;
         var bottom = -18 - lift * (70 + up * 0.5);
         box(g, lx, -152 - up, 40, bottom + 152 + up, 14, legCol, 7);
         if (robot) { seg(g, lx + 4, (bottom - 152 - up) / 2, lx + 36, (bottom - 152 - up) / 2, INK, 6); }   // knee joint
@@ -1154,6 +1520,44 @@
           circle(g, 4, hy - 2, 11, shade(body, -0.3), 6);
         }
       }
+      if (act) {
+        if (onTop) {                          // touching: the hands are in front of the body
+          circle(g, hlx - 3, hly - up + 14, handR * 1.3, handCol, 7);
+          circle(g, hrx + 3, hry - up + 14, handR * 1.3, handCol, 7);
+        }
+        if (front) {                          // spinning: for a moment we see the face
+          oval(g, 0, hy + 8, 46, 40, robot ? METAL_L : (bear ? FUR_L : lk.skin), 0);
+          circle(g, -20, hy - 2, 8, INK, 0);
+          circle(g, 20, hy - 2, 8, INK, 0);
+          g.beginPath();
+          g.arc(0, hy + 10, 22, 0.25, 2.89);
+          g.strokeStyle = INK; g.lineWidth = 7; g.stroke();
+        }
+        if (act === 'clap' && mark > 0) {     // burst lines over the hands
+          var by = -500 - up, br = 34 + 26 * (1 - mark);
+          g.globalAlpha = mark;
+          g.beginPath();
+          g.moveTo(0, by - br * 0.5); g.lineTo(0, by - br * 1.5);
+          g.moveTo(-br * 0.6, by - br * 0.3); g.lineTo(-br * 1.35, by - br * 0.95);
+          g.moveTo(br * 0.6, by - br * 0.3); g.lineTo(br * 1.35, by - br * 0.95);
+          g.moveTo(-br * 0.85, by + br * 0.25); g.lineTo(-br * 1.7, by + br * 0.25);
+          g.moveTo(br * 0.85, by + br * 0.25); g.lineTo(br * 1.7, by + br * 0.25);
+          g.strokeStyle = INK; g.lineWidth = 16; g.stroke();
+          g.strokeStyle = YEL; g.lineWidth = 8; g.stroke();
+          g.globalAlpha = 1;
+        } else if (act === 'freeze' && w > 0.02) {   // a block of ice around the statue
+          var ih = 446 + up + (lk.grown ? 16 : 30);
+          g.globalAlpha = w;
+          box(g, -150, -ih - 26, 300, ih + 30, 44, ICE, 16, '#6FC3F2');
+          box(g, -150, -ih - 26, 300, ih + 30, 44, null, 7, ICE_L);
+          seg(g, -112, -ih + 16, -112, -ih + 150, ICE_L, 12);
+          seg(g, -84, -ih + 6, -84, -ih + 60, ICE_L, 10);
+          star(g, 118, -ih - 6, 26, '#fff', 5);
+          star(g, -128, -150, 18, '#fff', 4);
+          star(g, 132, -70, 14, '#fff', 4);
+          g.globalAlpha = 1;
+        }
+      }
       g.restore();
       return;
     }
@@ -1232,6 +1636,38 @@
     box(g, x0, y0, w, h, h / 2, null, 8, m ? GREY3 : INK);
   }
 
+  /* What a place's drawObstacle gets: ob = { kind: 'hurdle' | 'bar' | 'block-left' | 'block-right', z, muted,
+     lane (true: one lane only), cx (centre), half (half width), side (-1 / 1 for blocks, else 0),
+     xs[0..n-1] (centre x of each block) }. Drawn in world pixels at the obstacle: (0, 0) is the middle of the
+     track on the ground, y is negative upwards, alpha and perspective are already set. Keep the shared
+     silhouettes: a hurdle is HURDLE_H (150) high across cx +- half; a bar hangs between y -360 and -290 on posts
+     at cx +- half; a block is about 172 wide and 310 high at xs[i] with h.arrowSign on top. When ob.muted (a
+     trick call) pass every colour through h.mute(). */
+  var OBI = { kind: '', z: 0, x: null, muted: false, lane: false, cx: 0, half: 0, side: 0, xs: [0, 0, 0], n: 0 };
+  var obMuted = false, muteCache = {};
+  function mute(col) {
+    if (!obMuted) { return col; }
+    var out = muteCache[col];
+    if (!out) {
+      var v = /^#[0-9a-fA-F]{6}$/.test(col) ? (parseInt(col.substr(1, 2), 16) * 0.3 + parseInt(col.substr(3, 2), 16) * 0.59 + parseInt(col.substr(5, 2), 16) * 0.11) : 160;
+      out = muteCache[col] = v > 200 ? GREY1 : (v > 110 ? GREY2 : GREY3);
+    }
+    return out;
+  }
+  function arrowSign(g, bx, y, side) {      // the round sign on a block: points to the free side
+    circle(g, bx, y, 72, mute(MINT), 8, obMuted ? GREY3 : INK);
+    var a = -side;
+    g.beginPath();
+    g.moveTo(bx - a * 36, y);
+    g.lineTo(bx + a * 28, y);
+    g.moveTo(bx + a * 4, y - 30);
+    g.lineTo(bx + a * 34, y);
+    g.lineTo(bx + a * 4, y + 30);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 18;
+    g.stroke();
+  }
+
   function drawObstacle(g, ob, players) {
     var z = ob.z, s = pscale(z), m = !!ob.muted;
     var line = m ? GREY3 : INK;
@@ -1246,6 +1682,31 @@
     g.globalAlpha = al;
     g.translate(VX, VY + GROUND * s);
     g.scale(s, s);
+    // a place may draw its own obstacles: env.drawObstacle(g, ob, players, h) -> true when it drew
+    var env = envOf(curEnv);
+    if (typeof env.drawObstacle === 'function' && !env.obBroken && api.themedObstacles) {
+      var O = OBI, drew = false;
+      O.kind = ob.kind; O.z = z; O.x = lane ? ob.x : null; O.muted = m; O.lane = lane; O.cx = cx; O.half = half;
+      O.side = ob.kind === 'block-left' ? -1 : (ob.kind === 'block-right' ? 1 : 0);
+      O.n = 0;
+      if (O.side) {
+        if (lane) { O.xs[O.n++] = cx + O.side * 215; }
+        else if (players && players.length) { for (i = 0; i < players.length && i < 3; i++) { O.xs[O.n++] = (players[i].x || 0) * LANE + O.side * 215; } }
+        else { O.xs[O.n++] = O.side * 215; }
+      }
+      try { obMuted = m; drew = env.drawObstacle(g, O, players, HELP) === true; }
+      catch (e) {
+        env.obBroken = true;
+        api.envError = env.id + ' obstacle: ' + (e && e.message ? e.message : e);
+        for (i = 0; i < 12; i++) { g.restore(); }
+        g.setTransform(scale, 0, 0, scale, ox, oy);
+        g.save();
+        g.globalAlpha = al;
+        g.translate(VX, VY + GROUND * s);
+        g.scale(s, s);
+      }
+      if (drew) { g.restore(); return; }
+    }
     if (ob.kind === 'hurdle') {
       box(g, cx - half - 18, -HURDLE_H, 36, HURDLE_H, 12, m ? GREY1 : '#fff', 8, line);
       box(g, cx + half - 18, -HURDLE_H, 36, HURDLE_H, 12, m ? GREY1 : '#fff', 8, line);
@@ -1383,7 +1844,299 @@
       g.fillStyle = c; g.fill();
       g.strokeStyle = INK; g.lineWidth = 10; g.stroke();
       oval(g, -R * 0.4, cy - R * 0.35, R * 0.26, R * 0.15, 'rgba(255,255,255,0.6)', 0);
+    } else if (d.kind === 'cue') {
+      cueIcon(g, String(d.cue || ''), String(d.part || ''), cy);
+    } else {
+      // 'art' (opposites): a small drawing over its word, laid out like an emoji door.
+      // An art id or a door kind this build does not know shows the word alone - never an error.
+      var al = String(d.label === undefined || d.label === null ? (d.text === undefined ? '' : d.text) : d.label);
+      var known = d.kind === 'art' && ARTS.hasOwnProperty(String(d.art));
+      var ac = al.indexOf(' \u00B7 ');
+      if (!known) {
+        if (ac > 0) {
+          var u1 = al.slice(0, ac), u2 = al.slice(ac + 3);
+          var us = Math.min(fitSize(g, u1, bh * 0.4, bw), fitSize(g, u2, bh * 0.4, bw));
+          text(g, u1, 0, cy - us * 0.55, us, INK);
+          text(g, u2, 0, cy + us * 0.55, us, '#4B3BC9');
+        } else if (al) { text(g, al, 0, cy, fitSize(g, al, bh * 0.5, bw), INK); }
+      } else if (ac > 0) {
+        var a1 = al.slice(0, ac), a2 = al.slice(ac + 3);
+        var as = Math.min(fitSize(g, a1, bh * 0.22, bw), fitSize(g, a2, bh * 0.22, bw));
+        ARTS[d.art](g, 0, cy - bh * 0.27, bh * 0.21);
+        text(g, a1, 0, cy + bh * 0.09, as, INK);
+        text(g, a2, 0, cy + bh * 0.09 + as * 1.02, as, '#4B3BC9');
+      } else if (al) {
+        ARTS[d.art](g, 0, cy - bh * 0.16, bh * 0.3);
+        text(g, al, 0, cy + bh * 0.33, fitSize(g, al, bh * 0.3, bw), INK);
+      } else {
+        ARTS[d.art](g, 0, cy, bh * 0.42);
+      }
     }
+  }
+
+  /* ---- opposites: one small drawing per word (build g16) -----------------
+     ARTS[id](g, x, y, r) draws inside a circle of radius r around (x, y) (it may be 1.5 r wide).
+     Each pair is one idea drawn two ways, so the difference is the only thing to read. */
+  function critter(g, x, y, r) {            // a round little animal face: big / small
+    circle(g, x - r * 0.62, y - r * 0.62, r * 0.36, '#B58BE8', Math.max(3, r * 0.09));
+    circle(g, x + r * 0.62, y - r * 0.62, r * 0.36, '#B58BE8', Math.max(3, r * 0.09));
+    circle(g, x, y, r * 0.86, '#B58BE8', Math.max(3, r * 0.09));
+    circle(g, x - r * 0.3, y - r * 0.12, r * 0.1, INK, 0);
+    circle(g, x + r * 0.3, y - r * 0.12, r * 0.1, INK, 0);
+    oval(g, x, y + r * 0.26, r * 0.2, r * 0.14, '#fff', Math.max(2, r * 0.06));
+  }
+  function arrowArt(g, x, y, r, dir, col) {  // dir -1 up, 1 down
+    poly(g, [x - r * 0.3, y - dir * r * 0.95, x + r * 0.3, y - dir * r * 0.95, x + r * 0.3, y + dir * r * 0.05, x + r * 0.78, y + dir * r * 0.05,
+             x, y + dir * r, x - r * 0.78, y + dir * r * 0.05, x - r * 0.3, y + dir * r * 0.05], col, 8);
+  }
+  function boxArt(g, x, y, r, open) {
+    var wood = '#F4A259', dark = '#D98236';
+    if (open) {
+      box(g, x - r * 0.8, y - r * 0.5, r * 1.6, r * 0.5, 0, INK, 7);                // the dark inside
+      poly(g, [x - r * 0.8, y - r * 0.5, x - r * 1.35, y - r * 0.95, x - r * 0.7, y - r * 1.0], wood, 7);
+      poly(g, [x + r * 0.8, y - r * 0.5, x + r * 1.35, y - r * 0.95, x + r * 0.7, y - r * 1.0], wood, 7);
+      star(g, x, y - r * 0.72, r * 0.32, YEL, 5);
+    }
+    box(g, x - r * 0.8, y - r * 0.1, r * 1.6, r * 1.0, r * 0.1, wood, 8);
+    if (!open) {
+      box(g, x - r * 0.9, y - r * 0.42, r * 1.8, r * 0.4, r * 0.08, dark, 8);        // lid
+      box(g, x - r * 0.14, y - r * 0.42, r * 0.28, r * 1.32, 0, CREAM, 6);           // tape
+    }
+  }
+  function glassArt(g, x, y, r, full) {
+    var pts = [x - r * 0.62, y - r * 0.9, x + r * 0.62, y - r * 0.9, x + r * 0.44, y + r * 0.9, x - r * 0.44, y + r * 0.9];
+    poly(g, pts, '#fff', 0);
+    if (full) {
+      poly(g, [x - r * 0.58, y - r * 0.56, x + r * 0.58, y - r * 0.56, x + r * 0.44, y + r * 0.9, x - r * 0.44, y + r * 0.9], SKY, 0);
+      circle(g, x - r * 0.14, y + r * 0.1, r * 0.11, '#fff', 0);
+      circle(g, x + r * 0.2, y + r * 0.42, r * 0.08, '#fff', 0);
+    }
+    poly(g, pts, null, 9);
+  }
+  function faceArt(g, x, y, r, happy) {
+    circle(g, x, y, r * 0.95, happy ? YEL : '#9CC7F5', 8);
+    circle(g, x - r * 0.34, y - r * 0.2, r * 0.12, INK, 0);
+    circle(g, x + r * 0.34, y - r * 0.2, r * 0.12, INK, 0);
+    g.beginPath();
+    if (happy) { g.arc(x, y + r * 0.1, r * 0.5, 0.2, 2.94); }
+    else { g.arc(x, y + r * 0.72, r * 0.42, 3.5, 5.92); }
+    g.strokeStyle = INK; g.lineWidth = Math.max(5, r * 0.13); g.stroke();
+    if (!happy) { oval(g, x + r * 0.5, y + r * 0.12, r * 0.09, r * 0.15, SKY, 4); }   // a tear
+  }
+  function flakePath(g, x, y, r) {
+    g.beginPath();
+    for (var i = 0; i < 6; i++) {
+      var a = i * 1.0472, c = Math.cos(a), sn = Math.sin(a);
+      g.moveTo(x, y); g.lineTo(x + c * r, y + sn * r);
+      g.moveTo(x + c * r * 0.6, y + sn * r * 0.6);
+      g.lineTo(x + Math.cos(a + 0.6) * r * 0.86, y + Math.sin(a + 0.6) * r * 0.86);
+      g.moveTo(x + c * r * 0.6, y + sn * r * 0.6);
+      g.lineTo(x + Math.cos(a - 0.6) * r * 0.86, y + Math.sin(a - 0.6) * r * 0.86);
+    }
+  }
+  function flake(g, x, y, r, col) {
+    flakePath(g, x, y, r);
+    g.strokeStyle = INK; g.lineWidth = Math.max(8, r * 0.26); g.stroke();
+    g.strokeStyle = col; g.lineWidth = Math.max(4, r * 0.12); g.stroke();
+  }
+  var ARTS = {
+    big: function (g, x, y, r) { critter(g, x, y + r * 0.1, r); },
+    small: function (g, x, y, r) { critter(g, x, y + r * 0.6, r * 0.36); },
+    up: function (g, x, y, r) { arrowArt(g, x, y, r, -1, MINT); },
+    down: function (g, x, y, r) { arrowArt(g, x, y, r, 1, COR); },
+    open: function (g, x, y, r) { boxArt(g, x, y, r, true); },
+    closed: function (g, x, y, r) { boxArt(g, x, y, r, false); },
+    full: function (g, x, y, r) { glassArt(g, x, y, r, true); },
+    empty: function (g, x, y, r) { glassArt(g, x, y, r, false); },
+    happy: function (g, x, y, r) { faceArt(g, x, y, r, true); },
+    sad: function (g, x, y, r) { faceArt(g, x, y, r, false); },
+    day: function (g, x, y, r) {
+      g.beginPath();
+      for (var i = 0; i < 8; i++) { var a = i * 0.7854; g.moveTo(x + Math.cos(a) * r * 0.72, y + Math.sin(a) * r * 0.72); g.lineTo(x + Math.cos(a) * r * 1.08, y + Math.sin(a) * r * 1.08); }
+      g.strokeStyle = INK; g.lineWidth = Math.max(9, r * 0.2); g.stroke();
+      g.strokeStyle = YEL; g.lineWidth = Math.max(4, r * 0.09); g.stroke();
+      circle(g, x, y, r * 0.58, YEL, 8);
+    },
+    night: function (g, x, y, r) {
+      circle(g, x, y, r * 0.98, '#2B2F6B', 8);
+      circle(g, x - r * 0.1, y, r * 0.56, '#FFF3B0', 0);
+      circle(g, x + r * 0.16, y - r * 0.14, r * 0.5, '#2B2F6B', 0);
+      star(g, x + r * 0.46, y - r * 0.4, r * 0.2, '#fff', 0);
+      star(g, x + r * 0.5, y + r * 0.36, r * 0.14, '#fff', 0);
+    },
+    hot: function (g, x, y, r) {
+      g.beginPath();
+      g.moveTo(x, y - r);
+      g.bezierCurveTo(x + r * 0.2, y - r * 0.5, x + r * 0.85, y - r * 0.2, x + r * 0.7, y + r * 0.45);
+      g.bezierCurveTo(x + r * 0.55, y + r * 1.05, x - r * 0.55, y + r * 1.05, x - r * 0.7, y + r * 0.45);
+      g.bezierCurveTo(x - r * 0.8, y, x - r * 0.35, y - r * 0.25, x - r * 0.4, y - r * 0.6);
+      g.bezierCurveTo(x - r * 0.15, y - r * 0.5, x - r * 0.1, y - r * 0.7, x, y - r);
+      g.closePath();
+      g.fillStyle = '#FF7A3C'; g.fill();
+      g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+      oval(g, x, y + r * 0.42, r * 0.32, r * 0.42, YEL, 0);
+    },
+    cold: function (g, x, y, r) { flake(g, x, y, r * 0.98, SKY); },
+    fast: function (g, x, y, r) {             // a rocket with speed lines
+      seg(g, x - r * 1.35, y - r * 0.42, x - r * 0.7, y - r * 0.42, INK, 9);
+      seg(g, x - r * 1.5, y, x - r * 0.8, y, INK, 9);
+      seg(g, x - r * 1.35, y + r * 0.42, x - r * 0.7, y + r * 0.42, INK, 9);
+      poly(g, [x - r * 0.55, y - r * 0.4, x - r * 0.95, y - r * 0.8, x - r * 0.15, y - r * 0.4], COR, 7);
+      poly(g, [x - r * 0.55, y + r * 0.4, x - r * 0.95, y + r * 0.8, x - r * 0.15, y + r * 0.4], COR, 7);
+      g.beginPath();
+      g.moveTo(x - r * 0.6, y - r * 0.42);
+      g.lineTo(x + r * 0.45, y - r * 0.42);
+      g.quadraticCurveTo(x + r * 1.2, y - r * 0.3, x + r * 1.3, y);
+      g.quadraticCurveTo(x + r * 1.2, y + r * 0.3, x + r * 0.45, y + r * 0.42);
+      g.lineTo(x - r * 0.6, y + r * 0.42);
+      g.closePath();
+      g.fillStyle = '#fff'; g.fill();
+      g.strokeStyle = INK; g.lineWidth = 8; g.stroke();
+      circle(g, x + r * 0.35, y, r * 0.2, SKY, 6);
+    },
+    slow: function (g, x, y, r) {             // a snail
+      box(g, x - r * 1.2, y + r * 0.42, r * 2.2, r * 0.44, r * 0.22, '#F0C39E', 8);
+      seg(g, x + r * 0.82, y + r * 0.5, x + r * 1.0, y - r * 0.2, INK, 9);
+      circle(g, x + r * 1.02, y - r * 0.3, r * 0.14, '#F0C39E', 6);
+      circle(g, x - r * 0.2, y - r * 0.1, r * 0.72, '#F4A259', 8);
+      g.beginPath();
+      g.arc(x - r * 0.2, y - r * 0.1, r * 0.4, 0.6, 5.4);
+      g.strokeStyle = INK; g.lineWidth = Math.max(5, r * 0.11); g.stroke();
+      circle(g, x - r * 0.2, y - r * 0.1, r * 0.1, INK, 0);
+    },
+    'long': function (g, x, y, r) { ribbon(g, x, y, r * 1.5); },
+    'short': function (g, x, y, r) { ribbon(g, x, y, r * 0.42); }
+  };
+  function ribbon(g, x, y, half) {          // a striped scarf with tassels
+    box(g, x - half, y - 26, half * 2, 52, 14, COR, 8);
+    var n = Math.max(1, Math.round(half / 34));
+    for (var i = 0; i < n; i++) {
+      var sx = x - half + (i + 0.5) * (half * 2 / n);
+      if (i % 2 === 1) { g.fillStyle = '#fff'; g.fillRect(sx - half / n * 0.5, y - 22, half / n, 44); }
+    }
+    box(g, x - half, y - 26, half * 2, 52, 14, null, 8);
+    seg(g, x - half - 4, y - 14, x - half - 26, y - 22, INK, 8); seg(g, x - half - 4, y + 14, x - half - 26, y + 22, INK, 8);
+    seg(g, x + half + 4, y - 14, x + half + 26, y - 22, INK, 8); seg(g, x + half + 4, y + 14, x + half + 26, y + 22, INK, 8);
+  }
+
+  /* ---- the sign that announces an action ---------------------------------
+     cueIcon draws what to do, about 340 x 220 around (0, cy); it is made into a sprite like a door sign. */
+  function backFigure(g, x, y, k, col) {    // a little person from behind, feet at y
+    box(g, x - 22 * k, y - 70 * k, 18 * k, 70 * k, 7 * k, PANTS, 6);
+    box(g, x + 4 * k, y - 70 * k, 18 * k, 70 * k, 7 * k, PANTS, 6);
+    box(g, x - 34 * k, y - 138 * k, 68 * k, 80 * k, 24 * k, col, 7);
+    circle(g, x, y - 164 * k, 30 * k, '#F0C39E', 7);
+  }
+  var TOUCH_ICON_Y = { head: -92, shoulders: -30, ears: -62, tummy: 14, knees: 62, toes: 98 };
+  var TOUCH_ICON_X = { head: 0, shoulders: 40, ears: 36, tummy: 40, knees: 16, toes: 16 };
+  function cueIcon(g, kind, part, cy) {
+    var i, a;
+    if (kind === 'clap') {
+      for (i = -1; i <= 1; i += 2) {
+        g.save();
+        g.translate(i * 50, cy + 22);
+        g.rotate(i * 0.42);
+        box(g, -32, -62, 64, 104, 28, '#F0C39E', 8);
+        box(g, i * 14 - 12, 2, 24, 56, 12, '#F0C39E', 7);          // thumb
+        g.restore();
+      }
+      g.beginPath();
+      for (i = -2; i <= 2; i++) { a = -1.5708 + i * 0.5; g.moveTo(Math.cos(a) * 62, cy - 28 + Math.sin(a) * 62); g.lineTo(Math.cos(a) * 104, cy - 28 + Math.sin(a) * 104); }
+      g.strokeStyle = INK; g.lineWidth = 18; g.stroke();
+      g.strokeStyle = YEL; g.lineWidth = 9; g.stroke();
+    } else if (kind === 'spin') {
+      backFigure(g, 0, cy + 96, 0.92, SKY);
+      for (i = 0; i < 2; i++) {
+        g.beginPath();
+        g.arc(0, cy + 4, 118, i ? 0.5 : 3.64, i ? 2.3 : 5.44);
+        g.strokeStyle = INK; g.lineWidth = 24; g.stroke();
+        g.strokeStyle = MINT; g.lineWidth = 12; g.stroke();
+      }
+      poly(g, [-104, cy + 94, -52, cy + 96, -92, cy + 44], MINT, 7);
+      poly(g, [104, cy - 86, 52, cy - 88, 92, cy - 36], MINT, 7);
+    } else if (kind === 'stomp') {
+      box(g, -62, cy - 100, 74, 132, 22, COR, 8);                   // boot leg
+      box(g, -62, cy + 2, 150, 62, 26, COR, 8);                     // foot
+      box(g, -70, cy + 52, 166, 24, 10, INK, 0);                    // sole
+      box(g, -70, cy - 108, 90, 30, 13, '#fff', 7);                 // cuff
+      g.beginPath();
+      g.moveTo(-104, cy + 86); g.lineTo(-150, cy + 104);
+      g.moveTo(-96, cy + 56); g.lineTo(-146, cy + 50);
+      g.moveTo(118, cy + 86); g.lineTo(160, cy + 104);
+      g.moveTo(112, cy + 56); g.lineTo(160, cy + 50);
+      g.strokeStyle = INK; g.lineWidth = 16; g.stroke();
+      g.strokeStyle = YEL; g.lineWidth = 8; g.stroke();
+    } else if (kind === 'star') {
+      g.beginPath();                                                 // a star-jump person: X of limbs
+      g.moveTo(-104, cy - 92); g.lineTo(0, cy - 12); g.lineTo(104, cy - 92);
+      g.moveTo(-84, cy + 104); g.lineTo(0, cy + 22); g.lineTo(84, cy + 104);
+      g.moveTo(0, cy - 20); g.lineTo(0, cy + 26);
+      g.strokeStyle = INK; g.lineWidth = 46; g.stroke();
+      g.strokeStyle = PUR; g.lineWidth = 30; g.stroke();
+      circle(g, 0, cy - 58, 34, '#F0C39E', 8);
+      star(g, -138, cy + 20, 24, YEL, 5);
+      star(g, 138, cy + 20, 24, YEL, 5);
+    } else if (kind === 'freeze') {
+      box(g, -92, cy - 104, 184, 208, 34, '#BFE9FF', 8);
+      flake(g, 0, cy, 78, '#fff');
+      seg(g, -68, cy - 80, -68, cy - 30, '#fff', 10);
+    } else if (kind === 'tiptoe') {
+      for (i = -1; i <= 1; i += 2) {                                 // two feet up on their toes
+        g.save();
+        g.translate(i * 62 - 30, cy + 30);
+        g.rotate(i * 0.12);
+        box(g, -20, -128, 40, 96, 16, PANTS, 7);
+        oval(g, 0, -12, 34, 56, '#fff', 8);
+        oval(g, 0, 34, 30, 16, YEL, 7);
+        g.restore();
+      }
+      text(g, 'sh!', 112, cy - 70, 58, PUR);
+    } else if (kind === 'touch') {
+      backFigure(g, 0, cy + 106, 1.02, PUR);
+      var py = TOUCH_ICON_Y.hasOwnProperty(part) ? TOUCH_ICON_Y[part] : -92;
+      var px = TOUCH_ICON_X.hasOwnProperty(part) ? TOUCH_ICON_X[part] : 0;
+      for (i = -1; i <= 1; i += 2) {
+        if (px === 0 && i === 1) { break; }
+        circle(g, i * px, cy + py, 26, null, 16, INK);
+        circle(g, i * px, cy + py, 26, null, 9, YEL);
+      }
+      // a pointing hand from the side
+      seg(g, 158, cy + py, 96, cy + py, INK, 26);
+      seg(g, 158, cy + py, 100, cy + py, '#F0C39E', 14);
+      circle(g, 158, cy + py, 22, '#F0C39E', 7);
+    } else {                                                         // a move this build does not know
+      star(g, 0, cy, 96, YEL, 9);
+    }
+  }
+
+  /* The action sign: two tall posts and a board high over the lane(s), approaching like an obstacle.
+     The runners pass under it. cue = { kind, part, z, x (lane or null), muted, color }. */
+  var cueDoor = { kind: 'cue', cue: '', part: '' };
+  var CUE_K = 1.7;                          // the icon is drawn this much bigger than a door sign
+  function drawCue(g, cue) {
+    var z = cue.z, s = pscale(z), m = !!cue.muted;
+    var al = farAlpha(z, -0.05);
+    if (al <= 0) { return; }
+    var lane = (cue.x !== null && cue.x !== undefined);
+    var cx = lane ? cue.x * LANE : 0, half = lane ? 270 : WALLX - 30;
+    var col = m ? GREY3 : (cue.color || PUR), line = m ? GREY3 : INK;
+    g.save();
+    g.globalAlpha = al;
+    g.translate(VX, VY + GROUND * s);
+    g.scale(s, s);
+    // the board is big and high: readable from far off, and always above the runners' name tags
+    box(g, cx - half - 18, -1010, 36, 1010, 14, m ? GREY2 : '#fff', 8, line);
+    box(g, cx + half - 18, -1010, 36, 1010, 14, m ? GREY2 : '#fff', 8, line);
+    box(g, cx - half - 30, -1030, half * 2 + 60, 44, 22, col, 8, line);
+    box(g, cx - 372, -1012, 744, 504, 60, col, 10, line);
+    box(g, cx - 340, -980, 680, 440, 40, m ? GREY1 : CREAM, 7, line);
+    g.translate(cx, -760);
+    g.scale(CUE_K, CUE_K);
+    if (m) { g.globalAlpha = al * 0.4; }
+    cueDoor.cue = String(cue.kind || ''); cueDoor.part = String(cue.part || '');
+    if (api.signSprites) { drawSign(g, cueDoor, 0, s * CUE_K); }
+    else { doorContent(g, cueDoor, 0, DOOR_W - 110, 232); }
+    g.restore();
   }
 
   function archPath(g, x, y, w, h, rt) {
@@ -1414,7 +2167,7 @@
   var warmCanvas = null, warmCtx = null;
 
   function signKey(d) {
-    return [d.kind, d.n, d.item, d.text, d.emoji, d.label, d.shape, d.color].join('|');
+    return [d.kind, d.n, d.item, d.text, d.emoji, d.label, d.shape, d.color, d.art, d.cue, d.part].join('|');
   }
   /* One size of one sign. Returns the level or null (no canvas here: Node tests). */
   function buildSignLevel(d, i) {
@@ -1480,6 +2233,19 @@
         }
       }
     }
+    for (i = 0; frames && i < frames.length; i++) {       // the action signs the frames show
+      var fc = frames[i] && frames[i].cue;
+      if (!fc) { continue; }
+      var cd = { kind: 'cue', cue: String(fc.kind || ''), part: String(fc.part || '') };
+      key = signKey(cd);
+      if (!want[key]) {
+        want[key] = cd;
+        var cs = signCache[key];
+        for (var CL = 0; CL < SIGN_LEVELS.length; CL++) {
+          if (!cs || !cs.levels[CL]) { prepQueue.push({ sign: cd, key: key, i: CL }); }
+        }
+      }
+    }
     for (key in signCache) {
       if (signCache.hasOwnProperty(key) && !want[key]) { delete signCache[key]; }
     }
@@ -1517,15 +2283,15 @@
       made = true;
     }
     if (!warmCtx) { return; }
-    var keep = { ctx: ctx, ox: ox, oy: oy, cw: cw, ch: ch, bgCanvas: bgCanvas, bgKey: bgKey,
+    var keep = { ctx: ctx, ox: ox, oy: oy, oyBase: oyBase, cueLive: cueTrail.live, cw: cw, ch: ch, bgCanvas: bgCanvas, bgKey: bgKey,
                  ob: trail.ob, doors: trail.doors, z: trail.z, vz: trail.vz, t: trail.t, live: trail.live,
                  front: api._lastPlay.front, lz: api._lastPlay.z, tp: api.timeParts };
-    ctx = warmCtx; ox = 0; oy = 0; cw = contW; ch = contH;
+    ctx = warmCtx; ox = 0; oy = 0; oyBase = 0; cw = contW; ch = contH; cueTrail.live = false;
     api.timeParts = false;
     trail.live = false;
     try { paintPlay(frame); }
     finally {
-      ctx = keep.ctx; ox = keep.ox; oy = keep.oy; cw = keep.cw; ch = keep.ch; bgCanvas = keep.bgCanvas; bgKey = keep.bgKey;
+      ctx = keep.ctx; ox = keep.ox; oy = keep.oy; oyBase = keep.oyBase; cueTrail.live = keep.cueLive; cw = keep.cw; ch = keep.ch; bgCanvas = keep.bgCanvas; bgKey = keep.bgKey;
       trail.ob = keep.ob; trail.doors = keep.doors; trail.z = keep.z; trail.vz = keep.vz; trail.t = keep.t; trail.live = keep.live;
       api._lastPlay.front = keep.front; api._lastPlay.z = keep.lz; api.timeParts = keep.tp;
     }
@@ -1554,7 +2320,7 @@
     var sp = signCache[key], lv = sp ? sp.levels[li] : null;
     if (!lv) {
       // not prepared (a renderer used without prepareRun, or the size changed a moment ago): build this one size now
-      if (!signWant[key]) { signWant[key] = d; }
+      if (!signWant[key]) { signWant[key] = d === cueDoor ? { kind: 'cue', cue: d.cue, part: d.part } : d; }
       lv = signLevel(d, key, li);
       if (!lv) { doorContent(g, d, cy, DOOR_W - 110, 232); return; }   // no canvas to cache in: draw directly
       signStats.lazy++;
@@ -1767,6 +2533,8 @@
 
   /* Where a play frame's time goes, in ms, when api.timeParts is on (the game logs it for slow frames). */
   var parts = { env: 0, doors: 0, ob: 0, run: 0, hud: 0, banner: 0, end: 0 };
+  var cueTrail = { kind: '', part: '', x: null, muted: false, color: '', z: 0, t: 0, live: false };
+  var curEnv = '';
   function drawPlay(frame) {
     if (!ctx) { return; }
     last = { fn: drawPlay, arg: frame };
@@ -1777,6 +2545,10 @@
     var players = frame.players || [];
     var t = frame.timeMs || 0;
     var tp = api.timeParts, a = tp ? nowMs() : 0, b;
+    // stomps shake the stage a little (never the HUD or the banner): the world is drawn a few pixels off
+    var shake = frame.paused ? 0 : stompShake(players);
+    oy = oyBase + (shake ? Math.round(shake * scale) : 0);
+    curEnv = frame.env;
     paintEnv(g, frame.env, frame);
     if (tp) { b = nowMs(); parts.env = b - a; a = b; parts.ob = 0; }
 
@@ -1793,6 +2565,20 @@
 
     // Doors stay behind the runners (runners go through the doorway).
     if (doors) { drawDoors(g, doors, t); }
+    // an action's sign: high over the track, behind the runners; once it arrives it sweeps on overhead
+    var cu = frame.cue;
+    if (cu) {
+      cueTrail.kind = cu.kind; cueTrail.part = cu.part; cueTrail.x = cu.x; cueTrail.muted = cu.muted; cueTrail.color = cu.color;
+      cueTrail.z = cu.z; cueTrail.t = t; cueTrail.live = true;
+      drawCue(g, cu);
+    } else if (cueTrail.live) {
+      if (cueTrail.z > 0.06 || t < cueTrail.t || frame.obstacle || frame.doors) { cueTrail.live = false; }
+      else {
+        if (!frame.paused) { cueTrail.z -= 0.0004 * clamp(t - cueTrail.t, 0, 100); }
+        cueTrail.t = t;
+        if (cueTrail.z <= -0.05) { cueTrail.live = false; } else { drawCue(g, cueTrail); }
+      }
+    }
     if (tp) { b = nowMs(); parts.doors = b - a; a = b; }
     // A hurdle or bar goes in front only once the runners it reaches are clear of it
     // (airborne above the hurdle / ducked under the bar); otherwise it stays behind them,
@@ -1807,6 +2593,7 @@
     api._lastPlay.front = !!front; api._lastPlay.z = ob ? ob.z : null;   // read by the test harness only
     drawRunners(g, players, FEET, t, true);        // name tags stay on top
     if (tp) { b = nowMs(); parts.run += b - a; a = b; }
+    if (shake) { oy = oyBase; g.setTransform(scale, 0, 0, scale, ox, oy); }
 
     drawHud(g, frame.hud, players);
     if (tp) { b = nowMs(); parts.hud = b - a; a = b; }
@@ -1828,7 +2615,7 @@
   function drawReady(o) {
     if (!ctx) { return; }
     last = { fn: drawReady, arg: o };
-    trail.live = false;
+    trail.live = false; cueTrail.live = false;
     var g = ctx, i;
     var src = o.players || [], players = [];
     var t = o.timeMs || 0;
@@ -2433,6 +3220,8 @@
     timeParts: false,           // true: drawPlay fills .parts with the ms spent in each part of the frame
     parts: parts,
     bannerScale: 0,             // > 0 overrides BANNER_SCALE (for trying sizes / comparing)
+    themedObstacles: true,      // false: every place uses the shared hurdle / bar / blocks
+    ARTS: ARTS,
     signSprites: true,          // false: draw door signs directly every frame (the old way; for comparing)
     _signStats: signStats,
     autoZones: autoZones,

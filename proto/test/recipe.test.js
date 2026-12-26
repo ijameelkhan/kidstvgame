@@ -24,6 +24,14 @@ var SEEDS = [];
 for (var s = 1; s <= 22; s++) { SEEDS.push(s * 7919 + 3); }
 SEEDS.push(0, 12345, 2147483647);
 var LESSON_IDS = ['numbers', 'letters', 'animals', 'shapes', 'colors', 'fruits', 'vehicles', 'places'];
+var ALL_LESSON_IDS = LESSON_IDS.concat(['body', 'opposites']);   // body = touch moves, opposites = art doors
+var BASE_MOVES = ['jump', 'duck', 'left', 'right'];
+var ACTION_IDS = ['clap', 'spin', 'stomp', 'star', 'freeze', 'tiptoe'];
+var ACTIONS_BY_LEVEL = { 1: ['clap', 'stomp', 'star', 'freeze'], 2: ['clap', 'stomp', 'star', 'freeze', 'spin'], 3: ['clap', 'stomp', 'star', 'freeze', 'spin', 'tiptoe'] };
+var HOLD_BY_LEVEL = { 1: 2000, 2: 2500, 3: 3000 };
+var PART_IDS = ['head', 'shoulders', 'knees', 'toes', 'ears', 'tummy'];
+var ART_IDS = ['big', 'small', 'up', 'down', 'open', 'closed', 'full', 'empty', 'happy', 'sad', 'day', 'night',
+               'hot', 'cold', 'fast', 'slow', 'long', 'short'];
 var OLD_LESSON_IDS = ['numbers', 'letters', 'animals', 'shapes', 'colors', 'fruits'];   // before vehicles / places existed
 var SHAPES = ['circle', 'square', 'triangle', 'star', 'heart', 'diamond'];
 var ENGLISH_WORDS = /\b(JUMP|DUCK|LEFT|RIGHT|EVERYBODY|GO|FIND|THE|NUMBER|LETTER|DOOR|APPLES?|ORANGES?|LEMONS?|STRAWBERR(Y|IES)|SAYS)\b/;
@@ -59,6 +67,19 @@ mix('long names es', S([P('p1', 'Maximiliano Alexander Fitzgerald', { level: 3 }
 mix('only jump', S([P('p1', 'Aisha', { level: 3 })], { moves: ['jump'] }));
 mix('only dodge', S([P('p1', 'Aisha', { level: 2 })], { moves: ['dodge'], lang: 'es' }));
 mix('duck + dodge', S([P('p1', 'Aisha'), P('p2', 'Zayn', { level: 1 })], { moves: ['duck', 'dodge'] }));
+// actions switched off, the two new lessons, and both with a funny grown-up and a baby riding along
+mix('actions off', S([P('p1', 'Ana'), P('p2', 'Ben', { level: 3 })], { moves: ['jump', 'duck', 'dodge', 'no-actions'], minutes: 3 }));
+mix('actions named', S([P('p1', 'Ana', { level: 1 }), P('p2', 'Ben', { level: 3 })], { moves: ['jump', 'actions'], minutes: 3, lang: 'both' }));
+mix('body + opposites', S([P('p1', 'Ana', { level: 1, lessons: ['body', 'opposites'] }), P('p2', 'Ben', { lessons: ['body'] }),
+  P('p3', 'Cleo', { level: 3, lessons: ['opposites', 'numbers'] })], { minutes: 3 }));
+mix('body + opposites es', S([P('p1', 'Ana', { level: 3, lessons: ['body', 'opposites'] }), P('p2', 'Ben', { level: 2, lessons: ['opposites'] })], { minutes: 3, lang: 'es' }));
+mix('every lesson both, long names', S([P('p1', 'Maximiliano Alexander Fitzgerald', { level: 3, lessons: ALL_LESSON_IDS.slice() }),
+  P('p2', 'Bartholomew-Christopherson', { level: 2, lessons: ['body', 'opposites'] }), P('p3', 'Wolfeschlegel', { level: 1, lessons: ['body'] })], { minutes: 3, lang: 'both' }));
+mix('every lesson es, long names', S([P('p1', 'Maximiliano Alexander Fitzgerald', { level: 3, lessons: ['body'] }),
+  P('p2', 'Wolfeschlegel', { level: 2, lessons: ['body', 'opposites'] })], { minutes: 3, lang: 'es' }));
+mix('new lessons, funny + baby', S([P('p1', 'Ana', { lessons: ['body', 'opposites'] }),
+  P('p2', 'Cleo', { avatar: 'baby', lessons: ['body', 'opposites'] }),
+  P('p3', 'Grandpa', { kind: 'grownup', mode: 'funny', level: 3, lessons: ['body', 'opposites'] })], { minutes: 3, lang: 'both' }));
 // the run language wins over anything stored on a player (old family data), for all three values
 ['en', 'es', 'both'].forEach(function (lang) {
   mix('stale player langs, run ' + lang, S([P('p1', 'Aisha', { lang: 'both' }), P('p2', 'Zayn', { lang: 'en', level: 1 }),
@@ -104,12 +125,14 @@ function doorKey(d) {
   if (d.kind === 'emoji') { return 'emoji:' + d.emoji; }
   if (d.kind === 'shape') { return 'shape:' + d.shape; }
   if (d.kind === 'color') { return 'color:' + d.color.toLowerCase(); }
+  if (d.kind === 'art') { return 'art:' + d.art; }
   return 'bad';
 }
 
 var tally = { events: 0, all: 0, questions: 0, lessonEvents: 0, lessonQuestions: 0,
               trickEligible: { 1: 0, 2: 0, 3: 0 }, tricks: { 1: 0, 2: 0, 3: 0 },
-              funnyTargeted: 0, funnyTargetedOops: 0, countDoors: 0, numeralQs: 0, moves: {}, byLesson: {} };
+              funnyTargeted: 0, funnyTargetedOops: 0, countDoors: 0, numeralQs: 0, moves: {}, byLesson: {},
+              plain: { 1: 0, 2: 0, 3: 0 }, actions: { 1: 0, 2: 0, 3: 0 }, parts: {}, arts: {}, actionTricks: 0, touchAll: 0 };
 
 function checkRecipe(tag, settings, r) {
   var players = settings.players;
@@ -125,7 +148,9 @@ function checkRecipe(tag, settings, r) {
   var lang = expectLang(settings);
   ok(r.lang === lang, tag + ' recipe.lang ' + r.lang + ' want ' + lang);
   ok(deepEq(r.players, players.map(function (p) {
-    var c = JSON.parse(JSON.stringify(p)); c.lang = lang; return c;
+    var c = JSON.parse(JSON.stringify(p)); c.lang = lang;
+    if (c.avatar === 'baby') { c.mode = 'funny'; c.rider = true; }
+    return c;
   })), tag + ' players copied, each carrying the run language');
   ok(Array.isArray(r.events) && r.events.length >= 3, tag + ' has events');
 
@@ -133,10 +158,16 @@ function checkRecipe(tag, settings, r) {
   if (settings.moves.indexOf('jump') !== -1) { allowedMoves.push('jump'); }
   if (settings.moves.indexOf('duck') !== -1) { allowedMoves.push('duck'); }
   if (settings.moves.indexOf('dodge') !== -1) { allowedMoves.push('left', 'right'); }
+  if (!allowedMoves.length) { allowedMoves = BASE_MOVES.slice(); }
+  var actionsOn = settings.moves.indexOf('no-actions') === -1;     // on unless the settings say no
+  var named = players.filter(function (p) { return p.avatar !== 'baby'; });   // a baby is never called by name
+  var bodyAll = named.some(function (p) { return p.lessons.indexOf('body') !== -1; });
+  var lastMoveEv = null;
 
   var perPlayer = {};
   ids.forEach(function (id) { perPlayer[id] = 0; });
-  var everyoneHasLessons = players.every(function (p) { return p.lessons.length > 0; });
+  // (the body lesson makes moves, not questions, so those mixes are left out of the question share)
+  var everyoneHasLessons = players.every(function (p) { return p.lessons.length > 0 && p.lessons.indexOf('body') === -1; });
 
   r.events.forEach(function (ev, i) {
     var et = tag + ' ev' + i;
@@ -149,6 +180,7 @@ function checkRecipe(tag, settings, r) {
       var prev = r.events[i - 1];
       ok(ev.t > prev.t, et + ' sorted by t');
       ok(ev.t - prev.hitT >= 1500, et + ' gap >= 1500 (' + (ev.t - prev.hitT) + ')');
+      if (prev.holdMs) { ok(ev.t - prev.hitT >= prev.holdMs + 1500, et + ' starts before the hold before it is over'); }
     }
     if (i === r.events.length - 1) { ok(ev.hitT <= durationMs - 3000, et + ' last hitT <= duration - 3000'); }
     ok(ev.target === 'all' || ids.indexOf(ev.target) !== -1, et + ' target ' + ev.target);
@@ -167,7 +199,33 @@ function checkRecipe(tag, settings, r) {
     var target = ev.target === 'all' ? null : players.filter(function (p) { return p.id === ev.target; })[0];
 
     if (ev.type === 'move') {
-      ok(allowedMoves.indexOf(ev.move) !== -1, et + ' move ' + ev.move + ' enabled');
+      var isAction = ACTION_IDS.indexOf(ev.move) !== -1, isTouch = ev.move === 'touch';
+      if (isAction) {
+        ok(actionsOn, et + ' action ' + ev.move + ' although the Actions group is off');
+        ok(ACTIONS_BY_LEVEL[level].indexOf(ev.move) !== -1, et + ' action ' + ev.move + ' is not for level ' + level);
+        tally.actions[level]++;
+        if (ev.trick) { tally.actionTricks++; }
+      } else if (isTouch) {
+        ok(target ? target.lessons.indexOf('body') !== -1 : bodyAll, et + ' touch without the body lesson');
+        ok(PART_IDS.indexOf(ev.part) !== -1, et + ' touch part ' + ev.part);
+        tally.parts[ev.part] = (tally.parts[ev.part] || 0) + 1;
+        if (!target) { tally.touchAll++; }
+      } else {
+        ok(allowedMoves.indexOf(ev.move) !== -1, et + ' move ' + ev.move + ' enabled');
+        tally.plain[level]++;
+      }
+      ok((isAction || isTouch) ? ev.action === true : !('action' in ev), et + ' action flag on ' + ev.move);
+      ok(isTouch || !('part' in ev), et + ' part only on touch');
+      if (ev.move === 'freeze' || ev.move === 'tiptoe') {
+        ok(ev.holdMs === HOLD_BY_LEVEL[level], et + ' holdMs ' + ev.holdMs + ' for level ' + level);
+        ok(ev.holdMs >= 2000 && ev.holdMs <= 3000 && ev.holdMs < ev.hitT - ev.t, et + ' holdMs range');
+        ok(ev.hitT + ev.holdMs <= durationMs - 3000, et + ' hold ends before the run does');
+        ok(!lastMoveEv || (lastMoveEv.move !== 'freeze' && lastMoveEv.move !== 'tiptoe'), et + ' two holds in a row');
+      } else {
+        ok(!('holdMs' in ev), et + ' holdMs only on freeze / tiptoe');
+      }
+      ok(Content.MOVES[ev.move] && Content.MOVES[ev.move].en && Content.MOVES[ev.move].es, et + ' wording for ' + ev.move);
+      lastMoveEv = ev;
       ok(typeof ev.trick === 'boolean', et + ' trick boolean');
       ok(ev.doors === undefined && ev.answer === undefined, et + ' move has no doors');
       tally.moves[ev.move] = (tally.moves[ev.move] || 0) + 1;
@@ -242,23 +300,50 @@ function checkRecipe(tag, settings, r) {
       else { ok(/everybody|todos/.test(first), et + ' all move says everybody'); }
     } else if (target) {
       ok(first.indexOf(target.name + ', ') === 0, et + ' question names the target "' + first + '"');
-      ok(/(run to|¡corre a)/.test(first), et + ' question sentence "' + first + '"');
+      ok((ev.lesson === 'opposites' ? /(find |¡busca )/ : /(run to|¡corre a)/).test(first), et + ' question sentence "' + first + '"');
     }
+    if (ev.move === 'touch') {
+      var prt = Content.BODY_PARTS.filter(function (x) { return x.id === ev.part; })[0] || { en: '?', es: '?' };
+      ev.say.forEach(function (sy) {
+        ok(sy.text.indexOf(sy.lang === 'es' ? prt.es : 'your ' + prt.en) !== -1, et + ' touch says the part "' + sy.text + '"');
+      });
+      ok(b.main.indexOf((lang === 'es' ? prt.es : prt.en).toUpperCase()) !== -1, et + ' touch banner names the part "' + b.main + '"');
+      if (lang === 'both') { ok(b.sub.indexOf(prt.es.toUpperCase()) !== -1, et + ' touch sub names the part "' + b.sub + '"'); }
+    }
+    ok(/[!?]$/.test(b.main) && b.main.indexOf('{') === -1 && JSON.stringify(ev.say).indexOf('{part') === -1, et + ' banner / say complete "' + b.main + '"');
   });
 
   // fair rotation through individual players
-  var counts = ids.map(function (id) { return perPlayer[id]; });
+  var counts = named.map(function (p) { return perPlayer[p.id]; });   // a baby rides along and is never called by name
+  if (!counts.length) { counts = [0]; }
   ok(Math.max.apply(null, counts) - Math.min.apply(null, counts) <= 1, tag + ' rotation ' + counts.join('/'));
   players.forEach(function (p) {
     if (!p.lessons.length) {
       ok(r.events.every(function (ev) { return ev.target !== p.id || ev.type === 'move'; }), tag + ' no-lesson player got a question');
+    }
+    if (p.lessons.indexOf('body') === -1) {
+      ok(r.events.every(function (ev) { return ev.target !== p.id || ev.move !== 'touch'; }), tag + ' touch for a player without the body lesson');
+    }
+    if (p.lessons.indexOf('opposites') === -1) {
+      ok(r.events.every(function (ev) { return ev.target !== p.id || ev.lesson !== 'opposites'; }), tag + ' opposites for a player who has not got it');
+    }
+  });
+  ok(r.events.every(function (ev) {
+    return ev.type !== 'question' || ev.lesson === 'opposites' || ev.doors.every(function (d) { return d.kind !== 'art'; });
+  }), tag + ' art doors only in opposites');
+  ok(r.events.every(function (ev) { return ev.type === 'move' || (!('action' in ev) && !('part' in ev) && !('holdMs' in ev)); }),
+     tag + ' questions carry no action fields');
+  players.forEach(function (p) {
+    if (p.avatar === 'baby') {
+      ok(r.events.every(function (ev) { return ev.target !== p.id && ev.funnyOops.indexOf(p.id) === -1; }), tag + ' the baby is never called or an oops');
     }
   });
 }
 
 function checkDoors(et, ev, target, lang, env) {
   var want = target.level === 1 ? 2 : 3;
-  ok(LESSON_IDS.indexOf(ev.lesson) !== -1, et + ' lesson id');
+  if (ev.lesson === 'opposites') { want = target.level === 3 ? 3 : 2; }   // the word, its opposite, and one more at level 3
+  ok(LESSON_IDS.indexOf(ev.lesson) !== -1 || ev.lesson === 'opposites', et + ' lesson id');
   ok(Array.isArray(ev.doors) && ev.doors.length === want, et + ' door count ' + (ev.doors && ev.doors.length) + ' want ' + want);
   if (!Array.isArray(ev.doors)) { return; }
   ok(Number.isInteger(ev.answer) && ev.answer >= 0 && ev.answer < ev.doors.length, et + ' answer index ' + ev.answer);
@@ -291,6 +376,14 @@ function checkDoors(et, ev, target, lang, env) {
         var label = lang === 'es' ? item.es : (lang === 'both' ? item.en + ' · ' + item.es : item.en);
         ok(d.label === label, et + ' label "' + d.label + '" want "' + label + '"');
       }
+    } else if (ev.lesson === 'opposites') {
+      var word = oppositeOf(d.art);
+      ok(d.kind === 'art' && ART_IDS.indexOf(d.art) !== -1 && !!word, et + ' art door ' + d.art);
+      ok(Object.keys(d).sort().join(',') === 'art,kind,label', et + ' art door fields');
+      if (word) {
+        var wantLabel = lang === 'es' ? word.me.es : (lang === 'both' ? word.me.en + ' · ' + word.me.es : word.me.en);
+        ok(d.label === wantLabel, et + ' art label "' + d.label + '" want "' + wantLabel + '"');
+      }
     } else if (ev.lesson === 'shapes') {
       ok(d.kind === 'shape' && SHAPES.indexOf(d.shape) !== -1 && /^#[0-9A-Fa-f]{6}$/.test(d.color), et + ' shape door');
     } else {
@@ -298,14 +391,41 @@ function checkDoors(et, ev, target, lang, env) {
     }
   });
   if (ev.lesson === 'numbers' && ans.kind === 'text') { tally.numeralQs++; }
+  if (ev.lesson === 'opposites' && oppositeOf(ans.art)) {
+    var aw = oppositeOf(ans.art);
+    tally.arts[ans.art] = (tally.arts[ans.art] || 0) + 1;
+    var others = ev.doors.filter(function (d, k) { return k !== ev.answer; }).map(function (d) { return d.art; });
+    ok(others.indexOf(aw.other.id) !== -1, et + ' the opposite of ' + ans.art + ' is a door');
+    if (target.level === 3) {
+      var third = others.filter(function (a) { return a !== aw.other.id; })[0];
+      ok(!!third && oppositeOf(third) && oppositeOf(third).pair !== aw.pair, et + ' third door comes from another pair');
+    }
+    var sayEn = target.name + ', find ' + aw.me.enFind + '!', sayEs = target.name + ', ¡busca ' + aw.me.esFind + '!';
+    ok(ev.say[0].text === (lang === 'es' ? sayEs : sayEn), et + ' opposites say "' + ev.say[0].text + '"');
+    if (lang === 'both') {
+      ok(ev.say[1].text === '¡Busca ' + aw.me.esFind + '!', et + ' opposites Spanish echo "' + ev.say[1].text + '"');
+      ok(ev.banner.sub.indexOf(aw.me.es.toUpperCase()) !== -1, et + ' opposites sub "' + ev.banner.sub + '"');
+    }
+    ok(ev.banner.main.indexOf((lang === 'es' ? aw.me.es : aw.me.en).toUpperCase()) !== -1, et + ' opposites banner "' + ev.banner.main + '"');
+  }
   // the spoken sentence and the banner must mention the right answer
   var said = ev.say[0].text;
   if (ans.kind === 'count') { ok(new RegExp('\\b' + ans.n + ' ').test(said) || /\bun[a]? /.test(said), et + ' say has count "' + said + '"'); }
   if (ans.kind === 'text') { ok(new RegExp(' ' + ans.text + '!$').test(said), et + ' say has answer "' + said + '"'); }
 }
 
+function between(x, lo, hi) { return x >= lo && x <= hi; }
+function oppositeOf(art) {
+  for (var i = 0; i < Content.OPPOSITES.length; i++) {
+    var pr = Content.OPPOSITES[i];
+    if (pr[0].id === art) { return { me: pr[0], other: pr[1], pair: i }; }
+    if (pr[1].id === art) { return { me: pr[1], other: pr[0], pair: i }; }
+  }
+  return null;
+}
+
 // ---------- content checks ----------
-ok(deepEq(Content.LESSONS.map(function (l) { return l.id; }), LESSON_IDS), 'LESSONS ids');
+ok(deepEq(Content.LESSONS.map(function (l) { return l.id; }), ALL_LESSON_IDS), 'LESSONS ids');
 Content.LESSONS.forEach(function (l) { ok(l.title.en && l.title.es && l.icon, 'lesson ' + l.id + ' fields'); });
 ok(deepEq(Content.ENVS.map(function (e) { return e.id; }),
           ['school', 'playground', 'house', 'space', 'jungle', 'sea', 'candy', 'castle', 'snow', 'pirate', 'spooky']), 'ENVS ids');
@@ -480,6 +600,111 @@ Math.random = realRandom;
   });
 })();
 
+// ---------- actions, body parts, opposites ----------
+ok(deepEq(Content.MOVE_SETTINGS.map(function (m) { return m.id; }), ['jump', 'duck', 'dodge', 'actions']), 'MOVE_SETTINGS ids');
+Content.MOVE_SETTINGS.forEach(function (m) { ok(m.title.en && m.title.es, 'move group ' + m.id + ' titles'); });
+ok(Content.ACTIONS_OFF === 'no-actions' && deepEq(Content.ACTIONS, ACTIONS_BY_LEVEL) && deepEq(Content.HOLD_MS, HOLD_BY_LEVEL), 'action lists by level');
+ACTION_IDS.concat(['touch']).forEach(function (id) {
+  var w = Content.MOVES[id];
+  ok(w && ['en', 'es'].every(function (l) { return w[l].one && w[l].all && w[l].solo; }), 'MOVES.' + id + ' has one / all / solo in en and es');
+  if (!w) { return; }
+  ok(/^¡.*!$/.test(w.es.all) && /^¡[A-ZÁÉÍÓÚ].*!$/.test(w.es.solo) && !/[¡!]/.test(w.es.one), 'MOVES.' + id + ' Spanish marks');
+  ok(/!$/.test(w.en.one) && /^everybody .*!$/.test(w.en.all) && /^[A-Z].*!$/.test(w.en.solo), 'MOVES.' + id + ' English forms');
+});
+ok(deepEq(Content.BODY_PARTS.map(function (x) { return x.id; }), PART_IDS), 'BODY_PARTS ids');
+Content.BODY_PARTS.forEach(function (x) { ok(/^[a-z]+$/.test(x.en) && /^(el|la|los|las) [a-záéíóúñ]+$/.test(x.es), 'body part ' + x.id + ' words'); });
+ok(deepEq([].concat.apply([], Content.OPPOSITES).map(function (x) { return x.id; }), ART_IDS), 'OPPOSITES are the nine agreed pairs, in order');
+[].concat.apply([], Content.OPPOSITES).forEach(function (x) {
+  ok(x.en === x.id && /^[a-záéíóúñ]+$/.test(x.es) && x.enFind && x.esFind && x.en.length <= 12 && x.es.length <= 15, 'opposite ' + x.id + ' words');
+});
+ok(deepEq([].concat.apply([], Content.OPPOSITES).map(function (x) { return x.es; }),
+  ['grande', 'pequeño', 'arriba', 'abajo', 'abierto', 'cerrado', 'lleno', 'vacío', 'feliz', 'triste', 'día', 'noche',
+   'caliente', 'frío', 'rápido', 'lento', 'largo', 'corto']), 'opposites in Spanish');
+
+(function () {
+  var shareOf = function (lv) { return tally.actions[lv] / (tally.actions[lv] + tally.plain[lv]); };
+  var s1 = shareOf(1), s2 = shareOf(2), s3 = shareOf(3);
+  console.log('actions among plain move call-outs: L1 ' + (s1 * 100).toFixed(1) + '% / L2 ' + (s2 * 100).toFixed(1) + '% / L3 ' + (s3 * 100).toFixed(1) + '%');
+  ok(between(s1, 0.08, 0.22), 'level 1 has a few actions: ' + s1.toFixed(3));
+  ok(between(s2, 0.25, 0.35), 'level 2 has 25-35% actions: ' + s2.toFixed(3));
+  ok(between(s3, 0.25, 0.42), 'level 3 has about a third actions: ' + s3.toFixed(3));
+  ok(s1 < s2, 'fewer actions at level 1 than at level 2');
+  ACTION_IDS.forEach(function (id) { ok(tally.moves[id] > 0, 'action ' + id + ' appears'); });
+  PART_IDS.forEach(function (id) { ok(tally.parts[id] > 0, 'body part ' + id + ' is asked'); });
+  ART_IDS.forEach(function (id) { ok(tally.arts[id] > 0, 'opposite ' + id + ' is asked'); });
+  ok(tally.actionTricks > 0, 'actions can be trick calls, like any move');
+  ok(tally.touchAll > 0, 'everybody is asked to touch a part when somebody has the body lesson');
+
+  // wording, per language, over many seeds
+  function sayings(settings) {
+    var seen = {};
+    SEEDS.forEach(function (seed) {
+      settings.seed = seed;
+      Recipe.build(settings).events.forEach(function (ev) {
+        ev.say.forEach(function (sy) { seen[sy.text] = true; });
+        seen['MAIN ' + ev.banner.main] = true;
+        if (ev.banner.sub) { seen['SUB ' + ev.banner.sub] = true; }
+        (ev.doors || []).forEach(function (d) { if (d.kind === 'art') { seen['DOOR ' + d.label] = true; } });
+      });
+    });
+    return seen;
+  }
+  function kids(lang) {
+    return S([P('p1', 'Ana', { level: 3, lessons: ['body', 'opposites'] }), P('p2', 'Ben', { level: 3, lessons: ['body', 'opposites'] }),
+              P('p3', 'Cleo', { level: 3, lessons: [] })], { minutes: 3, lang: lang });
+  }
+  var en = sayings(kids('en')), es = sayings(kids('es')), both = sayings(kids('both'));
+  ['Pip says, everybody clap your hands!', 'Pip says, Cleo, clap your hands!', 'Clap your hands!', 'MAIN EVERYBODY CLAP!', 'MAIN CLEO, CLAP!', 'MAIN CLAP!',
+   'Pip says, everybody spin around!', 'Pip says, Cleo, spin around!', 'MAIN EVERYBODY SPIN!',
+   'Pip says, everybody stomp like a giant!', 'Pip says, Cleo, stomp like a giant!', 'MAIN EVERYBODY STOMP!', 'MAIN CLEO, STOMP!',
+   'Pip says, everybody star jump!', 'MAIN CLEO, STAR JUMP!', 'Pip says, everybody freeze!', 'MAIN CLEO, FREEZE!', 'Freeze!',
+   'Pip says, everybody tiptoe quietly!', 'Pip says, Cleo, tiptoe quietly!', 'MAIN EVERYBODY TIPTOE!',
+   'Pip says, Ana, touch your head!', 'Pip says, everybody touch your toes!', 'MAIN ANA, TOUCH YOUR SHOULDERS!', 'MAIN EVERYBODY TOUCH YOUR TUMMY!', 'Touch your knees!',
+   'Ana, find the big one!', 'Ben, find up!', 'Ana, find the night!', 'MAIN ANA: FIND THE BIG ONE!', 'DOOR big', 'DOOR small', 'DOOR empty']
+    .forEach(function (text) { ok(en[text], 'expected to see "' + text + '" in English runs'); });
+  ['Pip dice: ¡todos a aplaudir!', 'Pip dice: ¡Cleo, aplaude!', '¡Aplaude!', 'MAIN ¡TODOS A APLAUDIR!', 'MAIN ¡CLEO, APLAUDE!',
+   'Pip dice: ¡todos a dar una vuelta!', 'Pip dice: ¡Cleo, da una vuelta!',
+   'Pip dice: ¡todos a pisar fuerte como gigantes!', 'Pip dice: ¡Cleo, pisa fuerte como un gigante!', 'MAIN ¡TODOS A PISAR FUERTE!', 'MAIN ¡CLEO, PISA FUERTE!',
+   'Pip dice: ¡todos, salto de estrella!', 'Pip dice: ¡Cleo, salto de estrella!', 'Pip dice: ¡todos congelados!', 'Pip dice: ¡Cleo, congélate!', '¡Congélate!',
+   'Pip dice: ¡todos de puntitas, sin hacer ruido!', 'Pip dice: ¡Cleo, camina de puntitas, sin hacer ruido!', 'MAIN ¡TODOS DE PUNTITAS!', 'MAIN ¡CLEO, DE PUNTITAS!',
+   'Pip dice: ¡Ana, tócate la cabeza!', 'Pip dice: ¡todos a tocarse los pies!', 'MAIN ¡BEN, TÓCATE LAS OREJAS!', 'MAIN ¡TODOS A TOCARSE LA PANZA!', '¡Tócate las rodillas!',
+   'Ana, ¡busca el grande!', 'Ben, ¡busca arriba!', 'Ana, ¡busca la noche!', 'MAIN ANA: ¡EL GRANDE!', 'DOOR grande', 'DOOR pequeño', 'DOOR vacío']
+    .forEach(function (text) { ok(es[text], 'expected to see "' + text + '" in Spanish runs'); });
+  ['Pip says, everybody clap your hands!', '¡Todos a aplaudir!', 'SUB ¡TODOS A APLAUDIR!', 'SUB ¡APLAUDE!', '¡Pisa fuerte como un gigante!', 'SUB ¡PISA FUERTE!',
+   '¡Tócate los hombros!', 'SUB ¡TÓCATE LOS HOMBROS!', '¡Todos a tocarse la cabeza!', '¡Busca el grande!', 'SUB ¡EL GRANDE!',
+   'DOOR big · grande', 'DOOR day · día', 'DOOR cold · frío']
+    .forEach(function (text) { ok(both[text], 'expected to see "' + text + '" in both-language runs'); });
+
+  // Actions off and neither new lesson: nothing new at all. Saved settings from before (no word about actions) get actions.
+  SEEDS.forEach(function (seed) {
+    var off = Recipe.build(S([P('p1', 'Ana'), P('p2', 'Ben', { level: 3 })], { seed: seed, minutes: 3, moves: ['jump', 'duck', 'dodge', 'no-actions'] }));
+    ok(off.events.every(function (ev) {
+      return !('action' in ev) && !('part' in ev) && !('holdMs' in ev) && (ev.type !== 'move' || BASE_MOVES.indexOf(ev.move) !== -1) &&
+             (ev.doors || []).every(function (d) { return d.kind !== 'art'; });
+    }), 'actions off #' + seed + ': only the old moves and doors');
+  });
+  var oldSaved = 0;
+  SEEDS.forEach(function (seed) {
+    var st = { env: 'school', minutes: 2, moves: ['jump', 'duck', 'dodge'], seed: seed,     // as saved before actions existed
+               players: [{ id: 'p1', name: 'Ana', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2, lang: 'en', lessons: ['numbers'] }] };
+    oldSaved += Recipe.build(st).events.filter(function (ev) { return ev.action === true; }).length;
+  });
+  ok(oldSaved >= SEEDS.length, 'settings saved before actions existed get actions (' + oldSaved + ' in ' + SEEDS.length + ' runs)');
+  // odd move lists never throw, and never switch actions off by accident
+  [undefined, null, 'jump', [], ['actions'], ['no-actions'], ['fly'], [3, null]].forEach(function (mv) {
+    var r = null;
+    try { r = Recipe.build(S([P('p1', 'Ana')], { moves: mv, minutes: 3 })); } catch (e) { ok(false, 'build threw for moves ' + JSON.stringify(mv) + ': ' + e.message); }
+    var hasAction = !!r && r.events.some(function (ev) { return ev.action === true; });
+    var hasBase = !!r && r.events.some(function (ev) { return BASE_MOVES.indexOf(ev.move) !== -1; });
+    ok(hasBase && hasAction === !(Array.isArray(mv) && mv.indexOf('no-actions') !== -1), 'moves ' + JSON.stringify(mv) + ': base moves stay, actions unless switched off');
+  });
+  // a baby with the lessons ticked changes nothing for her: she is never asked, and nobody is asked to touch because of her
+  SEEDS.forEach(function (seed) {
+    var r = Recipe.build(S([P('p1', 'Ana', { lessons: [] }), P('b', 'Cleo', { avatar: 'baby', lessons: ['body', 'opposites'] })], { seed: seed, minutes: 3 }));
+    ok(r.events.every(function (ev) { return ev.target !== 'b' && ev.move !== 'touch' && ev.type === 'move'; }), 'baby with lessons #' + seed);
+  });
+})();
+
 // ---------- avatars ----------
 var AVATAR_IDS = ['kid', 'robot', 'hero', 'fairy', 'grandparent', 'giant', 'princess', 'prince', 'doll', 'bear', 'baby'];
 ok(deepEq(Content.AVATARS.map(function (a) { return a.id; }), AVATAR_IDS), 'AVATARS ids');
@@ -557,7 +782,6 @@ AVATAR_IDS.forEach(function (id) {
 })();
 
 // ---------- aggregate mix ----------
-function between(x, lo, hi) { return x >= lo && x <= hi; }
 var allShare = tally.all / tally.events;
 var qShare = tally.lessonQuestions / tally.lessonEvents;
 var t2 = tally.tricks[2] / tally.trickEligible[2];

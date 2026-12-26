@@ -67,6 +67,9 @@ const res = [{ playerId: 'a', outcome: 'done', expected: 'jump' }, { playerId: '
 check('counts done moves per kind, not misses or trick calls', U.realMoves(res, 'a') === '2 real jumps · 1 duck · 1 dodge', U.realMoves(res, 'a'));
 check('singular', U.realMoves(res, 'b') === '1 real jump');
 check('nothing seen', U.realMoves(res, 'c') === '' && U.realMoves(null, 'a') === '');
+check('new action moves (clap, freeze, touch) are never counted as real moves',
+  U.realMoves([{ playerId: 'a', outcome: 'done', expected: 'clap' }, { playerId: 'a', outcome: 'notscored', expected: 'freeze' },
+    { playerId: 'a', outcome: 'done', expected: 'touch' }, { playerId: 'a', outcome: 'done', expected: 'jump' }], 'a') === '1 real jump');
 check('guide has three cards with a title and a line each', U.GUIDE_CARDS.length === 3 && U.GUIDE_CARDS.every((c) => c.pic && c.title && c.text));
 
 console.log('What part of the picture shows when it covers the screen');

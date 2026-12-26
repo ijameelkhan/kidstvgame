@@ -789,5 +789,130 @@ test('recipe validation rejects junk', function () {
   assert.strictEqual(G.isValidRecipe({ players: [{}], durationMs: 1 }), false);
 });
 
+
+// ---------------------------------------------------------------- build g16: action moves, opposites, unknown things
+function actRecipe(events) {
+  var t = 0;
+  events = events.map(function (e) {
+    var o = { t: t + 1500, hitT: t + 6000, type: 'move', target: 'all', banner: { top: 'PIP SAYS', main: 'X', sub: '' }, say: [], funnyOops: [], trick: false };
+    for (var k in e) { o[k] = e[k]; }
+    t = o.hitT + (o.gap || 3000);
+    return o;
+  });
+  return { v: 1, id: 'act', title: 'T', env: 'school', durationMs: t + 3000,
+    players: [{ id: 'a', name: 'Ana', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2 }, { id: 'b', name: 'Ben', color: '#4FB7FF', kind: 'kid', mode: 'play', level: 2 },
+              { id: 'z', name: 'Bibi', color: '#2ED3A6', kind: 'kid', mode: 'play', level: 1, avatar: 'baby' }],
+    events: events };
+}
+function fr(r, t, st) { st = st || G.createState(r); G.scoreStep(r, st, t); return G.computeFrame(r, t, st); }
+
+test('action move: a sign instead of an obstacle, from t to hitT, z 1 -> 0, in the target lane when named', function () {
+  var r = actRecipe([{ move: 'clap', action: true }, { move: 'touch', action: true, part: 'knees', target: 'b' }]);
+  var e = r.events[0], f = fr(r, e.t + 10);
+  assert.strictEqual(f.obstacle, null);
+  assert.strictEqual(f.cue.kind, 'clap'); assert.strictEqual(f.cue.x, null); assert.strictEqual(f.cue.muted, false);
+  assert.ok(f.cue.z > 0.99);
+  assert.ok(fr(r, e.hitT - 10).cue.z < 0.01);
+  assert.strictEqual(fr(r, e.hitT + 10).cue, null, 'gone once it arrives');
+  var e2 = r.events[1], f2 = fr(r, e2.t + 500);
+  assert.strictEqual(f2.cue.kind, 'touch'); assert.strictEqual(f2.cue.part, 'knees');
+  assert.strictEqual(f2.cue.x, f2.players[1].x); assert.strictEqual(f2.cue.color, '#4FB7FF');
+  assert.strictEqual(f2.players[1].highlight, true);
+});
+
+test('action poses: start at hitT, last their length, poseT 0..1; touch carries the part; the pram joins in', function () {
+  ['clap', 'spin', 'stomp', 'star', 'touch'].forEach(function (mv) {
+    var r = actRecipe([{ move: mv, action: true, part: mv === 'touch' ? 'ears' : undefined }]);
+    var e = r.events[0], T = G.ACTION_TIMING[mv];
+    assert.strictEqual(fr(r, e.hitT - T.leadMs - 20).players[0].pose, 'run', mv + ' not yet');
+    var mid = fr(r, e.hitT - T.leadMs + T.lenMs / 2).players[0];
+    assert.strictEqual(mid.pose, mv); assert.ok(Math.abs(mid.poseT - 0.5) < 0.02, mv + ' poseT ' + mid.poseT);
+    if (mv === 'touch') { assert.strictEqual(mid.part, 'ears'); }
+    assert.strictEqual(fr(r, e.hitT - T.leadMs + T.lenMs - 20).players[1].pose, mv, mv + ' still going near its end (past the old 1.2 s tail)');
+    assert.strictEqual(fr(r, e.hitT - T.leadMs + T.lenMs + 30).players[0].pose, 'run', mv + ' over');
+    assert.strictEqual(mid.mark, 'ok');
+    var baby = fr(r, e.hitT + 300).players[2];
+    assert.strictEqual(baby.pose, mv, 'the pram wiggles along'); assert.strictEqual(baby.mark, null);
+  });
+  var one = actRecipe([{ move: 'spin', action: true, target: 'a' }]), f = fr(one, one.events[0].hitT + 400);
+  assert.strictEqual(f.players[0].pose, 'spin'); assert.strictEqual(f.players[1].pose, 'run', 'not called: keeps running');
+  assert.strictEqual(f.players[2].pose, 'spin', 'the pram joins in every action');
+});
+
+test('freeze and tiptoe are held for holdMs; the world stands still only while everybody is frozen', function () {
+  var r = actRecipe([{ move: 'freeze', action: true, holdMs: 2500, gap: 4200 }, { move: 'tiptoe', action: true, holdMs: 3000, gap: 4600 }, { move: 'freeze', action: true, holdMs: 2000, target: 'a', gap: 4000 }, { move: 'jump' }]);
+  var e = r.events[0], sp = 4 + 2 * ((2 + 2 + 1) / 3);
+  assert.strictEqual(fr(r, e.hitT + 2300).players[0].pose, 'freeze');
+  assert.strictEqual(fr(r, e.hitT + 2550).players[0].pose, 'run');
+  assert.ok(fr(r, e.hitT + 1200).banner, 'the banner stays while it is held');
+  var s0 = fr(r, e.hitT).scroll, s1 = fr(r, e.hitT + 2500).scroll, s2 = fr(r, e.hitT + 3500).scroll;
+  assert.ok(Math.abs(s1 - s0) < 1e-9, 'no scrolling while frozen');
+  assert.ok(Math.abs((s2 - s1) - sp) < 0.01, 'and on again afterwards at the usual speed');
+  assert.strictEqual(G.frozenMs(r, e.hitT + 9000), 2500);
+  var t2 = r.events[1];
+  assert.strictEqual(fr(r, t2.hitT + 2800).players[1].pose, 'tiptoe');
+  assert.ok(fr(r, t2.hitT + 2000).scroll > fr(r, t2.hitT + 1000).scroll, 'tiptoe keeps moving');
+  assert.strictEqual(G.isTiptoeNow(r, t2.hitT + 1500), true); assert.strictEqual(G.isTiptoeNow(r, t2.hitT + 3100), false);
+  assert.strictEqual(G.isTiptoeNow(r, e.hitT + 500), false);
+  var one = r.events[2];
+  assert.ok(fr(r, one.hitT + 1500).scroll > fr(r, one.hitT + 500).scroll, 'one frozen runner does not stop the world');
+  assert.strictEqual(fr(r, one.hitT + 1500).players[0].pose, 'freeze'); assert.strictEqual(fr(r, one.hitT + 1500).players[1].pose, 'run');
+  // a held action never hides the next call-out
+  var tight = actRecipe([{ move: 'freeze', action: true, holdMs: 3000, gap: 1000 }, { move: 'jump' }]);
+  var nxt = tight.events[1], f = fr(tight, nxt.t + 50);
+  assert.strictEqual(f.obstacle.kind, 'hurdle'); assert.strictEqual(f.players[0].pose, 'run');
+});
+
+test('actions never cost a heart: a star at hitT for everyone called, funny and judge ignored', function () {
+  var r = actRecipe([{ move: 'stomp', action: true, funnyOops: ['b'] }, { move: 'star', action: true, target: 'a' }, { move: 'jump' }]);
+  var st = G.createState(r), e = r.events[0];
+  assert.strictEqual(G.applyJudge(r, st, 'a', e.t + 500), false, 'a judge while it approaches is ignored');
+  G.scoreStep(r, st, e.hitT + 10);
+  assert.strictEqual(st.stars.a, 1); assert.strictEqual(st.stars.b, 1, 'no funny oops on an action'); assert.strictEqual(st.stars.z, 0);
+  assert.strictEqual(st.heartsLost, 0); assert.strictEqual(st.oops.b, 0);
+  assert.strictEqual(G.applyJudge(r, st, 'a', e.hitT + 800), false, 'nor after it');
+  assert.strictEqual(st.stars.a, 1);
+  var f = G.computeFrame(r, e.hitT + 300, st);
+  assert.strictEqual(f.players[1].pose, 'stomp'); assert.strictEqual(f.players[1].mark, 'ok');
+  G.scoreStep(r, st, r.events[1].hitT + 10);
+  assert.strictEqual(st.stars.a, 2); assert.strictEqual(st.stars.b, 1);
+  assert.strictEqual(G.applyJudge(r, st, 'a', r.events[2].t + 100), true, 'the old moves are judged as before');
+});
+
+test('trick action: grey sign, nobody moves, the star for waiting as with any trick call', function () {
+  var r = actRecipe([{ move: 'clap', action: true, trick: true, banner: { top: '', main: 'CLAP!', sub: '' } }]);
+  var e = r.events[0], st = G.createState(r);
+  assert.strictEqual(fr(r, e.t + 800).cue.muted, true);
+  var f = fr(r, e.hitT + 300, st);
+  assert.strictEqual(f.players[0].pose, 'run'); assert.strictEqual(f.players[2].pose, 'run'); assert.strictEqual(f.players[0].mark, 'ok');
+  assert.strictEqual(st.stars.a, 1); assert.strictEqual(st.heartsLost, 0);
+  assert.ok(fr(r, e.hitT + 1300).banner === null, 'the usual tail');
+});
+
+test('things this build does not know never throw: plain star sign, a cheer and the star; named once', function () {
+  var r = actRecipe([{ move: 'wiggle', action: true }, { move: 'moonwalk' }, { move: 'touch', action: true, part: 'elbow' },
+    { type: 'question', lesson: 'x', answer: 0, doors: [{ kind: 'art', art: 'big', label: 'big' }, { kind: 'art', art: 'wobbly', label: 'wobbly' }, { kind: 'hologram' }] },
+    { move: 'wiggle', action: true }, { move: 'jump', action: true }]);
+  assert.deepStrictEqual(G.unknownThings(r), ['move:wiggle', 'move:moonwalk', 'part:elbow', 'art:wobbly', 'door:hologram', 'move:jump']);
+  assert.deepStrictEqual(G.unknownThings(fixture()), []);
+  var st = G.createState(r), e = r.events[0];
+  var f = fr(r, e.t + 100, st);
+  assert.strictEqual(f.cue.kind, 'plain'); assert.strictEqual(f.obstacle, null);
+  f = fr(r, e.hitT + 200, st);
+  assert.strictEqual(f.players[0].pose, 'cheer'); assert.strictEqual(st.stars.a, 1); assert.strictEqual(st.heartsLost, 0);
+  assert.strictEqual(fr(r, r.events[1].t + 100).cue.kind, 'plain', 'no action flag either: still no obstacle');
+  var tp = fr(r, r.events[2].hitT + 500).players[0];
+  assert.strictEqual(tp.pose, 'touch'); assert.strictEqual(tp.part, 'head');
+  for (var t = 0; t < r.durationMs; t += 97) { fr(r, t, st); }
+  assert.strictEqual(G.moveClass({ move: 'jump' }), 'obstacle'); assert.strictEqual(G.moveClass({ move: 'clap' }), 'action'); assert.strictEqual(G.moveClass({ move: 'hasOwnProperty' }), 'cue');
+});
+
+test('prepFrames: two frames per event and a third for an action', function () {
+  var r = actRecipe([{ move: 'clap', action: true }, { move: 'jump' }, { move: 'freeze', action: true, holdMs: 2000 }]);
+  var fs = G.prepFrames(r);
+  assert.strictEqual(fs.length, 2 + 1 + 2 + 2 + 1);
+  assert.strictEqual(fs[2].players[0].pose, 'clap'); assert.ok(fs[0].cue && fs[0].cue.kind === 'clap');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

@@ -706,7 +706,8 @@ var Recipe = require('../../../shared/recipe.js');
 function playRun(o2) {
   var players = [{ id: 'g1', name: 'Grandpa', color: '#4D96FF', kind: 'grownup', mode: 'play', level: 2, lessons: [], avatar: 'grandparent' }];
   if (o2.two) { players.push({ id: 'k2', name: 'Kid', color: '#FF6B6B', kind: 'kid', mode: 'play', level: 2, lessons: [], avatar: 'hero' }); }
-  var recipe2 = Recipe.build({ env: 'castle', minutes: 2, moves: ['jump', 'duck', 'dodge'], seed: o2.seed || 4242, players: players });
+  // 'no-actions': these runs test the four moves the camera can see (new action moves are covered at the end of this file)
+  var recipe2 = Recipe.build({ env: 'castle', minutes: 2, moves: ['jump', 'duck', 'dodge', 'no-actions'], seed: o2.seed || 4242, players: players });
   var view = o2.view || 'front', away = view === 'back';
   var who = o2.who || { x: 0.5, hipY: 0.62, torso: 0.16, facing: away ? 'away' : undefined, sideOn: view === 'side' };
   var START = 9000;                                       // the run starts 9 s after tagging (GO, countdown, walking into place)
@@ -773,7 +774,7 @@ check('tagged while too close to calibrate, walks back, then plays: all cheered'
 section('Trace and replay: a run written to a details file plays back to the same verdicts');
 (function () {
   var players = [{ id: 'g1', name: 'Grandpa', mode: 'play', kind: 'grownup' }];
-  var recipe3 = Recipe.build({ env: 'castle', minutes: 1, moves: ['jump', 'duck', 'dodge'], seed: 99, players: players });
+  var recipe3 = Recipe.build({ env: 'castle', minutes: 1, moves: ['jump', 'duck', 'dodge', 'no-actions'], seed: 99, players: players });
   var START = 6000, keys = [[0, {}]], r3 = rng(3), trace = D.createTrace(600000);
   recipe3.events.forEach(function (ev) {
     if (ev.type !== 'move' || ev.trick) { return; }
@@ -804,6 +805,43 @@ section('Trace and replay: a run written to a details file plays back to the sam
     mirroredReplay.verdicts.every(function (v) { return (sideways.indexOf(v.eventIndex) !== -1) === (v.outcome === 'missed'); }), mirroredReplay.verdicts.map(function (v) { return v.eventIndex + ':' + v.outcome; }));
   var p = D.unpackPose(D.packPose(figure(MID, {}, 0, r3)));
   check('landmarks survive packing to within a thousandth of the picture', Math.abs(p[11].x - (MID.x + 0.38 * MID.torso)) < 0.001 && p[1] === null && Math.abs(p[0].visibility - 0.95) < 0.06, p[11]);
+})();
+
+// ---------- moves the camera does not know (clap, spin, stomp, star, freeze, tiptoe, touch): never judged ----------
+(function () {
+  var kids = [{ id: 'p1', name: 'Ana', mode: 'play' }, { id: 'p2', name: 'Ben', mode: 'play' }];
+  var newMoves = ['clap', 'spin', 'stomp', 'star', 'freeze', 'tiptoe', 'touch', 'somethingNewer'];
+  var events = [];
+  newMoves.forEach(function (mv, i) {
+    var ev = { type: 'move', t: 1000 + i * 8000, hitT: 5000 + i * 8000, move: mv, action: true, target: i % 2 ? 'p1' : 'all', trick: i === 2 || i === 5 };
+    if (mv === 'touch') { ev.part = 'knees'; }
+    if (mv === 'freeze' || mv === 'tiptoe') { ev.holdMs = 2500; }
+    events.push(ev);
+  });
+  events.push({ type: 'move', t: 1000 + 8 * 8000, hitT: 5000 + 8 * 8000, move: 'jump', target: 'all', trick: false });
+  var scorer = D.createScorer({ players: kids, events: events }), verdicts = [], cheers = [], threw = '';
+  try {
+    for (var t = 0; t <= 76000; t += 50) {
+      scorer.notePresence('p1', t, true);
+      scorer.notePresence('p2', t, true);
+      // Ana jumps and ducks through every call-out (trick calls too); Ben stands still throughout
+      if (t % 8000 === 4500) { scorer.noteDetection('p1', t, 'jump'); }
+      if (t % 8000 === 5500) { scorer.noteDetection('p1', t, 'duck'); }
+      scorer.cheers(t).forEach(function (c) { cheers.push(c); });
+      scorer.advance(t).forEach(function (v) { verdicts.push(v); });
+    }
+  } catch (e) { threw = String(e && e.message); }
+  var forNew = verdicts.filter(function (v) { return v.eventIndex < newMoves.length; });
+  check('unknown moves: the scorer does not throw', threw === '', threw);
+  check('unknown moves: every verdict is "not scored", whatever the child did, trick calls included',
+    forNew.length === 12 && forNew.every(function (v) { return v.outcome === 'notscored' && /^not scored/.test(v.note); }),
+    forNew.map(function (v) { return v.eventIndex + ':' + v.playerId + ':' + v.outcome; }));
+  check('unknown moves: never "missed", so no judge goes to the TV and no heart is lost',
+    forNew.every(function (v) { return v.outcome !== 'missed'; }) && scorer.tally.p1.notscored === 8 && scorer.tally.p2.notscored === 4, scorer.tally);
+  check('unknown moves: no cheer either', cheers.every(function (c) { return c.eventIndex === newMoves.length; }), cheers);
+  check('a known move after them is judged as before', same(verdicts.filter(function (v) { return v.eventIndex === newMoves.length; })
+    .map(function (v) { return v.playerId + ':' + v.outcome; }), ['p1:done', 'p2:missed']), verdicts.slice(-2));
+  check('upcoming() still reports an unknown move', scorer.upcoming === undefined || D.createScorer({ players: kids, events: events }).upcoming(0).event.move === 'clap');
 })();
 
 console.log('\n' + (checks - failures) + ' of ' + checks + ' checks passed');

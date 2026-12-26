@@ -504,7 +504,8 @@ async function pointerTests() {
   key(OK); assert.strictEqual(app.state, 'playing');
   // build g15: the run was prepared before GO, and a build during play is counted and reported
   assert.strictEqual(prepCalls[prepCalls.length - 1].recipe, app.recipe, 'the renderer was told what this run needs');
-  assert.strictEqual(prepCalls[prepCalls.length - 1].frames, app.recipe.events.length * 2, 'with two frames of every event to draw once');
+  assert.strictEqual(prepCalls[prepCalls.length - 1].frames, G.prepFrames(app.recipe).length, 'with frames of every event to draw once');
+  assert.ok(G.prepFrames(app.recipe).length >= app.recipe.events.length * 2, 'two per event, three for an action');
   assert.strictEqual(prepLeft, 0, 'and it was all done before GO');
   assert.strictEqual(typeof render.onBuild, 'function', 'the game listens for builds');
   assert.strictEqual(app.lateBuilds, 0);

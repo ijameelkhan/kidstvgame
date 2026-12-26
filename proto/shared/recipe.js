@@ -16,6 +16,7 @@ var RunPlayRecipe = (function () {
   var SHORT_NAME = 12;
   var ALL_SHARE = 0.5;        // share of events addressed to everybody
   var QUESTION_SHARE = 0.8;   // of individual events; 0.5 * 0.8 = 40% questions overall
+  var TOUCH_ALL_SHARE = 0.25; // of 'everybody' call-outs, when somebody in the run has the body lesson
 
   // ---------- seeded random ----------
   function mulberry32(seed) {
@@ -113,28 +114,54 @@ var RunPlayRecipe = (function () {
     if (mv === 'dodge') { mv = rng() < 0.5 ? 'left' : 'right'; }
     return mv;
   }
-  function moveText(move, target, lang, trick) {
-    // target: null for 'all', else a player. Returns { main, sub, say }.
+  function isBaseMove(move) { return move === 'jump' || move === 'duck' || move === 'left' || move === 'right'; }
+  function isHold(move) { return C.HOLD_MOVES.indexOf(move) !== -1; }
+  function pickAnyMove(rng, moves, actions, share) {
+    if (actions.length && rng() < share) { return pick(rng, actions); }
+    return pickMove(rng, moves);
+  }
+  /* The body part of a 'touch' call-out: never the part of the touch before it, whoever that was for. */
+  function pickPart(rng, lastAnswer) {
+    var memo = ':body';
+    var part = pick(rng, C.BODY_PARTS);
+    for (var tries = 0; tries < 4 && part.id === lastAnswer[memo]; tries++) { part = pick(rng, C.BODY_PARTS); }
+    lastAnswer[memo] = part.id;
+    return part;
+  }
+  function moveText(move, target, lang, trick, part) {
+    // target: null for 'all', else a player. part: the body part of a 'touch'. Returns { main, sub, say }.
     var w = C.MOVES[move];
-    var en, es, enMain, esMain, esEcho;
+    // the wording of one form; banner = true prefers the short banner form when the move has one
+    function form(l, key, banner) {
+      var src = (banner && w[l].ban) ? w[l].ban : w[l];
+      return part ? src[key].split('{part}').join(part[l]) : src[key];
+    }
+    var en, es, enMain, esMain, esEcho, esSub;
     if (trick) {
-      en = w.en.solo; es = w.es.solo;
-      enMain = upper(en); esMain = upper(es); esEcho = es;
+      en = form('en', 'solo'); es = form('es', 'solo');
+      enMain = upper(form('en', 'solo', true)); esMain = upper(form('es', 'solo', true));
+      esEcho = es; esSub = esMain;
     } else if (!target) {
-      en = 'Pip says, ' + w.en.all;
-      es = 'Pip dice: ' + w.es.all;
-      enMain = upper(w.en.all); esMain = upper(w.es.all); esEcho = capEs(w.es.all);
+      en = 'Pip says, ' + form('en', 'all');
+      es = 'Pip dice: ' + form('es', 'all');
+      enMain = upper(form('en', 'all', true)); esMain = upper(form('es', 'all', true));
+      esEcho = capEs(form('es', 'all')); esSub = esMain;
     } else {
       var n = nameOf(target), s = shortName(n);
-      en = 'Pip says, ' + n + ', ' + w.en.one;
-      es = 'Pip dice: ¡' + n + ', ' + w.es.one + '!';
-      enMain = fit([upper(n + ', ' + w.en.one), upper(s + ', ' + w.en.one)]);
-      esMain = fit([upper('¡' + n + ', ' + w.es.one + '!'), upper('¡' + s + ', ' + w.es.one + '!')]);
-      esEcho = w.es.solo;
+      var enOne = form('en', 'one', true), esOne = form('es', 'one', true);
+      en = 'Pip says, ' + n + ', ' + form('en', 'one');
+      es = 'Pip dice: ¡' + n + ', ' + form('es', 'one') + '!';
+      var enTry = [upper(n + ', ' + enOne), upper(s + ', ' + enOne)];
+      var esTry = [upper('¡' + n + ', ' + esOne + '!'), upper('¡' + s + ', ' + esOne + '!')];
+      if (w.en.min) { enTry.push(upper(s + ', ' + form('en', 'min'))); }
+      if (w.es.min) { esTry.push(upper('¡' + s + ', ' + form('es', 'min') + '!')); }
+      enMain = fit(enTry);
+      esMain = fit(esTry);
+      esEcho = form('es', 'solo'); esSub = upper(form('es', 'solo', true));
     }
     if (lang === 'es') { return { main: esMain, sub: '', say: [{ lang: 'es', text: es }] }; }
     if (lang === 'both') {
-      return { main: enMain, sub: upper(esEcho),
+      return { main: enMain, sub: esSub,
                say: [{ lang: 'en', text: en }, { lang: 'es', text: esEcho }] };
     }
     return { main: enMain, sub: '', say: [{ lang: 'en', text: en }] };
@@ -222,6 +249,21 @@ var RunPlayRecipe = (function () {
     if (has.call(sets, first) && sets[first] && sets[first].length >= 3) { return sets[first]; }
     return C.ANIMALS;
   }
+  /* Opposites: every word of every pair, each knowing its pair. Doors are { kind: 'art' }. */
+  function oppositeOptions(lang) {
+    var opts = [];
+    C.OPPOSITES.forEach(function (pair, pi) {
+      pair.forEach(function (item) {
+        opts.push({ key: item.id, pair: pi, sentence: 'find',
+                    door: { kind: 'art', art: item.id, label: emojiLabel(item, lang) }, w: {
+          enSay: 'find ' + item.enFind + '!', esSay: '¡busca ' + item.esFind + '!',
+          enLong: 'find ' + item.enFind + '!', enShort: item.en + '!',
+          esLong: '¡' + item.esFind + '!', esShort: '¡' + item.es + '!'
+        } });
+      });
+    });
+    return opts;
+  }
   function optionsFor(rng, lesson, level, lang, env) {
     if (lesson === 'numbers') { return numberOptions(rng, level); }
     if (lesson === 'letters') { return letterOptions(level); }
@@ -235,16 +277,28 @@ var RunPlayRecipe = (function () {
 
   function buildQuestion(rng, player, lesson, lang, lastAnswer, env) {
     var level = levelOf(player);
+    var opposites = lesson === 'opposites';
     var nDoors = level === 1 ? 2 : 3;
-    var pool = shuffle(rng, optionsFor(rng, lesson, level, lang, env));
+    var pool = shuffle(rng, opposites ? oppositeOptions(lang) : optionsFor(rng, lesson, level, lang, env));
     var memo = player.id + ':' + lesson;
     var ai = 0;
     if (pool.length > nDoors && pool[0].key === lastAnswer[memo]) { ai = 1; }  // do not ask the same thing twice in a row
     var answer = pool[ai];
     lastAnswer[memo] = answer.key;
     var chosen = [answer];
-    for (var i = 0; i < pool.length && chosen.length < nDoors; i++) {
-      if (i !== ai) { chosen.push(pool[i]); }
+    var i;
+    if (opposites) {
+      // the answer, its opposite and, at level 3, one word of another pair
+      for (i = 0; i < pool.length; i++) {
+        if (i !== ai && pool[i].pair === answer.pair) { chosen.push(pool[i]); }
+      }
+      for (i = 0; level === 3 && i < pool.length && chosen.length < 3; i++) {
+        if (pool[i].pair !== answer.pair) { chosen.push(pool[i]); }
+      }
+    } else {
+      for (i = 0; i < pool.length && chosen.length < nDoors; i++) {
+        if (i !== ai) { chosen.push(pool[i]); }
+      }
     }
     chosen = shuffle(rng, chosen);
 
@@ -296,7 +350,10 @@ var RunPlayRecipe = (function () {
     });
 
     var moves = [];
-    var wanted = settings.moves || [];
+    var wanted = Array.isArray(settings.moves) ? settings.moves : [];
+    // Actions (clap, spin and so on) are on unless the settings say 'no-actions': saved settings list only the
+    // groups they had, so a list without a word about actions gets them.
+    var actionsOn = wanted.indexOf(C.ACTIONS_OFF) === -1;
     if (wanted.indexOf('jump') !== -1) { moves.push('jump'); }
     if (wanted.indexOf('duck') !== -1) { moves.push('duck'); }
     if (wanted.indexOf('dodge') !== -1) { moves.push('dodge'); }
@@ -306,6 +363,8 @@ var RunPlayRecipe = (function () {
                           .map(function (p) { return p.id; });
     var allLevel = groupLevel(players);
     var rotation = shuffle(rng, players).filter(function (p) { return !p.rider; }), rotPos = 0;
+    // somebody who is called by name has the body lesson: 'everybody' call-outs may be a touch as well
+    var bodyAll = rotation.some(function (p) { return validLessons(p).indexOf('body') !== -1; });
     var lessonOrder = {}, lessonPos = {}, lastAnswer = {};
     players.forEach(function (p) {
       lessonOrder[p.id] = shuffle(rng, validLessons(p));
@@ -331,9 +390,12 @@ var RunPlayRecipe = (function () {
       var ev = { t: t, hitT: hitT, type: 'move', target: who ? who.id : 'all',
                  banner: null, say: null, funnyOops: [], trick: false };
       var order = who ? lessonOrder[who.id] : [];
+      var lesson = '';
       if (who && order.length && rng() < QUESTION_SHARE) {
-        var lesson = order[lessonPos[who.id] % order.length];
+        lesson = order[lessonPos[who.id] % order.length];
         lessonPos[who.id]++;
+      }
+      if (lesson && lesson !== 'body') {
         var q = buildQuestion(rng, who, lesson, lang, lastAnswer, envDef.id);
         ev.type = 'question';
         ev.banner = { top: topFor(lang), main: q.main, sub: q.sub };
@@ -342,16 +404,35 @@ var RunPlayRecipe = (function () {
         ev.doors = q.doors;
         ev.answer = q.answer;
       } else {
-        var mv = pickMove(rng, moves);
-        for (var tries = 0; tries < 4 && variety && mv === lastMove; tries++) { mv = pickMove(rng, moves); }
+        var mv, part = null;
+        if (lesson === 'body' || (!who && bodyAll && rng() < TOUCH_ALL_SHARE)) {
+          // the body lesson is a move, not a door: "touch your knees!"
+          mv = 'touch';
+          part = pickPart(rng, lastAnswer);
+        } else {
+          var acts = actionsOn ? C.ACTIONS[level] : [];
+          var share = C.ACTION_SHARE[level];
+          mv = pickAnyMove(rng, moves, acts, share);
+          for (var tries = 0; tries < 4 && (variety || acts.length) &&
+               (mv === lastMove || (isHold(mv) && isHold(lastMove))); tries++) {
+            mv = pickAnyMove(rng, moves, acts, share);
+          }
+          // never two holds (freeze / tiptoe) one after the other, and a hold must end before the run does
+          if (isHold(mv) && (isHold(lastMove) || hitT + C.HOLD_MS[level] > durationMs - END_MARGIN)) {
+            mv = lastMove === 'clap' ? 'stomp' : 'clap';
+          }
+        }
         lastMove = mv;
         // never open the run with a trick call
         var trick = rng() < TRICK_RATE[level] && events.length > 0;
-        var m = moveText(mv, who, lang, trick);
+        var m = moveText(mv, who, lang, trick, part);
         ev.banner = { top: trick ? '' : topFor(lang), main: m.main, sub: m.sub };
         ev.say = m.say;
         ev.move = mv;
         ev.trick = trick;
+        if (C.MOVES[mv] && !isBaseMove(mv)) { ev.action = true; }
+        if (part) { ev.part = part.id; }
+        if (isHold(mv)) { ev.holdMs = C.HOLD_MS[level]; }
       }
       if (ev.trick) {
         ev.funnyOops = funnyIds.slice();
@@ -359,7 +440,8 @@ var RunPlayRecipe = (function () {
         ev.funnyOops = [who.id];
       }
       events.push(ev);
-      t = hitT + MIN_GAP + randInt(rng, 0, 10) * 100;
+      // a hold is over before the next call-out starts
+      t = hitT + (ev.holdMs || 0) + MIN_GAP + randInt(rng, 0, 10) * 100;
     }
 
     return {

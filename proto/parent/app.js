@@ -152,7 +152,13 @@
     return null;
   }
   var LEVELS = [{ id: 1, label: 'Easy' }, { id: 2, label: 'Medium' }, { id: 3, label: 'Hard' }];
-  var MOVES = [{ id: 'jump', label: 'Jump' }, { id: 'duck', label: 'Duck' }, { id: 'dodge', label: 'Dodge' }];
+  // The move groups come from the shared content (Jump, Duck, Dodge, Actions). In the saved settings the Actions
+  // group is ON unless the list holds ACTIONS_OFF ('no-actions'): families saved before actions existed get them.
+  var ACTIONS_OFF = Content.ACTIONS_OFF || 'no-actions';
+  var BASE_MOVES = ['jump', 'duck', 'dodge'];
+  var MOVES = (Content.MOVE_SETTINGS || [{ id: 'jump', title: { en: 'Jump' } }, { id: 'duck', title: { en: 'Duck' } }, { id: 'dodge', title: { en: 'Dodge' } }])
+    .map(function (m) { return { id: m.id, label: (m.title && m.title.en) || m.id }; });
+  function moveOn(moves, id) { return id === 'actions' ? moves.indexOf(ACTIONS_OFF) === -1 : moves.indexOf(id) !== -1; }
   var ENV_ICONS = { school: '\uD83C\uDFEB', playground: '\uD83C\uDF33', house: '\uD83C\uDFE0',
     space: '\uD83D\uDE80', jungle: '\uD83E\uDD96', sea: '\uD83D\uDC20', candy: '\uD83C\uDF6D',
     castle: '\uD83C\uDFF0', snow: '\u26C4', pirate: '\uD83C\uDFF4\u200D\u2620\uFE0F', spooky: '\uD83D\uDC7B' };
@@ -214,10 +220,10 @@
     var ids = family.map(function (p) { return p.id; });
     var sel = Array.isArray(last.playerIds) ? last.playerIds : ids.slice(0, MAX_RUNNERS);
     sel = sel.filter(function (id) { return ids.indexOf(id) !== -1; }).slice(0, MAX_RUNNERS);
-    var moves = (Array.isArray(last.moves) ? last.moves : (defaults.moves || [])).filter(function (m) {
-      return m === 'jump' || m === 'duck' || m === 'dodge';
-    });
-    if (!moves.length) { moves = ['jump', 'duck', 'dodge']; }
+    var given = Array.isArray(last.moves) ? last.moves : (defaults.moves || []);
+    var moves = given.filter(function (m, i) { return BASE_MOVES.indexOf(m) !== -1 && given.indexOf(m) === i; });
+    if (!moves.length) { moves = BASE_MOVES.slice(); }
+    if (given.indexOf(ACTIONS_OFF) !== -1) { moves.push(ACTIONS_OFF); }   // the only way actions are off
     var env = envs.indexOf(last.env) !== -1 ? last.env : (envs.indexOf(defaults.env) !== -1 ? defaults.env : envs[0]);
     var minutes = [1, 2, 3].indexOf(last.minutes) !== -1 ? last.minutes
       : ([1, 2, 3].indexOf(defaults.minutes) !== -1 ? defaults.minutes : 2);
@@ -1018,10 +1024,19 @@
 
   function toggleMove(id) {
     var mv = state.run.moves;
-    var i = mv.indexOf(id);
     state.runHint = '';
+    if (id === 'actions') {
+      // stored the other way round: the list holds 'no-actions' while the group is off
+      var off = mv.indexOf(ACTIONS_OFF);
+      if (off !== -1) { mv.splice(off, 1); } else { mv.push(ACTIONS_OFF); }
+      persist();
+      render();
+      return;
+    }
+    var i = mv.indexOf(id);
     if (i !== -1) {
-      if (mv.length === 1) { state.runHint = 'Keep at least one move switched on.'; render(); return; }
+      var baseOn = mv.filter(function (m) { return BASE_MOVES.indexOf(m) !== -1; }).length;
+      if (baseOn === 1) { state.runHint = 'Keep at least one of Jump, Duck and Dodge switched on.'; render(); return; }
       mv.splice(i, 1);
     } else {
       mv.push(id);
@@ -1093,7 +1108,7 @@
 
     m.appendChild(h('div', { 'class': 'label', text: 'Moves' }));
     m.appendChild(h('div', { 'class': 'chips' }, MOVES.map(function (mv) {
-      var on = r.moves.indexOf(mv.id) !== -1;
+      var on = moveOn(r.moves, mv.id);
       return btn('ochip' + (on ? '' : ' off'), {
         'aria-pressed': on ? 'true' : 'false', onclick: function () { toggleMove(mv.id); }
       }, (on ? '✓ ' : '') + mv.label);
