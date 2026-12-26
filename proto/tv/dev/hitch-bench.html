@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>RunPlay: hitch bench</title>
+<style>html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1F2140; } #stage { display: block; position: fixed; left: 0; top: 0; }</style></head>
+<body>
+<!-- Dev only. Plays the recipe of a run log (GET /run-log.json, proto/tools/run-video-server.js) through the
+     real computeFrame + drawPlay in a requestAnimationFrame loop, 23 ms of run time a frame, and reports the
+     slowest frames (time inside drawPlay, as the TV's log has it) and every build the renderer reports.
+     Run it with proto/tv/dev/hitch-bench.js, which slows the CPU down through DevTools. ?q=0.667 = TV quality. -->
+<canvas id="stage" width="1920" height="1080"></canvas>
+<script>window.RUNPLAY_NO_BOOT = true;</script>
+<script src="/shared/content.js"></script>
+<script src="/shared/recipe.js"></script>
+<script src="/shared/qr.js"></script>
+<script src="/tv/render.js"></script>
+<script src="/tv/envs/space.js"></script>
+<script src="/tv/envs/jungle.js"></script>
+<script src="/tv/envs/sea.js"></script>
+<script src="/tv/envs/candy.js"></script>
+<script src="/tv/envs/castle.js"></script>
+<script src="/tv/envs/snow.js"></script>
+<script src="/tv/envs/pirate.js"></script>
+<script src="/tv/game.js"></script>
+<script>
+(function () {
+  var out = { ok: true, builds: [], slow: [] };
+  function done() {
+    var x = new XMLHttpRequest(); x.open('POST', '/done'); x.send(JSON.stringify(out));
+    document.title = 'done';
+  }
+  function raf() { return new Promise(function (r) { requestAnimationFrame(r); }); }
+  (async function () {
+    try {
+      while (!window.BENCH_GO && !/[?&]nowait=1/.test(location.search)) { await raf(); }   // the runner sets it once the CPU is throttled
+      var R = RunPlayRender, G = RunPlayGame, canvas = document.getElementById('stage');
+      var log = await (await fetch('/run-log.json')).json();
+      var recipe = log.recipe;
+      R.init(canvas);
+      out.canvas = canvas.width + 'x' + canvas.height; out.env = recipe.env; out.durationMs = recipe.durationMs;
+      var phase = 'ready', runT = -1;
+      R.onBuild = function (what, ms) { out.builds.push({ what: what, ms: Math.round(ms * 10) / 10, phase: phase, runT: Math.round(runT) }); };
+      var noPrep = /[?&]noprep=1/.test(location.search);
+      // loading bar + countdown: 3.5 s of frames, as on the TV
+      var left = 0;
+      if (!noPrep) {
+        if (R.prepareRun) { left = R.prepareRun(recipe, G.prepFrames ? G.prepFrames(recipe) : null); }
+        else if (R.prepareDoors) { left = R.prepareDoors(recipe.events.filter(function (e) { return e.doors && e.doors.length; }).map(function (e) { return e.doors; })); }
+      }
+      var readyDraw = [], n0 = 0;
+      for (var f = 0; f < 150 || left > 0; f++) {
+        await raf();
+        var a = performance.now();
+        if (left > 0) { left = R.prepStep(8) || 0; }
+        R.drawReady({ title: recipe.title || '', env: recipe.env, players: recipe.players, count: [3, 2, 1, 'GO'][Math.min(3, Math.floor(f / 38))] });
+        readyDraw.push(performance.now() - a);
+        if (f > 2000) { break; }
+      }
+      out.readyFrames = readyDraw.length;
+      out.readyMax = Math.round(Math.max.apply(null, readyDraw) * 10) / 10;
+      phase = 'play';
+      var st = G.createState(recipe), draws = [], ts = [], t = 0, lastWall = performance.now(), gaps = [];
+      while (t < recipe.durationMs) {
+        await raf();
+        var w = performance.now(); gaps.push(w - lastWall); lastWall = w;
+        t += 23; runT = t;
+        G.scoreStep(recipe, st, t);
+        st.wallMs = t;
+        var fr = G.computeFrame(recipe, t, st);
+        var d0 = performance.now();
+        R.drawPlay(fr);
+        var d = performance.now() - d0;
+        draws.push(d); ts.push(t);
+        if (R.parts && d > 0) { fr = null; }
+      }
+      var idx = draws.map(function (d, i) { return i; }).sort(function (a, b) { return draws[b] - draws[a]; });
+      var sorted = draws.slice().sort(function (a, b) { return a - b; });
+      out.frames = draws.length;
+      out.drawMedian = Math.round(sorted[sorted.length >> 1] * 100) / 100;
+      out.drawP99 = Math.round(sorted[Math.floor(sorted.length * 0.99)] * 100) / 100;
+      out.drawMax = Math.round(sorted[sorted.length - 1] * 100) / 100;
+      out.gapMax = Math.round(Math.max.apply(null, gaps.slice(2)) * 10) / 10;
+      for (var k = 0; k < 8; k++) { out.slow.push({ runT: ts[idx[k]], draw: Math.round(draws[idx[k]] * 10) / 10 }); }
+      out.lateBuilds = out.builds.filter(function (b) { return b.phase === 'play'; }).length;
+      if (R.spriteBytes) { out.spriteBytes = R.spriteBytes(); }
+    } catch (e) { out.ok = false; out.error = String(e && e.stack || e); }
+    done();
+  })();
+})();
+</script>
+</body>
+</html>

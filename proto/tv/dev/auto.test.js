@@ -81,8 +81,13 @@ var render = {
   quality: function () { return { scale: 0.667 }; },
   setQuality: function () { return false; },
   AVATARS: Content.AVATARS,
-  envIds: function () { return ENV_IDS; }
+  envIds: function () { return ENV_IDS; },
+  // build g15: what a run needs is built before it starts
+  prepareRun: function (recipe, frames) { prepCalls.push({ recipe: recipe, frames: frames ? frames.length : 0, state: global.window.RunPlayGame ? global.window.RunPlayGame._app.state : '' }); prepLeft = recipe ? 5 : 0; return prepLeft; },
+  prepStep: function (budget) { prepSteps.push(budget); if (prepLeft > 0) { prepLeft--; } return prepLeft; },
+  spriteBytes: function () { return 1234; }
 };
+var prepCalls = [], prepSteps = [], prepLeft = 0;
 global.window = {
   location: { search: '', protocol: 'http:', host: 'tv.test', reload: function () { reloads++; } },
   requestAnimationFrame: function (fn) { frameFn = fn; },
@@ -497,10 +502,30 @@ async function pointerTests() {
   key(OK); assert.strictEqual(app.state, 'paused', 'OK pauses an auto run');
   await advance(400);
   key(OK); assert.strictEqual(app.state, 'playing');
+  // build g15: the run was prepared before GO, and a build during play is counted and reported
+  assert.strictEqual(prepCalls[prepCalls.length - 1].recipe, app.recipe, 'the renderer was told what this run needs');
+  assert.strictEqual(prepCalls[prepCalls.length - 1].frames, app.recipe.events.length * 2, 'with two frames of every event to draw once');
+  assert.strictEqual(prepLeft, 0, 'and it was all done before GO');
+  assert.strictEqual(typeof render.onBuild, 'function', 'the game listens for builds');
+  assert.strictEqual(app.lateBuilds, 0);
+  sent.length = 0;
+  await advance(1600);
+  assert.strictEqual(status().lateBuilds, 0, 'status carries lateBuilds');
+  render.onBuild('sign:test:0.6', 12.3);
+  assert.strictEqual(app.lateBuilds, 1, 'a build while the run plays is a late build');
+  await advance(1600);
+  assert.strictEqual(status().lateBuilds, 1);
   var titles = [app.recipe.title], seeds = [app.recipe.id];
   var beforeBreak = fetched.length;
+  var stepsBefore = prepSteps.length;
   await until(function () { return screen() === 'next'; }, 70000, 'break after run 1');
   assert.strictEqual(app.state, 'results');
+  assert.strictEqual(prepCalls[prepCalls.length - 1].recipe, app.auto.next, 'the next run is prepared during the break');
+  prepSteps.length = 0;
+  await advance(600);
+  assert.ok(prepSteps.length >= 5 && prepLeft === 0, 'a little each frame of the break: ' + prepSteps.length);
+  assert.ok(prepSteps.every(function (b) { return b > 0 && b <= 8; }), 'within the frame budget');
+  var callsAtBreak = prepCalls.length;
   assert.strictEqual(resultsDraws, 0, 'the plain results screen is never shown in a session');
   await advance(1200);
   var v = view();
@@ -515,6 +540,8 @@ async function pointerTests() {
   assert.strictEqual(status().auto.state, 'next');
   var firstStars = v.players[0].stars;
   await until(function () { return app.state === 'ready'; }, 12000, 'run 2 starts by itself');
+  assert.strictEqual(prepCalls.length, callsAtBreak, 'already prepared in the break: the renderer is not asked again');
+  assert.strictEqual(app.lateBuilds, 0, 'the count starts again with each run');
   assert.ok(app.auto.breakMs >= G.AUTO_BREAK_MS - 100, 'after the full break');
   titles.push(app.recipe.title);
   assert.deepStrictEqual(status().auto, { on: true, index: 2, total: 3, state: 'run' });

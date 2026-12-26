@@ -35,7 +35,7 @@
     }
     function zones() {
       var A = app.auto;
-      if (A && A.screen === 'run') { return R.autoZones({ screen: 'run', ready: app.state === 'ready' }); }
+      if (A && A.screen === 'run') { return R.autoZones({ screen: 'run', ready: app.state === 'ready', label: A.label }); }
       return R.autoZones(G.autoView(A, { pointer: true }));
     }
     function zone(id, i) { return zones().filter(function (z) { return z.id === id && (i === undefined || z.i === i); })[0]; }
@@ -72,16 +72,24 @@
     await shot('p4-run', true);
     press(960, 600); press(1500, 300); await w(400); press(300, 80); await w(400);
     out.push('stray presses in a run -> ' + app.state);
-    await pressZone('pause'); out.push('Pause button -> ' + app.state); await shot('p4b-paused');
-    await pressZone('pause'); out.push('Play button -> ' + app.state);
+    await w(3300); out.push('pointer still for 3 s -> cursor ' + canvas.style.cursor); await shot('p4b-clean');
+    out.push('run 1 at GO: builds so far ' + R.builds + ', sprites ' + Math.round(R.spriteBytes() / 104857.6) / 10 + ' MB');
     for (var run = 1; run <= 3; run++) {
       await until(function () { return app.state === 'playing'; }, 20000, 'run ' + run + ' playing');
-      app.tMs = app.recipe.durationMs - 600;                  // jump to the end of the run
+      var b0 = R.builds;
+      if (run === 3) { app.tMs = app.recipe.durationMs - 600; }                 // jump to the end of the last run
+      else { await until(function () { return app.tMs > app.recipe.durationMs - 700; }, 200000, 'run ' + run + ' played'); }   // the others play in full
+      out.push('run ' + run + ' (' + app.recipe.env + ', ' + app.recipe.events.length + ' events): builds while playing ' + (R.builds - b0) + ', lateBuilds ' + app.lateBuilds + ', errors ' + app.errorCount);
       if (run < 3) {
         await until(function () { return scr() === 'next'; }, 8000, 'break ' + run);
         await w(600);
         if (run === 1) { await hover('panel'); await shot('p5-next'); }
+        await w(1500);
+        var b1 = R.builds;
+        out.push('break ' + run + ': builds during the break ' + (b1 - b0) + ', left ' + app.prepLeft);
         await pressZone('panel');
+        await until(function () { return app.state === 'playing'; }, 20000, 'next run playing');
+        out.push('countdown of run ' + (run + 1) + ': builds ' + (R.builds - b1));
         out.push('break panel -> ' + app.state + ' ' + app.auto.label);
       }
     }

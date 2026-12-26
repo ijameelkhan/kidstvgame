@@ -45,7 +45,7 @@
   var WARM_PARALLEL = 4;
   var LOAD_SKIP_MS = 300;      // warm-up faster than this never shows the loading panel
   var LOAD_HOLD_MS = 250;      // full bar stays up this long before the countdown
-  var AUDIO_BUILD = 'g14';      // bump when the audio code changes, so status shows which build the TV runs
+  var AUDIO_BUILD = 'g15';      // bump when the audio code changes, so status shows which build the TV runs
   var UNLOCK_CLIP = '/api/say?lang=en&text=OK';
   var WA_AHEAD_MS = 200;       // Web Audio: a clip is scheduled this long before it is to be heard
   var WA_MAX_OUT_LAT_S = 0.3;  // longest output latency compensated for
@@ -1173,6 +1173,21 @@
     return v;
   }
 
+  // Play frames worth drawing once before the run: for each event the answer / pose moments.
+  function prepFrames(recipe) {
+    var out = [];
+    try {
+      var evs = recipeEvents(recipe), st = createState(recipe);
+      for (var i = 0; i < evs.length; i++) {
+        var ev = evs[i];
+        if (!ev || typeof ev.t !== 'number' || typeof ev.hitT !== 'number') { continue; }
+        out.push(computeFrame(recipe, Math.max(ev.t + 40, ev.hitT - 1100), st));   // banner up, answer shown
+        out.push(computeFrame(recipe, ev.hitT - 120, st));                          // the move itself, up close
+      }
+    } catch (e) { /* fewer frames warmed, nothing else */ }
+    return out;
+  }
+
   var RunPlayGame = {
     AUTO_SIZES: AUTO_SIZES,
     AUTO_BREAK_MS: AUTO_BREAK_MS,
@@ -1220,6 +1235,7 @@
     pushLatency: pushLatency,
     medianLatency: medianLatency,
     isQuietMoment: isQuietMoment,
+    prepFrames: prepFrames,
     warmFraction: warmFraction,
     easeToward: easeToward,
     loadingShown: loadingShown,
@@ -1260,7 +1276,7 @@
     auto: null,               // auto mode session (kids with the remote), or null
     autoEnabled: false, autoSeq: 0, autoPre: 0,
     // what the remote / mouse really sends (status.input): the last few events, and the pointer
-    cursorShown: true,
+    cursorShown: true, prepLeft: 0, prepFor: null, lateBuilds: 0, slowNotes: 0,
     input: { ring: [], moves: 0, pmoves: 0, pointer: false, arrows: false, dirty: false, sinceMs: 0, act: null, showUntil: 0,
       ptr: { cx: 0, cy: 0, moved: false, has: false, at: null } },
     errorCount: 0,
@@ -1331,6 +1347,7 @@
       audio.musicInfo = musicInfo();
       extra = { audio: audioReport(audio, Date.now(), app.warming), fullscreen: isFullscreen(), quality: q && typeof q.scale === 'number' ? q.scale : null };
       extra.auto = autoStatus(app.auto);
+      extra.lateBuilds = app.lateBuilds;
       var I = app.input;
       extra.input = { pointer: I.pointer, arrows: I.arrows, moves: I.moves, pmoves: I.pmoves, last: I.ring.slice() };
       I.dirty = false; I.sinceMs = 0;
@@ -1447,6 +1464,8 @@
       log.audio = audioReport(audio, Date.now(), false);
       log.fullscreenAtEnd = isFullscreen();
       log.errorCount = app.errorCount;
+      log.lateBuilds = app.lateBuilds;
+      try { if (Render && typeof Render.spriteBytes === 'function') { log.spriteBytes = Render.spriteBytes(); } } catch (eS) { /* a number only */ }
     } catch (e) { /* keep going: upload what we have */ }
     rec = null;
     setTimeout(function () { uploadLog(log); }, 600);
@@ -2759,6 +2778,7 @@
       A.screen = 'next';
       A.breakMs = 0;
       autoPreload(A.next);
+      prepareRunAssets(A.next);                   // its sprites and backgrounds are made during the break
     } else {
       A.screen = 'end';
       A.endMs = 0;
@@ -2916,6 +2936,7 @@
       A.breakMs += dt;
       app.statusMs += dt;
       if (A.breakMs >= AUTO_BREAK_MS) { autoStartRun(A.index + 1); return; }
+      prepStep(PREP_BUDGET_MS);
       if (app.statusMs >= 1000) { sendStatus(); }
     } else if (A.screen === 'end') {
       A.endMs += dt;
@@ -2938,25 +2959,61 @@
     }
   }
 
-  // Door signs are drawn once into sprites by the renderer (emoji are slow to draw on the TV): tell it
-  // every question's doors now; it builds one sign a frame during the loading bar and the countdown.
-  function prepareDoorSigns(recipe) {
-    app.signsLeft = 0;
+  // Everything a run draws is made before it starts (the loading bar, the countdown, or the break before
+  // it in a session): the renderer turns the door signs into sprites and draws a few frames of every event
+  // off screen, a little each frame. Nothing may be built once the run plays; if something is, the renderer
+  // reports it, it is logged ({type:'build'}) and counted in lateBuilds.
+  var SLOW_DRAW_MS = 40;           // a play frame whose draw took longer is logged with where the time went
+
+  function slowNote(drawMs, dt) {
+    var o = { runT: Math.round(app.tMs), draw: Math.round(drawMs * 10) / 10, dt: Math.round(dt), lateBuilds: app.lateBuilds };
     try {
-      if (!Render || typeof Render.prepareDoors !== 'function') { return; }
-      var qs = null;
-      if (recipe) {
-        qs = [];
-        var evs = recipeEvents(recipe);
-        for (var i = 0; i < evs.length; i++) { if (evs[i].doors && evs[i].doors.length) { qs.push(evs[i].doors); } }
+      var P = Render.parts;
+      if (P) { o.parts = { env: r1(P.env), doors: r1(P.doors), ob: r1(P.ob), run: r1(P.run), hud: r1(P.hud), banner: r1(P.banner), end: r1(P.end) }; }
+      var m = window.performance && window.performance.memory;
+      if (m) { o.heapMB = Math.round(m.usedJSHeapSize / 104857.6) / 10; }
+      o.hidden = !!document.hidden;
+    } catch (e) { /* a note only */ }
+    return o;
+  }
+  function r1(v) { return Math.round((v || 0) * 10) / 10; }
+
+  var PREP_BUDGET_MS = 8;          // per frame before the run
+  var PREP_LATE_BUDGET_MS = 4;     // per frame if anything is left once it plays (should never happen)
+
+  function prepareRunAssets(recipe) {
+    app.prepLeft = 0;
+    try {
+      if (!Render) { return; }
+      if (recipe && app.prepFor === recipe) {      // already asked for (the break before this run)
+        app.prepLeft = typeof Render.prepStep === 'function' ? (Render.prepStep(0.01) || 0) : 0;
+        return;
       }
-      app.signsLeft = Render.prepareDoors(qs) || 0;
-    } catch (e) { app.signsLeft = 0; }
+      app.prepFor = recipe || null;
+      if (typeof Render.prepareRun === 'function') {
+        app.prepLeft = Render.prepareRun(recipe || null, recipe ? prepFrames(recipe) : null) || 0;
+      } else if (typeof Render.prepareDoors === 'function') {
+        var qs = null;
+        if (recipe) {
+          qs = [];
+          var evs = recipeEvents(recipe);
+          for (var i = 0; i < evs.length; i++) { if (evs[i].doors && evs[i].doors.length) { qs.push(evs[i].doors); } }
+        }
+        app.prepLeft = Render.prepareDoors(qs) || 0;
+      }
+    } catch (e) { app.prepLeft = 0; }
   }
 
-  function doorSignStep() {
-    if (!(app.signsLeft > 0)) { return; }
-    try { app.signsLeft = Render.prepStep() || 0; } catch (e) { app.signsLeft = 0; }
+  function prepStep(budgetMs) {
+    if (!(app.prepLeft > 0)) { return; }
+    try { app.prepLeft = Render.prepStep(budgetMs) || 0; } catch (e) { app.prepLeft = 0; }
+  }
+
+  // Called by the renderer for every canvas, sprite or background it builds.
+  function onRenderBuild(what, ms) {
+    var playing = app.state === 'playing' || app.state === 'paused';
+    if (playing) { app.lateBuilds++; }
+    recNote('build', { what: String(what), ms: Math.round(ms * 10) / 10, runT: playing ? Math.round(app.tMs) : -1, late: playing });
   }
 
   function startRun(recipe, record, camera, music) {
@@ -2979,7 +3036,9 @@
     app.countSaid = -1;
     audio.runBase = { callouts: audio.callouts, started: audio.started, failed: audio.failed };
     warmAudio(recipe);
-    prepareDoorSigns(recipe);
+    app.lateBuilds = 0;
+    app.slowNotes = 0;
+    prepareRunAssets(recipe);
     app.loading = true;
     app.load = { shown: false, disp: 0, holdMs: 0 };
     setState('ready');
@@ -3010,7 +3069,6 @@
 
   function finishRun(endedBy) {
     stopAudio();
-    prepareDoorSigns(null);                      // free the door sprites
     app.resultsMs = 0;
     if (app.auto && app.auto.screen === 'run') { try { autoAfterRun(endedBy || 'finished'); } catch (eA) { noteError(eA); app.auto = null; } }
     setState('results');
@@ -3036,7 +3094,7 @@
     cancelWarm();
     app.loading = false;
     stopAudio();
-    prepareDoorSigns(null);
+    if (!app.auto) { prepareRunAssets(null); }   // free the run's sprites
     setState('idle');
   }
 
@@ -3214,9 +3272,10 @@
         app.readyMs += dt;
       }
       try { planAudio(); musicFrame(app.loading ? 6 : 3); } catch (ePlan) { noteError(ePlan); }
-      doorSignStep();
+      prepStep(PREP_BUDGET_MS);
       var step = app.readyMs < 0 ? 0 : Math.floor(app.readyMs / READY_STEP_MS);
       if (step >= 4) {
+        if (app.prepLeft > 0) { prepStep(100000); }   // the rule: nothing is built once the run plays
         app.tMs = 0;
         if (rec) { rec.runStartMs = Math.round((perfNow() - rec._t0) * 10) / 10; rec.startedAt = Date.now(); }
         setState('playing');
@@ -3247,7 +3306,7 @@
         recNote('callout', { i: latest, t: evs[latest].t, tMs: Math.round(app.tMs * 10) / 10, clips: (evs[latest].say || []).length });
       }
       try { planAudio(); musicFrame(isQuietMoment(app.recipe, app.tMs) ? 3 : 0); } catch (e) { noteError(e); }
-      if (app.signsLeft > 0 && isQuietMoment(app.recipe, app.tMs)) { doorSignStep(); }   // only if the countdown was too short
+      if (app.prepLeft > 0 && isQuietMoment(app.recipe, app.tMs)) { prepStep(PREP_LATE_BUDGET_MS); }   // should never be needed
       if (app.tMs >= app.recipe.durationMs) {
         app.tMs = app.recipe.durationMs;
         finishRun('finished');
@@ -3265,7 +3324,10 @@
       if (app.auto) { fr.runLabel = app.auto.label; fr.runStop = runUiVisible(now); }
       var d0 = rec ? perfNow() : 0;
       Render.drawPlay(fr);
-      if (rec) { app.drawMs = perfNow() - d0; }
+      if (rec) {
+        app.drawMs = perfNow() - d0;
+        if (app.drawMs > SLOW_DRAW_MS && app.slowNotes < 40) { app.slowNotes++; recNote('slow', slowNote(app.drawMs, dt)); }
+      }
     } else if (app.state === 'results' && !app.auto) {
       app.resultsMs += dt;
       if (app.resultsMs >= RESULTS_MS) { goIdle(); }
@@ -3326,6 +3388,12 @@
       return;
     }
     Render = window.RunPlayRender;
+    try { Render.onBuild = onRenderBuild; Render.timeParts = true; } catch (eB) { /* an older renderer */ }
+    // logged, because a TV browser that resizes or hides the page in the middle of a run explains a hitch
+    try {
+      window.addEventListener('resize', function () { recNote('resize', { w: window.innerWidth, h: window.innerHeight, runT: Math.round(app.tMs) }); });
+      document.addEventListener('visibilitychange', function () { recNote('visibility', { hidden: !!document.hidden, runT: Math.round(app.tMs) }); });
+    } catch (eL) { /* a note only */ }
     var search = String(window.location.search || '');
     app.demoPending = /[?&]demo=1(&|$)/.test(search);
     app.demo = app.demoPending;

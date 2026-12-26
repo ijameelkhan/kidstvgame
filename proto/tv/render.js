@@ -37,6 +37,15 @@
   var canvas = null, ctx = null;
   var cw = 0, ch = 0, scale = 1, ox = 0, oy = 0, contW = 0, contH = 0;
   var bgCanvas = null, bgKey = '';
+  var bgStore = [];                                // [{ key, c, used }] at most BG_KEEP painted backgrounds
+  var BG_KEEP = 3, bgTick = 0;
+  var hasPerf = typeof performance !== 'undefined' && performance && typeof performance.now === 'function';
+  function nowMs() { return hasPerf ? performance.now() : Date.now(); }
+  /* Everything that is built (a canvas made, a sprite or background painted) is reported: api.onBuild(what, ms). */
+  function noteBuild(what, t0) {
+    api.builds++;
+    if (typeof api.onBuild === 'function') { try { api.onBuild(what, nowMs() - t0); } catch (e) { /* a report only */ } }
+  }
   var last = null;             // last draw call, replayed on resize
   var widthCache = {}, widthCount = 0;
   var shadeCache = {};
@@ -94,14 +103,22 @@
     return { scale: Math.round(qScale * 1000) / 1000, width: cw, height: ch, desync: gotDesync, opaque: true };
   }
 
+  var sizedFor = null, cssW = 0, cssH = 0;
   function resize() {
     if (!canvas) { return; }
     var w = root.innerWidth || 1920, h = root.innerHeight || 1080;
     var ratio = root.devicePixelRatio || 1;
     if (w * ratio > 1920) { ratio = 1920 / w; }       // never render more than 1920 wide
     ratio *= qScale;                                  // lower quality = fewer pixels, CSS stretches them
-    cw = Math.max(16, Math.round(w * ratio));
-    ch = Math.max(9, Math.round(h * ratio));
+    var nw = Math.max(16, Math.round(w * ratio)), nh = Math.max(9, Math.round(h * ratio));
+    // A resize event that changes nothing (TV browsers send them when their own bars or pointer come and go)
+    // must not empty the canvas and every cache: that would mean repainting and rebuilding in the middle of a run.
+    if (nw === cw && nh === ch && canvas.width === cw && canvas.height === ch && sizedFor === canvas &&
+        cssW === w && cssH === h) { return; }
+    sizedFor = canvas; cssW = w; cssH = h;
+    var t0 = nowMs();
+    cw = nw;
+    ch = nh;
     canvas.width = cw;
     canvas.height = ch;
     canvas.style.width = w + 'px';
@@ -113,7 +130,10 @@
     ox = Math.floor((cw - contW) / 2);
     oy = Math.floor((ch - contH) / 2);
     bgKey = '';
-    signCache = {};                                // made for the old size: rebuilt when next drawn
+    bgStore = [];
+    warmCanvas = null;
+    dropSigns();                                   // made for the old size: rebuilt (prepStep, or when next drawn)
+    noteBuild('resize:' + cw + 'x' + ch, t0);
     if (last) { last.fn(last.arg); }
   }
 
@@ -134,17 +154,36 @@
   }
 
   /* Paint the cached static background, then switch to logical coordinates. */
-  function begin(key, painter) {
-    if (bgKey !== key || !bgCanvas) {
-      if (!bgCanvas) { bgCanvas = document.createElement('canvas'); }
-      bgCanvas.width = contW;
-      bgCanvas.height = contH;
-      var g = bgCanvas.getContext('2d', { alpha: false }) || bgCanvas.getContext('2d');
+  function bgFor(key, painter) {
+    var i, e = null, t0;
+    for (i = 0; i < bgStore.length; i++) { if (bgStore[i].key === key) { e = bgStore[i]; break; } }
+    if (!e) {
+      t0 = nowMs();
+      if (bgStore.length < BG_KEEP) {
+        e = { key: '', c: document.createElement('canvas'), used: 0 };
+        bgStore.push(e);
+      } else {                                     // repaint the one not used for longest: no new canvas
+        e = bgStore[0];
+        for (i = 1; i < bgStore.length; i++) { if (bgStore[i].used < e.used) { e = bgStore[i]; } }
+      }
+      e.c.width = contW;
+      e.c.height = contH;
+      var g = e.c.getContext('2d', { alpha: false }) || e.c.getContext('2d');
       g.setTransform(scale, 0, 0, scale, 0, 0);
       g.lineJoin = 'round';
       g.lineCap = 'round';
+      e.key = '';
       if (typeof painter === 'function') { painter(g); }
       else { painter.drawStatic(g, HELP); }               // an environment
+      e.key = key;
+      noteBuild('bg:' + key, t0);
+    }
+    e.used = ++bgTick;
+    return e.c;
+  }
+  function begin(key, painter) {
+    if (bgKey !== key || !bgCanvas) {
+      bgCanvas = bgFor(key, painter);
       bgKey = key;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -403,6 +442,7 @@
   function registerEnv(def) {
     if (!def || typeof def.id !== 'string' || !def.id || typeof def.drawStatic !== 'function') { return false; }
     ENVS[def.id] = def;
+    for (var bi = 0; bi < bgStore.length; bi++) { if (bgStore[bi].key === 'env:' + def.id) { bgStore[bi].key = ''; bgStore[bi].used = 0; } }
     if (bgKey === 'env:' + def.id) { bgKey = ''; }      // repaint if it replaces the one on screen
     return true;
   }
@@ -1369,79 +1409,155 @@
      prepared is built when first drawn. Sprites are freed when their question has passed. */
   var SIGN_W = 470, SIGN_H = 300;                 // stage units, centred on the sign's centre
   var SIGN_LEVELS = [1.25, 0.6, 0.3];             // perspective scales the sprites are made for
-  var signCache = {}, signRefs = {}, signQueue = [], signLast = null;
+  var signCache = {}, signWant = {}, prepQueue = [], prepFor = null;
   var signStats = { built: 0, lazy: 0, drawn: 0 };
+  var warmCanvas = null, warmCtx = null;
 
   function signKey(d) {
     return [d.kind, d.n, d.item, d.text, d.emoji, d.label, d.shape, d.color].join('|');
   }
-  function buildSign(d) {
+  /* One size of one sign. Returns the level or null (no canvas here: Node tests). */
+  function buildSignLevel(d, i) {
     if (typeof document === 'undefined' || !document.createElement) { return null; }
-    var levels = [];
+    var t0 = nowMs(), lv = null;
     try {
-      for (var i = 0; i < SIGN_LEVELS.length; i++) {
-        var k = scale * SIGN_LEVELS[i];
-        var c = document.createElement('canvas');
-        c.width = Math.max(2, Math.ceil(SIGN_W * k));
-        c.height = Math.max(2, Math.ceil(SIGN_H * k));
-        var q = c.getContext('2d');
-        if (!q) { return null; }
-        q.setTransform(k, 0, 0, k, c.width / 2, c.height / 2);
-        q.lineJoin = 'round';
-        q.lineCap = 'round';
-        doorContent(q, d, 0, DOOR_W - 110, 232);
-        levels.push({ c: c, w: c.width / k, h: c.height / k });
-      }
+      var k = scale * SIGN_LEVELS[i];
+      var c = document.createElement('canvas');
+      c.width = Math.max(2, Math.ceil(SIGN_W * k));
+      c.height = Math.max(2, Math.ceil(SIGN_H * k));
+      var q = c.getContext('2d');
+      if (!q) { return null; }
+      q.setTransform(k, 0, 0, k, c.width / 2, c.height / 2);
+      q.lineJoin = 'round';
+      q.lineCap = 'round';
+      doorContent(q, d, 0, DOOR_W - 110, 232);
+      lv = { c: c, w: c.width / k, h: c.height / k };
     } catch (e) { return null; }
     signStats.built++;
-    return { levels: levels };
+    noteBuild('sign:' + (d.kind || '') + ':' + SIGN_LEVELS[i], t0);
+    return lv;
   }
-  function clearSigns() { signCache = {}; signRefs = {}; signQueue = []; signLast = null; }
-  /* questions: [[door, door, ...], ...] for the run that is about to start; null frees everything. */
-  function prepareDoors(questions) {
-    clearSigns();
-    for (var i = 0; questions && i < questions.length; i++) {
-      var items = questions[i] || [];
-      for (var j = 0; j < items.length; j++) {
+  function signLevel(d, key, i) {
+    var sp = signCache[key];
+    if (!sp) { sp = signCache[key] = { levels: [null, null, null] }; }
+    if (!sp.levels[i]) { sp.levels[i] = buildSignLevel(d, i); }
+    return sp.levels[i];
+  }
+  function dropSigns() {                            // sprites of the wrong size: build the wanted ones again
+    signCache = {};
+    prepQueue = [];
+    for (var key in signWant) {
+      if (signWant.hasOwnProperty(key)) { queueSign(key, signWant[key]); }
+    }
+  }
+  function queueSign(key, d) {
+    for (var i = 0; i < SIGN_LEVELS.length; i++) { prepQueue.push({ sign: d, key: key, i: i }); }
+  }
+  /* Everything a run needs is made BEFORE it starts, never during it:
+       prepareRun(recipe, frames)  - recipe: its questions' door signs become sprites (three sizes each);
+                                     frames: optional play frames (as for drawPlay) that are drawn once off screen,
+                                     which paints the environment's background and warms text measuring, glyphs
+                                     and shapes for the banners, obstacles and poses the run will show.
+                                     null frees the sprites. Returns how many jobs wait.
+       prepStep(budgetMs)          - does waiting jobs until budgetMs is used up (at least one); returns how many
+                                     are left. Call once a frame during the loading bar / countdown / break.
+     Sprites that are still wanted are kept from one call to the next (the same run prepared twice costs nothing),
+     and nothing is freed while a run plays. Every build is reported through api.onBuild(what, ms). */
+  function prepareRun(recipe, frames) {
+    var want = {}, i, j, evs = (recipe && recipe.events) || [], key;
+    prepQueue = [];
+    for (i = 0; i < evs.length; i++) {
+      var items = (evs[i] && evs[i].doors) || [];
+      for (j = 0; j < items.length; j++) {
         if (!items[j]) { continue; }
-        var key = signKey(items[j]);
-        if (!signRefs[key]) { signRefs[key] = 0; signQueue.push({ key: key, d: items[j] }); }
-        signRefs[key]++;
+        key = signKey(items[j]);
+        if (!want[key]) {
+          want[key] = items[j];
+          var sp = signCache[key];
+          for (var L = 0; L < SIGN_LEVELS.length; L++) {
+            if (!sp || !sp.levels[L]) { prepQueue.push({ sign: items[j], key: key, i: L }); }
+          }
+        }
       }
     }
-    return signQueue.length;
-  }
-  /* Builds at most one waiting sign; returns how many are still waiting. Call once a frame while nothing moves much. */
-  function prepStep() {
-    while (signQueue.length) {
-      var job = signQueue.shift();
-      if (signCache[job.key] || !(signRefs[job.key] > 0)) { continue; }
-      var sp = buildSign(job.d);
-      if (sp) { signCache[job.key] = sp; }
-      break;
+    for (key in signCache) {
+      if (signCache.hasOwnProperty(key) && !want[key]) { delete signCache[key]; }
     }
-    return signQueue.length;
+    signWant = want;
+    prepFor = recipe || null;
+    for (i = 0; frames && i < frames.length; i++) { if (frames[i]) { prepQueue.push({ frame: frames[i] }); } }
+    return prepQueue.length;
   }
-  function releaseSigns(items) {
-    for (var i = 0; items && i < items.length; i++) {
-      if (!items[i]) { continue; }
-      var key = signKey(items[i]);
-      signRefs[key] = (signRefs[key] || 0) - 1;
-      if (signRefs[key] <= 0) { delete signRefs[key]; delete signCache[key]; }
+  /* The older call (build g14): door lists only. */
+  function prepareDoors(questions) {
+    var evs = [];
+    for (var i = 0; questions && i < questions.length; i++) { evs.push({ doors: questions[i] }); }
+    return prepareRun(questions ? { events: evs } : null, null);
+  }
+  function prepStep(budgetMs) {
+    var t0 = nowMs(), budget = budgetMs > 0 ? budgetMs : 0;
+    while (prepQueue.length) {
+      var job = prepQueue.shift();
+      try {
+        if (job.frame) { warmFrame(job.frame); }
+        else if (signWant[job.key]) { signLevel(job.sign, job.key, job.i); }
+      } catch (e) { /* one bad job must not stop the rest */ }
+      if (nowMs() - t0 >= budget) { break; }
     }
+    return prepQueue.length;
+  }
+  /* Draws a play frame into a spare canvas of the stage's size, leaving the screen and the renderer's state alone. */
+  function warmFrame(frame) {
+    if (!ctx || typeof document === 'undefined' || !document.createElement) { return; }
+    var t0 = nowMs(), made = false;
+    if (!warmCanvas || warmCanvas.width !== contW || warmCanvas.height !== contH) {
+      warmCanvas = document.createElement('canvas');
+      warmCanvas.width = contW; warmCanvas.height = contH;
+      warmCtx = warmCanvas.getContext('2d', { alpha: false }) || warmCanvas.getContext('2d');
+      made = true;
+    }
+    if (!warmCtx) { return; }
+    var keep = { ctx: ctx, ox: ox, oy: oy, cw: cw, ch: ch, bgCanvas: bgCanvas, bgKey: bgKey,
+                 ob: trail.ob, doors: trail.doors, z: trail.z, vz: trail.vz, t: trail.t, live: trail.live,
+                 front: api._lastPlay.front, lz: api._lastPlay.z, tp: api.timeParts };
+    ctx = warmCtx; ox = 0; oy = 0; cw = contW; ch = contH;
+    api.timeParts = false;
+    trail.live = false;
+    try { paintPlay(frame); }
+    finally {
+      ctx = keep.ctx; ox = keep.ox; oy = keep.oy; cw = keep.cw; ch = keep.ch; bgCanvas = keep.bgCanvas; bgKey = keep.bgKey;
+      trail.ob = keep.ob; trail.doors = keep.doors; trail.z = keep.z; trail.vz = keep.vz; trail.t = keep.t; trail.live = keep.live;
+      api._lastPlay.front = keep.front; api._lastPlay.z = keep.lz; api.timeParts = keep.tp;
+    }
+    if (made) { noteBuild('canvas:warm', t0); }
+  }
+  /* Bytes of pixels held in sprites and cached backgrounds (4 per pixel). */
+  function spriteBytes() {
+    var n = 0, i, key;
+    for (key in signCache) {
+      if (!signCache.hasOwnProperty(key)) { continue; }
+      for (i = 0; i < signCache[key].levels.length; i++) {
+        var lv = signCache[key].levels[i];
+        if (lv) { n += lv.c.width * lv.c.height * 4; }
+      }
+    }
+    for (i = 0; i < bgStore.length; i++) { n += bgStore[i].c.width * bgStore[i].c.height * 4; }
+    if (warmCanvas) { n += warmCanvas.width * warmCanvas.height * 4; }
+    return n;
   }
   /* The sign of door d, centred at (0, cy), under a context already scaled by the perspective scale s. */
   function drawSign(g, d, cy, s) {
-    var key = signKey(d), sp = signCache[key];
-    if (!sp) {
-      sp = buildSign(d);
-      if (!sp) { doorContent(g, d, cy, DOOR_W - 110, 232); return; }   // no canvas to cache in: draw directly
-      signCache[key] = sp;
-      signStats.lazy++;
-    }
-    var lv = sp.levels[0];
+    var key = signKey(d), li = 0;
     for (var i = SIGN_LEVELS.length - 1; i > 0; i--) {
-      if (SIGN_LEVELS[i] >= s * 0.98) { lv = sp.levels[i]; break; }
+      if (SIGN_LEVELS[i] >= s * 0.98) { li = i; break; }
+    }
+    var sp = signCache[key], lv = sp ? sp.levels[li] : null;
+    if (!lv) {
+      // not prepared (a renderer used without prepareRun, or the size changed a moment ago): build this one size now
+      if (!signWant[key]) { signWant[key] = d; }
+      lv = signLevel(d, key, li);
+      if (!lv) { doorContent(g, d, cy, DOOR_W - 110, 232); return; }   // no canvas to cache in: draw directly
+      signStats.lazy++;
     }
     signStats.drawn++;
     g.drawImage(lv.c, -lv.w / 2, cy - lv.h / 2, lv.w, lv.h);
@@ -1455,10 +1571,6 @@
     var reveal = (doors.reveal === null || doors.reveal === undefined) ? -1 : doors.reveal;
     var cols = n === 2 ? DOOR_COLS2 : DOOR_COLS3;
     var pulse = 0.5 + 0.5 * Math.sin(timeMs * 0.011);
-    if (items !== signLast) {                     // a new question: the last one's sprites are no longer needed
-      if (signLast) { releaseSigns(signLast); }
-      signLast = items;
-    }
     var al = farAlpha(z);
     if (al <= 0) { return; }
     g.save();
@@ -1653,13 +1765,20 @@
     return true;
   }
 
+  /* Where a play frame's time goes, in ms, when api.timeParts is on (the game logs it for slow frames). */
+  var parts = { env: 0, doors: 0, ob: 0, run: 0, hud: 0, banner: 0, end: 0 };
   function drawPlay(frame) {
     if (!ctx) { return; }
     last = { fn: drawPlay, arg: frame };
+    paintPlay(frame);
+  }
+  function paintPlay(frame) {
     var g = ctx;
     var players = frame.players || [];
     var t = frame.timeMs || 0;
+    var tp = api.timeParts, a = tp ? nowMs() : 0, b;
     paintEnv(g, frame.env, frame);
+    if (tp) { b = nowMs(); parts.env = b - a; a = b; parts.ob = 0; }
 
     var ob = frame.obstacle, doors = frame.doors;
     if (trackPassing(frame, t)) {
@@ -1674,21 +1793,29 @@
 
     // Doors stay behind the runners (runners go through the doorway).
     if (doors) { drawDoors(g, doors, t); }
+    if (tp) { b = nowMs(); parts.doors = b - a; a = b; }
     // A hurdle or bar goes in front only once the runners it reaches are clear of it
     // (airborne above the hurdle / ducked under the bar); otherwise it stays behind them,
     // so it is never drawn across a runner who is still running. Side blocks stay behind.
     var front = ob && passesInFront(ob, players);
     if (ob && !front) { drawObstacle(g, ob, players); }
+    if (tp) { b = nowMs(); parts.ob = b - a; a = b; }
     drawRunners(g, players, FEET, t, false);
+    if (tp) { b = nowMs(); parts.run = b - a; a = b; }
     if (front) { drawObstacle(g, ob, players); }
+    if (tp) { b = nowMs(); parts.ob += b - a; a = b; }
     api._lastPlay.front = !!front; api._lastPlay.z = ob ? ob.z : null;   // read by the test harness only
     drawRunners(g, players, FEET, t, true);        // name tags stay on top
+    if (tp) { b = nowMs(); parts.run += b - a; a = b; }
 
     drawHud(g, frame.hud, players);
-        if (frame.banner) { drawBanner(g, frame.banner); }
+    if (tp) { b = nowMs(); parts.hud = b - a; a = b; }
+    if (frame.banner) { drawBanner(g, frame.banner); }
     if (frame.paused) { drawPaused(g); }
     if (frame.runLabel) { drawRunLabel(g, String(frame.runLabel), !!frame.runStop, RUN_LABEL_Y_PLAY); }   // auto mode: below the banner, over the pause veil
+    if (tp) { b = nowMs(); parts.banner = b - a; a = b; }
     end();
+    if (tp) { parts.end = nowMs() - a; }
   }
 
   function laneX(i, n) {
@@ -2297,8 +2424,14 @@
   }
 
   var api = {
+    prepareRun: prepareRun,
     prepareDoors: prepareDoors,
     prepStep: prepStep,
+    spriteBytes: spriteBytes,
+    onBuild: null,              // function (what, ms): called for every canvas / sprite / background built
+    builds: 0,
+    timeParts: false,           // true: drawPlay fills .parts with the ms spent in each part of the frame
+    parts: parts,
     bannerScale: 0,             // > 0 overrides BANNER_SCALE (for trying sizes / comparing)
     signSprites: true,          // false: draw door signs directly every frame (the old way; for comparing)
     _signStats: signStats,
